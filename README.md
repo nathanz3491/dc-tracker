@@ -37,7 +37,8 @@ Then query: `tracker list`, `tracker show ID`, `tracker stats`, `tracker capex`,
 training table, one JSON line per campus and judged field; `--snapshots DIR` adds each
 value's history from the nightly copies). `tracker suspect` ranks the stored values
 likeliest to be wrong, which the nightly loop re-reads (`suspect row ID` shows one
-row; the transformer half needs `pip install -e ".[head]"`). `tracker lock` says which
+row; the transformer half needs `pip install -e ".[head]"`; the night refits only the
+logistic half, and `suspect train --transformer` retrains the other). `tracker lock` says which
 command holds the database's write lock; `lock break` removes a dead holder's lock, and
 `lock break --force` a running one's (dangerous: it makes a second writer, so the
 first `--force` only warns and a second within ten minutes breaks it); `lock break

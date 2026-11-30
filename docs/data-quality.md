@@ -702,6 +702,11 @@ and retrains that never saw the judged campuses score 0.60 to 0.67 on them).
 **How a refit is kept.** Each night's refit is measured with whole campuses held out,
 over five splits, on the ranked fields. The saved model's own signal set is measured the
 same way on the same labels; the better one is refitted, and only if it clears 0.65.
+The night refits only the logistic regression. The transformer used to be retrained
+beside it, and from 2026-11-02 to 11-28 every retrain lost to the 1 November model
+(0.71 to 0.75 against 0.77): its labels are the frozen key, which does not grow, so a
+nightly retrain spent minutes of the host's CPU to throw the result away. It is now
+retrained by hand, `tracker suspect train --transformer`, once its labels have grown.
 
 **What the passes find is kept.** At the end of each night every ranked value a pass
 changed, kept, or left alone with a reason is filed with the signals and the

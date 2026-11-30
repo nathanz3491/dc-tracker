@@ -1723,9 +1723,11 @@ class Night:
         # figures are a mixture. Read-only — the count and the worst row; a person
         # splits them.
         self.tracker("duplicates", "mixed", head=2)
-        # Refit both suspicion models on everything the night added (verdicts, findings,
-        # the snapshots' history). Free; each keeps its old weights unless the refit
-        # ranks the answer key at least as well.
+        # Refit the suspicion score's logistic regression on everything the night added
+        # (verdicts, findings, the snapshots' history). Free; it keeps its old weights
+        # unless the refit ranks the answer key at least as well. Not the transformer:
+        # every nightly retrain from 2026-11-02 to 11-28 lost to the 11-01 model (0.71-0.75
+        # against 0.77), so it is retrained by hand, when its labels have grown.
         log.say("retrain the suspicion score")
         if self.first_snapshot is not None:
             self.tracker("suspect", "train", "--snapshots", self.first_snapshot.parent)

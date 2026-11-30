@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First working version. Nothing has been released yet, so everything below is the
 initial build of the v1 PRD.
 
+### Changed
+
+- **The night no longer retrains the suspicion score's transformer.** Since
+  2026-11-02 every nightly retrain scored worse on the answer key than the model
+  trained on 1 November (0.71 to 0.75 against 0.77) and was thrown away, because the
+  labels it learns from are frozen and do not grow. Agents keep consulting the 1
+  November model on single rows; the logistic regression that ranks the night's
+  re-reads is still refitted each night. `tracker suspect train --transformer`
+  retrains it by hand once there are new labels.
+
 ### Fixed
 
 - **A campus's planned capacity is no longer filled from a few of its tranches.**

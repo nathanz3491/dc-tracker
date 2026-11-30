@@ -30,9 +30,11 @@ nothing), hedge, power-plant, purchase and other sentence flags (no better than 
 on either), agent labels as extra training, per-field models, boosting, stronger or
 weaker penalties, and ranking with the transformer (key +0.01, agent -0.02).
 
-The transformer (`tracker.suspect_transformer`, the optional `head` extra) is retrained
-beside it each night and is there for an agent to consult on one row. It ranks nothing:
-fresh retrains that never saw the agent's labels score 0.60 to 0.67 on them.
+The transformer (`tracker.suspect_transformer`, the optional `head` extra) is there for
+an agent to consult on one row. It ranks nothing: fresh retrains that never saw the
+agent's labels score 0.60 to 0.67 on them. It is retrained by hand (`train
+--transformer`), not each night: from 2026-11-02 to 11-28 every nightly retrain lost to
+the 11-01 model on the key (0.71 to 0.75 against 0.77), because its labels did not grow.
 
 **Which fields.** Planned MW, investment and the online date, where the score finds
 wrong values two times in three or better. Not the stage (its errors are an unrecorded

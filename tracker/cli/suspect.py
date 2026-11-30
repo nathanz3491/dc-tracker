@@ -84,9 +84,17 @@ def train_cmd(
         Path | None,
         typer.Option("--snapshots", help="The nightly snapshot directory, for value history."),
     ] = None,
+    transformer_too: Annotated[
+        bool,
+        typer.Option(
+            "--transformer",
+            help="Also retrain the transformer (minutes of CPU; the night does not).",
+        ),
+    ] = False,
 ) -> None:
-    """File the night's outcomes, then refit both models; each is kept only if it ranks
-    the answer key at least as well as the one it would replace."""
+    """File the night's outcomes, then refit the logistic regression — and, with
+    `--transformer`, the transformer. Each is kept only if it ranks the answer key at
+    least as well as the one it would replace."""
     from tracker import suspect, suspect_transformer
 
     if snapshots is not None and not snapshots.is_dir():
@@ -95,14 +103,15 @@ def train_cmd(
     with session_scope(_read_engine(), commit=False) as session:
         outcomes = suspect.record_outcomes(session, path)
         logistic = suspect.train_logistic(session, path)
-        transformer = (
-            suspect_transformer.train(
+        if not transformer_too:
+            transformer = {"kept": "not retrained (`--transformer` retrains it)"}
+        elif not suspect_transformer.available():
+            transformer = {"kept": "skipped: PyTorch is not installed (the `head` extra)"}
+        else:
+            transformer = suspect_transformer.train(
                 suspect.with_frozen(suspect.entries(session, path, snapshots=snapshots), path),
                 path,
             )
-            if suspect_transformer.available()
-            else {"kept": "skipped: PyTorch is not installed (the `head` extra)"}
-        )
     if json_mode():
         emit({"outcomes": outcomes, "logistic": logistic, "transformer": transformer})
         return

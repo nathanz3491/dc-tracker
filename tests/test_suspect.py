@@ -582,6 +582,37 @@ def test_a_logic_round_reads_the_likeliest_wrong_findings_first(engine, db_path,
     assert order == [2, 1, 3], "most suspect first; an unscored field last; nothing skipped"
 
 
+def test_the_transformer_is_retrained_only_when_asked(engine, db_path, monkeypatch):
+    """Every nightly retrain lost to the saved model while its labels stayed frozen, so
+    the night's `suspect train` refits the logistic alone; `--transformer` adds it."""
+    from typer.testing import CliRunner
+
+    from tracker import suspect_transformer
+    from tracker.cli import app
+
+    trained = []
+    monkeypatch.setattr(suspect, "record_outcomes", lambda session, path: {"recorded": 0})
+    monkeypatch.setattr(suspect, "train_logistic", lambda session, path: {"kept": "previous"})
+    monkeypatch.setattr(suspect, "entries", lambda session, path, snapshots=None: [])
+    monkeypatch.setattr(suspect, "with_frozen", lambda rows, path: rows)
+    monkeypatch.setattr(suspect_transformer, "available", lambda: True)
+    monkeypatch.setattr(
+        suspect_transformer, "train", lambda rows, path: trained.append(1) or {"kept": "new"}
+    )
+
+    def run(*extra: str) -> dict:
+        result = CliRunner().invoke(
+            app, ["--db", str(db_path), "--json", "suspect", "train", *extra]
+        )
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    assert run()["transformer"]["kept"].startswith("not retrained")
+    assert trained == []
+    assert run("--transformer")["transformer"] == {"kept": "new"}
+    assert trained == [1]
+
+
 @pytest.mark.parametrize("project_id", [999])
 def test_an_agent_asking_about_a_missing_row_is_told_so(session, project_id):
     from tracker.agent import _check_suspicion
