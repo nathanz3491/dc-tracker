@@ -5,6 +5,6 @@ starts fast and so tests can import submodules without pulling in SQLAlchemy,
 httpx or crawl4ai.
 """
 
-__version__ = "7.6.8"
+__version__ = "7.7.0"
 
 __all__ = ["__version__"]
