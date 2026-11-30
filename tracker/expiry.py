@@ -28,6 +28,19 @@ billion to $18 billion", "raised the investment to more than $50 billion", "dela
   ends only when a re-read of that sentence claims something else
   (`upsert._carried_reasons`).
 
+**And the other way: a repeat inherits a misreading.** A ruling binds the sentence it
+was made on, so a new article printing the same figure used to put it straight back:
+on 2026-11-28 Amazon's Louisa County campus took "$11 billion" from one more article
+after twelve citations of it had been ruled out — the figure is for two campuses. On
+that day's database, where a later citation repeated a capacity or investment figure
+already ruled `misread` on its row and the repeat was the stored value, the answer key
+called it wrong nine times in nine. So such a claim is ruled `misread` too
+(`carry_misreads`), unless its sentence reports a change to the figure or a verified
+answer says the figure is right. Not a `superseded` figure: there the repeat was right
+seven times in nine — a campus goes back to an earlier plan, and the merge already
+weighs the dates. Not a date either: dates are compared by their year here, too loose
+to say two sentences name the same thing.
+
 A ruling made before rulings were dated counts as made on `conflicts.DATED_FROM`, the
 latest it can have been made. First-announced dates never reopen: they are history.
 
@@ -52,8 +65,13 @@ FIGURES: tuple[str, ...] = ("investment_usd", "mw_planned", "expected_online")
 #: Fields an answer can be reopened on: the figures, and the stage by a later stage.
 ANSWER_FIELDS: tuple[str, ...] = (*FIGURES, "phase")
 
+#: Fields a misreading is carried over on (`carry_misreads`): the figures, not the date.
+ECHO_FIELDS: tuple[str, ...] = ("investment_usd", "mw_planned")
+
 #: Who a reopening is recorded as: a rule of the code, from a sentence it read.
 BY = "change report"
+#: Who a carried misreading is recorded as.
+BY_ECHO = "repeat of a misreading"
 
 
 @dataclass(frozen=True)
@@ -71,9 +89,9 @@ class Report:
 
 @dataclass
 class Reopened:
-    """A decision a later report has reopened."""
+    """A decision a later report has reopened — or, for an echo, carried onto it."""
 
-    #: "answer" or "ruling".
+    #: "answer", "ruling", or "echo" (a repeat of a misread figure, `report` the repeat).
     kind: str
     project_id: int
     name: str
@@ -114,6 +132,8 @@ class Reopened:
 class ExpiryReport:
     answers: list[Reopened] = field(default_factory=list)
     rulings: list[Reopened] = field(default_factory=list)
+    #: Repeats of a misread figure, ruled out with it (`carry_misreads`).
+    echoes: list[Reopened] = field(default_factory=list)
     #: Answer-key claims given the day their answer was recorded (`date_answer_claims`).
     dated: int = 0
     #: Rows whose values moved once applied: (id, field, before, after).
@@ -123,6 +143,7 @@ class ExpiryReport:
         return {
             "answers_reopened": [r.as_json() for r in self.answers],
             "rulings_lifted": [r.as_json() for r in self.rulings],
+            "misreads_carried": [r.as_json() for r in self.echoes],
             "answer_claims_dated": self.dated,
             "moved": [
                 {"project_id": p, "field": f, "before": b, "after": a} for p, f, b, a in self.moved
@@ -318,6 +339,96 @@ def reopen_rulings(session: Session, project_ids: list[int] | None = None) -> li
     return out
 
 
+def _answered_right(session: Session, project_id: int, name: str, value: Any) -> bool:
+    """Whether a standing verified answer says this figure is right for the row."""
+    from tracker import answer_key
+
+    for answer in answer_key.answers(session):
+        if answer.project_id != project_id or answer.field != name or answer.value is None:
+            continue
+        try:
+            if answer_key.judge(answer, value, None) in ("right", "imprecise"):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def carry_misreads(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
+    """Every live claim repeating a figure already ruled `misread` on its row.
+
+    The repeat must come from a citation fetched after the ruling (one already there
+    was in front of whoever ruled, and left standing), state the figure without
+    reporting a change to it (`crawl.reports_change`), and not be a figure a verified
+    answer calls right. One item per repeat, naming the earliest such ruling.
+    """
+    from tracker.conflicts import MISREAD, ruling_of
+    from tracker.ingest.crawl import reports_change
+    from tracker.upsert import _published_day, claims_by_field
+
+    query = select(Source.project_id).where(Source.unconfirmed_reasons.like(f"%{MISREAD}%"))
+    if project_ids:
+        query = query.where(Source.project_id.in_(project_ids))
+    out = []
+    for project_id in sorted(set(session.scalars(query))):
+        project = session.get(Project, project_id)
+        if project is None:
+            continue
+        sources = list(project.sources)
+        ruled: dict[str, list[tuple[Any, dt.date, Source]]] = {}
+        for source in sources:
+            for name in ECHO_FIELDS:
+                ruling = ruling_of(source, name)
+                value = _claims(source).get(name)
+                if ruling is not None and ruling.reason == MISREAD and value is not None:
+                    ruled.setdefault(name, []).append((value, ruling.made, source))
+        if not ruled:
+            continue
+        by_url = {s.url: s for s in sources}
+        for name, claims in claims_by_field(sources).items():
+            if name not in ruled:
+                continue
+            for claim in claims:
+                if claim.decided_against or not claim.confirmed or not claim.quote:
+                    continue
+                source = by_url.get(claim.url)
+                if source is None or source.fetched_at is None:
+                    continue
+                fetched = source.fetched_at.date()
+                earlier = sorted(
+                    (
+                        (made, other)
+                        for value, made, other in ruled[name]
+                        if other.url != source.url
+                        and made < fetched
+                        and _same_value(name, claim.value, value, claim.precision)
+                    ),
+                    key=lambda m: (m[0], m[1].id),
+                )
+                if not earlier:
+                    continue
+                day = _published_day(claim) or fetched
+                if reports_change(claim.quote, claim.value, name, day.year):
+                    continue
+                if _answered_right(session, project.id, name, claim.value):
+                    continue
+                made, other = earlier[0]
+                out.append(
+                    Reopened(
+                        "echo",
+                        project.id,
+                        project.name,
+                        name,
+                        claim.value,
+                        made,
+                        Report(source.id, claim.url, name, claim.value, day, claim.precision,
+                               claim.quote),
+                        source_id=other.id,
+                    )
+                )  # fmt: skip
+    return out
+
+
 def date_answer_claims(session: Session, *, apply: bool) -> int:
     """Give every claim an answer wrote the day the answer was recorded (`as_of`).
 
@@ -364,7 +475,7 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
     """
     from tracker import logic as logic_mod
     from tracker.audit import fmt_value
-    from tracker.conflicts import lift_ruling, supersede
+    from tracker.conflicts import MISREAD, lift_ruling, supersede
     from tracker.models import utcnow
     from tracker.upsert import recompute_from_sources
 
@@ -407,7 +518,25 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
                 detail=item.report.url,
             )
         session.flush()
-        for project_id in sorted({i.project_id for i in report.answers + report.rulings}):
+    # After the lifts: a misread never lifts, and a repeat is judged against what stands.
+    report.echoes = carry_misreads(session, project_ids)
+    if apply:
+        for item in report.echoes:
+            source = session.get(Source, item.report.source_id)
+            if source is None or not supersede(source, item.field, by=BY_ECHO, reason=MISREAD):
+                continue
+            logic_mod.record_decision(
+                session.get(Project, item.project_id),
+                "misread_carried",
+                f"{item.field} {fmt_value(item.was)} on s{item.report.source_id} ruled out: "
+                f"it repeats the figure ruled a misreading on s{item.source_id} "
+                f"({item.since}) and reports no change to it",
+                by="rule",
+                detail=item.report.url,
+            )
+        session.flush()
+        touched = report.answers + report.rulings + report.echoes
+        for project_id in sorted({i.project_id for i in touched}):
             project = session.get(Project, project_id)
             before = {f: getattr(project, f) for f in ANSWER_FIELDS}
             recompute_from_sources(session, project)
@@ -421,10 +550,13 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
 __all__ = [
     "ANSWER_FIELDS",
     "BY",
+    "BY_ECHO",
+    "ECHO_FIELDS",
     "FIGURES",
     "ExpiryReport",
     "Reopened",
     "Report",
+    "carry_misreads",
     "change_reports",
     "date_answer_claims",
     "expire",

@@ -349,6 +349,88 @@ def test_a_misread_never_lifts_and_a_report_before_the_ruling_lifts_nothing(sess
     assert expiry.expire(session, apply=False).rulings == []
 
 
+# --- a repeat inherits a misreading -------------------------------------------------------
+
+
+def _louisa(session, name="Campus Echo"):
+    """Amazon's Louisa County shape: "$11 billion" is two campuses' figure, ruled a
+    misreading on the first article, then printed again by a later one."""
+    project = _row(
+        session,
+        name,
+        ("https://a.example/county", "investment_usd", 11e9,
+         "AWS is planning an $11 billion investment to establish two data center campuses",
+         dt.datetime(2023, 8, 31)),
+        ("https://a.example/repeat", "investment_usd", 11e9,
+         "Louisa County is excited about AWS's $11 billion investment there",
+         dt.datetime(2023, 9, 6)),
+    )  # fmt: skip
+    return (
+        project,
+        _source(project, "https://a.example/county"),
+        _source(project, "https://a.example/repeat"),
+    )
+
+
+def test_a_later_repeat_of_a_misread_figure_is_ruled_out_with_it(session):
+    project, ruled, repeat = _louisa(session)
+    _ruled(ruled, "investment_usd", "misread", "2026-11-01")  # before the repeat was fetched
+    session.commit()
+
+    found = expiry.expire(session, apply=True)
+    session.commit()
+
+    (item,) = found.echoes
+    assert (item.source_id, item.report.source_id) == (ruled.id, repeat.id)
+    ruling = ruling_of(repeat, "investment_usd")
+    assert ruling.reason == "misread" and ruling.by == expiry.BY_ECHO
+    assert project.investment_usd is None
+    assert "misread_carried" in (project.notes or "")
+    assert expiry.expire(session, apply=False).echoes == [], "carried once"
+
+
+@pytest.mark.parametrize(
+    ("reason", "ruled_on", "quote", "answered"),
+    [
+        # In front of whoever ruled, and left standing.
+        ("misread", "2026-11-20", None, False),
+        # A campus can go back to an earlier plan: a superseded figure is not carried.
+        ("superseded", "2026-11-01", None, False),
+        # The repeat reports a change to the figure.
+        ("misread", "2026-11-01", "AWS raised its investment to $11 billion", False),
+        # A verified answer says the figure is right.
+        ("misread", "2026-11-01", None, True),
+    ],
+)
+def test_a_repeat_keeps_its_claim_when_the_ruling_does_not_reach_it(
+    session, reason, ruled_on, quote, answered
+):
+    project, ruled, repeat = _louisa(session)
+    _ruled(ruled, "investment_usd", reason, ruled_on)
+    if quote:
+        repeat.quotes = json.dumps({"investment_usd": quote})
+    if answered:
+        _answer(session, project, "investment_usd", "11000000000", dt.datetime(2026, 11, 2))
+    session.commit()
+
+    assert expiry.expire(session, apply=False).echoes == []
+
+
+def test_a_date_is_never_carried(session):
+    project = _row(
+        session,
+        "Campus Dated",
+        ("https://a.example/1", "expected_online", "2027-01-01", "Building A opens in 2027",
+         dt.datetime(2025, 1, 1)),
+        ("https://a.example/2", "expected_online", "2027-01-01", "the campus opens in 2027",
+         dt.datetime(2025, 2, 1)),
+    )  # fmt: skip
+    _ruled(_source(project, "https://a.example/1"), "expected_online", "misread", "2026-11-01")
+    session.commit()
+
+    assert expiry.expire(session, apply=False).echoes == []
+
+
 # --- answer claims are dated --------------------------------------------------------------
 
 

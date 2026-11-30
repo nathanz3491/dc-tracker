@@ -215,13 +215,13 @@
 <rect x="976.0" y="1162.0" width="476.0" height="172.0" rx="7" fill="#F7EBE9" stroke="#A83E33" stroke-width="1.3"/>
 <text x="990.0" y="1198.1" font-size="13" fill="#A83E33" text-anchor="left" font-weight="700">What never ends one</text>
 <text x="990.0" y="1215.1" font-size="10.2" fill="#5C6B73" text-anchor="left">Not a timer, and not a repeat. Of 627 rulings whose</text>
-<text x="990.0" y="1228.7" font-size="10.2" fill="#5C6B73" text-anchor="left">figure was printed again after the ruling, the forty</text>
-<text x="990.0" y="1242.3" font-size="10.2" fill="#5C6B73" text-anchor="left">read were echoes: Hyperion's 2024 '$10 billion' in a</text>
-<text x="990.0" y="1255.9" font-size="10.2" fill="#5C6B73" text-anchor="left">November 2026 article. A possibility ('could grow to')</text>
-<text x="990.0" y="1269.5" font-size="10.2" fill="#5C6B73" text-anchor="left">is a ceiling, not a change.</text>
-<text x="990.0" y="1283.1" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="990.0" y="1296.7" font-size="10.2" fill="#5C6B73" text-anchor="left">A misread never lifts: it is about a sentence, and</text>
-<text x="990.0" y="1310.3" font-size="10.2" fill="#5C6B73" text-anchor="left">ends only when that sentence is read differently.</text>
+<text x="990.0" y="1228.7" font-size="10.2" fill="#5C6B73" text-anchor="left">figure was printed again, the forty read were echoes:</text>
+<text x="990.0" y="1242.3" font-size="10.2" fill="#5C6B73" text-anchor="left">Hyperion's 2024 '$10 billion' in a November 2026</text>
+<text x="990.0" y="1255.9" font-size="10.2" fill="#5C6B73" text-anchor="left">article. A possibility ('could grow to') is a ceiling.</text>
+<text x="990.0" y="1269.5" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="990.0" y="1283.1" font-size="10.2" fill="#5C6B73" text-anchor="left">A misread never lifts, and a later citation repeating</text>
+<text x="990.0" y="1296.7" font-size="10.2" fill="#5C6B73" text-anchor="left">its MW or dollar figure is ruled misread with it unless</text>
+<text x="990.0" y="1310.3" font-size="10.2" fill="#5C6B73" text-anchor="left">it reports a change (11-30: 33 repeats, answer key +8).</text>
 <line x1="48" y1="1338" x2="1452" y2="1338" stroke="#B9C6CC" stroke-width="1"/>
 <text x="48.0" y="1366.0" font-size="12.5" fill="#16242E" text-anchor="start">The layers are ordered by cost, and the free ones are not a warm-up: rules and collisions settle most of what is wrong, and only what survives them is worth a model call.</text>
 </g>

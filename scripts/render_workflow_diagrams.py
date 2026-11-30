@@ -879,7 +879,7 @@ def logic() -> Canvas:
     )
     c.box(
         976, 1162, 476, 172, "What never ends one",
-        ["Not a timer, and not a repeat. Of 627 rulings whose", "figure was printed again after the ruling, the forty", "read were echoes: Hyperion's 2024 '$10 billion' in a", "November 2026 article. A possibility ('could grow to')", "is a ceiling, not a change.", "", "A misread never lifts: it is about a sentence, and", "ends only when that sentence is read differently."],
+        ["Not a timer, and not a repeat. Of 627 rulings whose", "figure was printed again, the forty read were echoes:", "Hyperion's 2024 '$10 billion' in a November 2026", "article. A possibility ('could grow to') is a ceiling.", "", "A misread never lifts, and a later citation repeating", "its MW or dollar figure is ruled misread with it unless", "it reports a change (11-30: 33 repeats, answer key +8)."],
         role="red", title_size=13, align="left", sub_size=10.2,
     )
 

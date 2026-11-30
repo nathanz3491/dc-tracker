@@ -22,6 +22,17 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **A figure ruled a misreading no longer comes back with the next article that
+  repeats it.** A ruling held only for the sentence it was made on, so on 2026-11-28
+  Amazon's Louisa County campus took "$11 billion" — the figure for two campuses —
+  from one more article after twelve citations of it had been ruled out. The nightly
+  free step (`tracker logic expire`) now rules such a repeat out too: a planned-MW or
+  investment figure, in a citation fetched after the ruling, whose sentence reports no
+  change and which no verified answer calls right. Figures ruled out of date are left
+  alone, because a campus can return to an earlier plan. On the 2026-11-30 database it
+  ruled out 33 repeats on 14 campuses; the answer key went from 193 to 201 right and
+  lost none.
+
 - **A campus's planned capacity is no longer filled from a few of its tranches.**
   When no source gives a campus total, the sum of its tranches stood in for one even
   when most tranches had no figure: Google Haskell County became 200 MW on

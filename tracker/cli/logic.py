@@ -1272,7 +1272,10 @@ def logic_expire(
     applied, and its own citation is set aside, until `answers load --replace` records
     it again. A `superseded` ruling lifts when such a sentence reports a change back to
     the ruled figure. A `misread` never lifts — it is about a sentence. A figure merely
-    printed again is not a change: that is how old figures live on in the news.
+    printed again is not a change: that is how old figures live on in the news. So a
+    later citation repeating a capacity or investment figure ruled `misread` on the same
+    row is ruled `misread` with it, unless it reports a change or the answer key says
+    the figure is right.
 
     Also dates every claim an answer wrote with the day the answer was recorded, so it
     ages like any other. The night runs this with `--apply` before re-deriving.
@@ -1302,6 +1305,14 @@ def logic_expire(
     console.print(f"{len(found.rulings)} superseded ruling(s) {verb}lifted by a later report")
     for item in found.rulings:
         _print_reopened(item)
+    console.print(f"{len(found.echoes)} repeat(s) of a misread figure {verb}ruled out with it")
+    for item in found.echoes:
+        console.print(
+            f"  #{item.project_id} {escape(item.name)} | {item.field}: "
+            f"{escape(str(item.was))} on s{item.report.source_id} {item.report.day} "
+            f"repeats s{item.source_id} (misread {item.since})"
+        )
+        console.print(f"    [dim]{escape(item.report.quote[:200])}[/dim]")
     for project_id, name, before, after in found.moved:
         console.print(f"  [green]#{project_id} {name}: {before} -> {after}[/green]")
     if not apply:
