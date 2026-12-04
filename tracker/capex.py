@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from tracker import dedup
@@ -652,10 +652,39 @@ def rollup(
     skip_ids: set[int] = set()
     if pairs is None:
         pairs = suspected_duplicates(session)
+    # A group an operator has already contradicted holds nothing out.
+    #
+    # `suspected_duplicates` drops a parked pair, but `duplicate_groups` unions
+    # transitively: parking (A, B) leaves (A, C) and (B, C), which still weld A and
+    # B into one group, so B — a campus somebody declared a separate site — was set
+    # aside and its megawatts disclosed as `duplicate_skipped` rather than counted.
+    # `pairs.py` says parking exists precisely so that a false pair cannot remove a
+    # real campus's capacity from a number somebody quotes, and for any group of
+    # three or more it did not.
+    #
+    # At most one of (A, C) and (B, C) can be right, and nothing here can tell which,
+    # so the whole group is counted and left to `tracker duplicates`. Over-counting
+    # is visible and disclosed; under-counting is silent, and this module has already
+    # chosen which way to be wrong (`DuplicatePair.holds_rows_out`).
+    #
+    # The parked set is read only when a group is big enough to need it. A group of
+    # two comes from one pair, and `suspected_duplicates` has already dropped every
+    # parked pair, so there is nothing to check — which keeps the console payload's
+    # statement count exactly where it was.
+    from itertools import combinations
+
+    from tracker.pairs import canonical, parked_keys
+
+    parked: set[tuple[int, int]] | None = None
     for group in duplicate_groups([p for p in pairs if p.holds_rows_out]):
         members = [eligible[pid] for pid in group if pid in eligible]
         if len(members) < 2:
             continue
+        if len(members) >= 3:
+            if parked is None:
+                parked = parked_keys(session)
+            if any(canonical(a.id, b.id) in parked for a, b in combinations(members, 2)):
+                continue
         representative = max(
             members,
             key=lambda p: (bool(customer_key(p.customer)), float(p.mw_planned or 0.0), -p.id),
@@ -739,11 +768,19 @@ def rollup(
                 theirs.mw_by_quarter[quarter] = (
                     theirs.mw_by_quarter.get(quarter, 0.0) + share.mw_planned
                 )
-            if project.id in open_risk_ids and theirs is not bucket:
-                theirs.at_risk_projects += 1
+            if project.id in open_risk_ids:
+                if theirs is not bucket:
+                    theirs.at_risk_projects += 1
+                    if project.id in vague_risk_ids:
+                        theirs.at_risk_unconfirmed += 1
+                # A tranche's megawatts are at risk whoever holds them, and that
+                # includes the campus's own buyer: the guard below used to skip the
+                # share entirely when the tranche named the same buyer as the campus,
+                # so the trailing block added only what the tranches had left and a
+                # 1,000 MW campus with an open obstacle reported one project at risk
+                # and none of its megawatts. `credits` has always divided the campus
+                # this way; exposure now follows it.
                 theirs.mw_at_risk += share.mw_planned
-                if project.id in vague_risk_ids:
-                    theirs.at_risk_unconfirmed += 1
             if project.id in slipped_ids and theirs is not bucket:
                 theirs.slipped += 1
 
@@ -815,6 +852,27 @@ def year_columns(
     if not years:
         return []
     return list(range(years[0], years[-1] + 1))[:limit]
+
+
+def year_columns_dropped(
+    positions: list[Position], *, start: int, limit: int = MAX_YEAR_COLUMNS
+) -> list[int]:
+    """The dated years `year_columns` could not fit, ascending.
+
+    `MAX_YEAR_COLUMNS` is a width budget, and `year_columns` honours it by cutting
+    the grid off — which is fine for the *shape* of a table and wrong for its
+    arithmetic: a buyer whose pipeline runs 2026-2032 renders six columns, the
+    2032 megawatt figure is simply absent, and the year columns no longer sum to
+    the buyer's planned capacity with nothing anywhere saying so.
+
+    This is what the grid left out, so a surface can disclose it rather than
+    quietly publish a total that does not add up. Empty whenever the grid fits,
+    which is the ordinary case.
+    """
+    years = [year for year in horizon(positions) if year >= start]
+    if not years:
+        return []
+    return list(range(years[0], years[-1] + 1))[limit:]
 
 
 def quarter_columns(
@@ -902,6 +960,10 @@ def out_of_scope_investment_ids(session: Session) -> set[int]:
     from tracker.gaps import provenance
 
     out: set[int] = set()
+    # `provenance` reads the project's citations. Its one caller is `rollup`, and
+    # the console and `tracker capex` both reach that inside a `working_set`, which
+    # has already loaded them — so on those paths this is one query and no lazy
+    # loads, and a `selectinload` here would only emit a second one.
     for project in session.scalars(select(Project)).all():
         if project.investment_usd is None:
             continue
@@ -993,15 +1055,41 @@ def date_precision(session: Session) -> dict[str, float]:
     source pinned to a day — so the quarter view would silently pile a year's
     worth of vagueness into Q1. Counting the January-1st and month-start dates is
     the closest available measure of how much of that is happening.
+
+    **Counted in SQL.** This used to materialise every project to add up three
+    counters, which is 437 ORM objects for a footer: 7.9 ms a call, against 0.12 ms
+    for the aggregate below — and it is called once per console payload. The
+    numbers are identical, and `tests/test_capex.py` pins them.
     """
-    projects = session.scalars(select(Project)).all()
-    dated = [p for p in projects if p.expected_online and p.mw_planned]
-    jan1 = sum(1 for p in dated if p.expected_online.month == 1 and p.expected_online.day == 1)
-    month_start = sum(1 for p in dated if p.expected_online.day == 1)
-    total = len(dated) or 1
+    total_projects, dated, jan1, month_start = session.execute(
+        select(
+            select(func.count()).select_from(Project).scalar_subquery(),
+            func.count(),
+            # `coalesce`, because `sum` over no rows is NULL and not 0. A database
+            # with no dated-and-planned campus — a fresh install, every test
+            # fixture — made both percentages `None / 1`, which raised inside the
+            # console's capex payload and took the whole page down with it. The
+            # Python loop this replaced could not fail that way, which is why no
+            # test caught it: every one of them had data.
+            func.coalesce(
+                func.sum(
+                    case(
+                        (func.strftime("%m-%d", Project.expected_online) == "01-01", 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((func.strftime("%d", Project.expected_online) == "01", 1), else_=0)),
+                0,
+            ),
+        ).where(Project.expected_online.is_not(None), Project.mw_planned.is_not(None))
+    ).one()
+    total = dated or 1
     return {
-        "dated": float(len(dated)),
-        "projects": float(len(projects)),
+        "dated": float(dated),
+        "projects": float(total_projects),
         "year_only_pct": jan1 / total * 100,
         "month_start_pct": month_start / total * 100,
     }
@@ -1419,6 +1507,11 @@ def suspected_duplicates(session: Session, *, include_parked: bool = False) -> l
     """
     from tracker.pairs import canonical, parked_keys
 
+    # `_pair_evidence` reads each row's tranches, parties, nesting and citations, so
+    # this wants a `working_set` around it: the console and `tracker capex` already
+    # hold one, and `tracker duplicates` pays one lazy load per project per
+    # collection without it. A `selectinload` here would instead emit four extra
+    # queries on the two paths that are already loaded.
     projects = session.scalars(select(Project)).all()
     by_locality = _locality_buckets(projects)
 
@@ -2001,15 +2094,33 @@ def coverage(session: Session) -> dict[str, float]:
 
     The honest companion to the table: a rollup that silently covers a third of
     the projects looks authoritative and is not.
+
+    **Attribution is measured the way the table attributes.** It used to read the
+    `customer` and `company` columns directly, which counts a campus the table
+    credits to nobody: one whose sources name several buyers, and one whose only
+    named buyer is a tenant of part of the site (`attribute` returns `UNATTRIBUTED`
+    for both). The footer therefore reported a higher attributed share than the
+    table printed above it — the worst arrangement, because the number a reader
+    checks against is the one that disagrees.
+
+    The denominator stays the whole database, which is what "how much can this view
+    speak for" means; the numerator is what the table actually credits.
+
+    Both callers hold the rows in a `working_set`, which loads the parties,
+    tranches, nesting and citations `attribute` reads — so this is one query and no
+    lazy loads, and adding a `selectinload` here would only emit four more.
     """
     projects = session.scalars(select(Project)).all()
     total = len(projects) or 1
-    named = sum(1 for p in projects if customer_key(p.customer))
-    self_built = sum(
-        1
-        for p in projects
-        if not customer_key(p.customer) and company_key(p.company) in end_user_keys()
-    )
+    named = self_built = 0
+    for project in projects:
+        _name, key, is_self_built = attribute(project)
+        if not key:
+            continue
+        if is_self_built:
+            self_built += 1
+        else:
+            named += 1
     with_mw = sum(1 for p in projects if p.mw_planned)
     with_date = sum(1 for p in projects if p.expected_online and p.mw_planned)
     return {
@@ -2201,4 +2312,5 @@ __all__ = [
     "unquoted_investment_ids",
     "working_set",
     "year_columns",
+    "year_columns_dropped",
 ]

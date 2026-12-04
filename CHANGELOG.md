@@ -12,6 +12,23 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The capex JSON's accelerator figure is now named for the megawatts it
+  converts.** `positions[].h200_equivalent` restated `mw_planned`, while the
+  project column of the same name prefers built capacity per row — a per-site
+  judgement that does not survive being summed. A buyer with one campus half
+  running and one not started was credited the running half of one and the whole
+  of the other, and a reader adding up the Compute column of those two rows got a
+  different answer; 125 of 437 rows hold both figures. The key is now
+  `h200_equivalent_planned`, with `h200_equivalent_built` beside it. Nothing in
+  the repo read the old key, and the capex payload carries no schema tag.
+
+- **The extraction prompt now offers `denied` as a phase.** `vocab.PHASES` has
+  had it since the start and `normalize` maps "rejected", "vetoed" and "voted
+  down" onto it, but the prompt's enum did not, so a model reading "supervisors
+  rejected the plans" answered `cancelled` or `paused` and the gate dropped the
+  phase as off-target — the denial was lost rather than stored, and
+  `backfill regate_phases` could not repair what was never recorded.
+
 - **The night no longer retrains the suspicion score's transformer.** Since
   2026-11-02 every nightly retrain scored worse on the answer key than the model
   trained on 1 November (0.71 to 0.75 against 0.77) and was thrown away, because the
@@ -21,6 +38,94 @@ initial build of the v1 PRD.
   retrains it by hand once there are new labels.
 
 ### Fixed
+
+- **An unquoted claim can no longer corroborate or contradict another source.**
+  `confidence.find_agreements` and `find_conflicts` read every claim a citation
+  made, while `source.fields` lists only what the evidence gate confirmed. So a
+  second URL whose every claim was 待确认 took a row from confidence 2 to 3 as
+  "independent agreement on mw_planned", and an unquoted *disagreement* dropped 2
+  to 1 and into `tracker review`. Both now read a claim only when that field is
+  listed in `fields` — which is exactly the question "did a sentence somebody
+  published state this".
+
+- **The agent gap-fill pass now requires the sentence to state the value.** It
+  checked only that the quote was published (`agent.verbatim`), not that it
+  asserted the figure, so an agent could cite a real sentence from a real article
+  and attach a number the sentence never mentions. The value then entered `claims`
+  with no 待确认 marker, so `upsert.derive_fields` counted it as quote-backed: it
+  raised the row's confidence, counted toward "9 of 12", and took the field off the
+  worklist, so the right figure had to be found again at full price or never was.
+  `gapfill.apply_facts` runs `crawl._stated_in` on the accepted sentence now, and
+  `phase` goes through `normalize.norm_phase` as every other path does — "Cancelled"
+  used to arrive as a string outside `vocab.PHASES`, which `_resolve_ladder`
+  ignores by exact membership, so a terminal stop was dropped in silence.
+
+- **The capex footer no longer counts a date-precision figure on an empty database.**
+  `capex.date_precision` became one SQL aggregate, and `sum` over no rows is NULL
+  rather than 0 — so a database with no dated-and-planned campus, which is every
+  test fixture and a fresh install, divided `None` by 1 inside the console's capex
+  payload and took the whole page down. The Python loop it replaced could not fail
+  that way, and no test had an empty database to notice.
+
+- **A company is no longer confirmed by a word that merely contains it.**
+  `_stated_in`'s string branch was a bare substring test, so `company="Meta"` was
+  confirmed by "the metaverse campus in Abilene" and by "a metal plant in Texas".
+  `company` is `FILL_ONLY`, so nothing downstream ever corrects a wrong one, and it
+  decides the row's `dedup_key`. Both that check and the party gate's in-article
+  test now match on word boundaries.
+
+- **A cached re-read no longer stamps its citation in the host's local time.**
+  `fromtimestamp` without a timezone was the only naive-local conversion in the
+  repo; every other timestamp is UTC. On a host east of UTC a cached re-read stamped
+  a citation in the future, and `upsert` only ever moves `fetched_at` forward, so
+  that stamp was adopted and then won every merge tiebreak while the source never
+  looked stale.
+
+- **A tranche's megawatts count as exposure even when it names the campus's own
+  buyer.** `capex.rollup` credited `mw_at_risk` only to a tranche whose buyer
+  differed from the campus's, so a 1,000 MW single-tenant campus with an open
+  obstacle reported "1 project at risk, 0 MW".
+
+- **A parked duplicate pair no longer welds two campuses together through a
+  third.** `duplicate_groups` unions transitively, so parking (A,B) still let
+  (A,C) and (B,C) put A and B in one group and hold B's megawatts out of the buyer
+  totals. A group containing a parked pair now holds nothing out and says so.
+
+- **The year grid discloses a year it dropped.** `capex.year_columns` keeps a
+  continuous grid but stops at the last year carrying capacity, so a pipeline
+  reaching further out was truncated with nothing said. `year_columns_dropped`
+  names what was left off, in the JSON payload and under the table.
+
+- **A substation, an interconnection and a battery are not a power plant.**
+  `blocks._GENERATION_WORDS` matched `substation`, `interconnection`, `grid`,
+  `transmission` and bare `storage` as generation, so a campus's own substation and
+  a cold-storage expansion were classified as a plant and pulled out of the
+  campus's delivering figure. Three kinds now, each with its own residual reason;
+  `is_generation` keeps its exclusion behaviour for all three.
+
+- **An accelerator count a source stated is no longer reported as drift every
+  night.** `h200_disagrees_with_capacity` compares the stored count with the one
+  the capacity implies, and `upsert.apply_h200_equivalent` lets a cited count beat
+  the derivation on purpose — so on such a row the two are *supposed* to differ and
+  the remedy the finding offered was one the recompute itself refuses. The check
+  now reads provenance from the citations, as the console and `tracker projects`
+  do; the console used to label every count "derived from megawatts, not cited",
+  and did it by recomputing the conversion in JavaScript, where `Math.round` takes
+  a half up and Python's takes it to even — a 16.25 MW campus read as a source's
+  own figure. The CSV export also carried no accelerator column at all: `to_row`
+  built it and `render_csv` writes only what `CSV_COLUMNS` names.
+
+- **The `$/MW` message no longer contradicts its own threshold.** The audit
+  finding for a stored pair outside the band said "real builds run $2M-$30M per
+  MW" while the band it tests is $300k-$60M. It now states the band it uses. The
+  two ceilings stay different on purpose: `crawl.MAX_USD_PER_MW` ($50M) demotes a
+  figure at write time, the audit ($60M) checks a stored pair, and they answer
+  different questions.
+
+- **The capex coverage footer now attributes the way the table it captions does.**
+  It counted raw `customer`/`company` columns while the table above it used
+  `capex.attribute`, so a campus with a confirmed customer party was missing from
+  the footer.
 
 - **A figure ruled a misreading no longer comes back with the next article that
   repeats it.** A ruling held only for the sentence it was made on, so on 2026-11-28

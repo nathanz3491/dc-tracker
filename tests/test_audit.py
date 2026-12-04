@@ -232,6 +232,29 @@ def test_an_h200_estimate_derived_from_its_own_capacity_agrees(session):
     assert "h200_disagrees_with_capacity" not in _codes(project)
 
 
+def test_a_chip_count_a_source_stated_is_not_reported_as_drift(session):
+    """The check's premise only holds for a derived count.
+
+    `upsert.apply_h200_equivalent` lets a cited chip count win over the conversion
+    on purpose, so on such a row the two figures are *supposed* to differ and the
+    remedy the finding offers — recompute — is one the recompute itself refuses.
+    Reported, a campus whose article states "100,000 GPUs" for a 60 MW site was
+    flagged every night, forever, with nothing an operator could do about it.
+    """
+    project = _project(session, name="Stated", mw_planned=60.0, h200_equivalent=100_000)
+    _source(session, project, {"h200_equivalent": 100_000})
+    session.refresh(project)
+    assert "h200_disagrees_with_capacity" not in _codes(project)
+
+
+def test_the_same_count_without_a_citation_is_still_drift(session):
+    """The exemption is about provenance, not about the size of the disagreement."""
+    project = _project(session, name="Uncited", mw_planned=60.0, h200_equivalent=100_000)
+    _source(session, project, {"mw_planned": 60.0})
+    session.refresh(project)
+    assert "h200_disagrees_with_capacity" in _codes(project)
+
+
 # --- shape of the command -----------------------------------------------------
 
 

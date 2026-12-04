@@ -120,8 +120,13 @@ def duplicates(
         if parked_too:
             _print_parked(pairs_mod.listing(session))
             return
-        pairs = capex_mod.suspected_duplicates(session)
-        parked_count = len(pairs_mod.parked_keys(session))
+        # `_pair_evidence` reads every row's tranches, parties, nesting and citations,
+        # so the finder wants the rows held: without this it is one lazy load per
+        # project per collection (713 statements on a 437-project copy). `working_set`
+        # decides only how often the database is asked, never what the answer is.
+        with capex_mod.working_set(session):
+            pairs = capex_mod.suspected_duplicates(session)
+            parked_count = len(pairs_mod.parked_keys(session))
     if not weak:
         pairs = [p for p in pairs if p.kinds and p.kinds[0] != "name"]
     wasted = capex_mod.double_counted_mw(pairs)

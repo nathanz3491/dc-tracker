@@ -507,13 +507,20 @@ def _h200_cell(project) -> str:
     beside quoted figures would read as something a source reported. When a source
     *did* report a chip count it goes through the evidence gate like any value and
     is shown plainly.
+
+    Provenance is read from the citations (`confidence.cited_fields`), not inferred
+    from whether the number happens to match the derivation. The two disagree in
+    both directions: a source stating a count that coincides with the conversion is
+    still a stated count, and a row whose capacity moved since the last recompute
+    differs from the derivation while being derived all the same.
     """
-    from tracker.compute import h200_equivalent, kw_per_h200
+    from tracker.compute import kw_per_h200
+    from tracker.confidence import cited_fields
 
     count = project.h200_equivalent
     if count is None:
         return NA
+    if "h200_equivalent" in cited_fields(getattr(project, "sources", ()) or ()):
+        return f"{count:,}"
     basis = project.mw_built if project.mw_built else project.mw_planned
-    if count == h200_equivalent(basis):
-        return f"{count:,} [dim](derived from {_fmt_mw(basis)} at {kw_per_h200()} kW each)[/dim]"
-    return f"{count:,}"
+    return f"{count:,} [dim](derived from {_fmt_mw(basis)} at {kw_per_h200()} kW each)[/dim]"

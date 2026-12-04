@@ -364,6 +364,69 @@ def test_an_unusable_value_is_refused_rather_than_coerced(session, thin, cached)
     assert any("not a usable mw_planned" in r for r in out.refused), out.refused
 
 
+def test_a_real_quote_that_does_not_state_the_value_is_refused(session, thin, cached):
+    """Being in the article is not the same as stating the figure.
+
+    This path checked only that the sentence was published. `crawl.evidence_gate`
+    also runs `_stated_in`, so without that an agent could cite a real sentence
+    from a real article and attach a number the sentence never mentions — and it
+    then landed in `claims` with no 待确认 marker, which `upsert.derive_fields`
+    counts as quote-backed: it raises confidence, counts toward "9 of 12", and
+    takes the field off the worklist, so the right value has to be found again at
+    full price or never is.
+    """
+    model = _Model(
+        {
+            "field": "mw_planned",
+            "value": 900,
+            "url": _URL,
+            "quote": (
+                "Vantage Data Centers said its Port Washington campus in Ozaukee County "
+                "will reach 1,400 MW at full build-out, representing a total investment "
+                "of $2.5 billion across the site."
+            ),
+        }
+    )
+
+    out = gapfill.fill(session, thin, extractor=model)
+
+    assert out.verdict == "unusable"
+    assert thin.mw_planned is None
+    assert any("does not state" in r for r in out.refused), out.refused
+
+
+def test_a_phase_the_agent_writes_is_normalised(session, thin, cached):
+    """Every other ingest path normalises before storing, so a model writing
+    "Cancelled" arrived here as a string outside `vocab.PHASES` — and
+    `upsert._resolve_ladder` compares by exact membership, so the terminal stop
+    was ignored and the row kept its old phase while `source.claims` and
+    `source.fields` both said otherwise. `phase` is a `CLAIM_OWNED_FIELD`, so
+    nothing downstream complained."""
+    from tracker.vocab import PHASES
+
+    for written, expected in (("Cancelled", "cancelled"), ("Operational", "operational")):
+        assert gapfill._coerce("phase", written) == expected
+        assert expected in PHASES
+    assert gapfill._coerce("phase", "construction halted") == "paused"
+    assert gapfill._coerce("phase", "banana") is None, "a phase the vocabulary lacks is refused"
+
+
+def test_a_phase_the_agent_writes_reaches_the_evidence_gate():
+    """The two halves together: normalised, then checked against the wording.
+
+    Before, "Cancelled" never reached the gate at all. It was stored as a string
+    outside `vocab.PHASES`, and `upsert._resolve_ladder` compares by exact
+    membership, so the terminal stop was ignored and the row kept its old phase
+    while `source.claims` and `source.fields` both said otherwise.
+    """
+    from tracker.ingest.crawl import _stated_in
+
+    value = gapfill._coerce("phase", "Cancelled")
+    assert value == "cancelled"
+    assert _stated_in("phase", value, "The company has cancelled the project.")
+    assert not _stated_in("phase", value, "The company announced the project.")
+
+
 def test_a_field_that_is_not_a_gap_is_not_overwritten(session, thin, cached):
     thin.mw_planned = 500.0
     session.flush()

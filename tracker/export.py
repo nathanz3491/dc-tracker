@@ -73,6 +73,11 @@ CSV_COLUMNS: tuple[str, ...] = (
     "mw_planned_basis",
     "mw_built_basis",
     "parties",
+    # Appended for the same reason. `to_row` has built this since the column
+    # existed, but `render_csv` writes only what `CSV_COLUMNS` names and drops the
+    # rest, so the CSV was the one surface with no accelerator figure while the
+    # JSON, the console and `tracker projects` all showed one.
+    "h200_equivalent",
 )
 
 #: Schema tag on JSON exports, so a downstream consumer can detect a change.

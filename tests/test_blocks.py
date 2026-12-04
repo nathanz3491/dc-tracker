@@ -656,6 +656,82 @@ def test_generation_is_not_the_campus(session):
     assert accounting.closes, (accounting.accounted_mw, accounting.total)
 
 
+def test_the_three_kinds_of_power_plant_are_told_apart(session):
+    """A substation is not a generating plant, and the residual line has to say so.
+
+    All three stay out of the campus's IT-load sum — that never changed. What
+    changed is the label beside the arithmetic: "a utility's plant, generation is a
+    different megawatt" is false of a substation, which is the grid connection that
+    decides when a campus can energise, and false of a battery, which is usually the
+    campus's own equipment behind its own meter.
+    """
+    from tracker import blocks as blocks_mod
+    from tracker.models import CapacityBlock, Project
+
+    assert blocks_mod.power_kind("Franklin Farms Gas Plants") == "generation"
+    assert blocks_mod.power_kind("Franklin Farms Solar") == "generation"
+    assert blocks_mod.power_kind("Smalling Substation") == "grid_delivery"
+    assert blocks_mod.power_kind("345 kV transmission line") == "grid_delivery"
+    assert blocks_mod.power_kind("Battery Storage") == "storage"
+    assert blocks_mod.power_kind("Townsite BESS") == "storage"
+    assert blocks_mod.power_kind("Phase 1") is None
+
+    # A solar farm with batteries is a plant, and the plant is the quantity that
+    # most obviously is not IT load.
+    assert blocks_mod.power_kind("Townsite Solar 2 BESS") == "generation"
+
+    # The parent still decides for a bare unit name.
+    assert blocks_mod.power_kind("Unit 1", parent="Southaven Power Plant") == "generation"
+    assert blocks_mod.power_kind("Unit 1", parent="Substation") == "grid_delivery"
+
+    row = Project(
+        name="With plant",
+        company="Meta",
+        city="Rayville",
+        state="LA",
+        dedup_key="meta|withplant2",
+        phase="construction",
+    )
+    for key, label, mw in (
+        ("hall-1", "Phase 1", 500.0),
+        ("gas", "Franklin Farms Gas Plants", 2262.0),
+        ("sub", "Smalling Substation", 55.0),
+        ("bess", "Battery Storage", 120.0),
+    ):
+        row.blocks.append(CapacityBlock(block_key=key, label=label, mw=mw, status="planned"))
+    session.add(row)
+    session.flush()
+
+    accounting = blocks_mod.account(row)
+    reasons = {r.reason: r.mw for r in accounting.residuals}
+    assert reasons == {"generation": 2262.0, "grid_delivery": 55.0, "storage": 120.0}
+    # Each kind is named outside the total, so the campus still closes.
+    assert accounting.closes, (accounting.accounted_mw, accounting.total)
+    assert accounting.total == 500.0
+
+
+def test_a_campus_building_named_for_storage_is_not_a_utility_plant():
+    """The false positive: `storage` on its own is an ordinary data-center word.
+
+    Matching it bare took a campus's own building out of its capacity rollup and
+    filed it as "a utility's plant, generation is a different megawatt".
+    """
+    from tracker import blocks as blocks_mod
+
+    for label in (
+        "cold storage expansion",
+        "Campus 1 CPU/Storage Building",
+        "data storage hall",
+        "Storage Building B",
+    ):
+        assert not blocks_mod.is_generation(label), label
+        assert blocks_mod.power_kind(label) is None, label
+
+    # The unambiguous words still carry the meaning.
+    assert blocks_mod.is_generation("Battery Storage")
+    assert blocks_mod.is_generation("BESS yard")
+
+
 def test_a_utility_energising_its_own_plant_is_not_the_campus_going_live(session):
     """One of the ways Hyperion came to read `operational` with nothing built."""
     from tracker import blocks as blocks_mod

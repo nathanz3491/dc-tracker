@@ -225,6 +225,34 @@ def test_quarter_precision_is_measured_rather_than_assumed(session):
     assert round(precision["month_start_pct"]) == 67  # 1 Jan and 1 May
 
 
+def test_quarter_precision_survives_a_database_with_nothing_to_count(session):
+    """`sum` over no rows is NULL, not 0, and this is called by every console payload.
+
+    A fresh install — and every fixture that has no dated-and-planned campus — has
+    no rows for the aggregate, so both percentages used to be `None / 1` and the
+    capex payload raised instead of answering. The Python loop this replaced
+    returned 0 for an empty list and could not fail this way, which is why nothing
+    caught it: no test had an empty database.
+    """
+    precision = capex.date_precision(session)
+    assert precision == {
+        "dated": 0.0,
+        "projects": 0.0,
+        "year_only_pct": 0.0,
+        "month_start_pct": 0.0,
+    }
+
+
+def test_quarter_precision_survives_a_campus_with_no_date(session):
+    """One row, and nothing for the aggregate to add up."""
+    _project(session, name="A", company="Meta", mw_planned=100)
+    precision = capex.date_precision(session)
+    assert precision["dated"] == 0.0
+    assert precision["projects"] == 1.0
+    assert precision["year_only_pct"] == 0.0
+    assert precision["month_start_pct"] == 0.0
+
+
 def test_risk_and_slippage_attach_to_the_buyer(session):
     project = _project(session, name="A", company="Meta", mw_planned=400)
     session.add(
@@ -245,6 +273,120 @@ def test_risk_and_slippage_attach_to_the_buyer(session):
     assert meta.slipped == 1
     assert meta.at_risk_unconfirmed == 0
     assert capex.blocking_risk(session, "meta") == "transmission/material"
+
+
+def test_a_tranche_naming_the_campus_buyer_still_puts_its_mw_at_risk(session):
+    """The defect: "1 project at risk, 0 MW".
+
+    A tranche's megawatts were credited to exposure only when the tranche named a
+    *different* buyer from the campus, so a single-tenant campus — the ordinary
+    case — had its whole capacity skipped and the trailing block added only what
+    the tranches had left over. The row then contradicted itself: one project at
+    risk beside no megawatts at risk.
+    """
+    project = _project(session, name="A", company="Crusoe", customer="OpenAI", mw_planned=1000)
+    _block(session, project, label="Phase 1", block_key="phase-1", mw=1000.0, customer="OpenAI")
+    session.add(
+        Risk(project_id=project.id, category="grid_capacity", severity="material", summary="s")
+    )
+    session.flush()
+
+    openai = {p.key: p for p in capex.rollup(session)}["openai"]
+    assert openai.mw_planned == 1000, "the whole campus is credited to its buyer"
+    assert openai.at_risk_projects == 1
+    assert openai.mw_at_risk == 1000, "and all of it is behind the obstacle"
+
+
+def test_a_tranche_naming_another_buyer_splits_exposure_as_before(session):
+    """The control: the two-buyer case is unchanged by the fix above."""
+    project = _project(session, name="A", company="Crusoe", customer="OpenAI", mw_planned=1000)
+    _block(session, project, label="Phase 1", block_key="phase-1", mw=400.0, customer="Oracle")
+    session.add(
+        Risk(project_id=project.id, category="grid_capacity", severity="material", summary="s")
+    )
+    session.flush()
+
+    positions = {p.key: p for p in capex.rollup(session)}
+    assert positions["oracle"].mw_at_risk == 400
+    assert positions["openai"].mw_at_risk == 600
+    assert positions["openai"].at_risk_projects == 1
+    assert positions["oracle"].at_risk_projects == 1
+
+
+def test_a_parked_pair_is_not_welded_back_in_by_a_third_row(session):
+    """The defect: parking (A, B) still let A and B share one group.
+
+    `suspected_duplicates` drops a parked pair, but `duplicate_groups` unions
+    transitively, so (A, C) and (B, C) welded A and B together anyway and B — a
+    campus somebody declared a separate site — was set aside from the totals.
+    `pairs.py` says parking exists so that a false pair cannot remove a real
+    campus's capacity from a number somebody quotes.
+    """
+    from tracker.pairs import park
+
+    a = _project(session, name="Alpha", company="Meta", city="Abilene", mw_planned=300)
+    b = _project(session, name="Alpha II", company="Meta", city="Abilene", mw_planned=300)
+    c = _project(session, name="Alpha III", company="Meta", city="Abilene", mw_planned=300)
+    session.flush()
+
+    # A~C and B~C are still suspected; only A~B has been ruled out by hand.
+    pairs = [
+        capex.DuplicatePair(
+            a_id=a.id,
+            a_company=a.company,
+            a_name=a.name,
+            b_id=c.id,
+            b_company=c.company,
+            b_name=c.name,
+            locality="abilene",
+            state="TX",
+            b_mw=300.0,
+        ),
+        capex.DuplicatePair(
+            a_id=b.id,
+            a_company=b.company,
+            a_name=b.name,
+            b_id=c.id,
+            b_company=c.company,
+            b_name=c.name,
+            locality="abilene",
+            state="TX",
+            b_mw=300.0,
+        ),
+    ]
+    park(session, [a.id, b.id], reason="two separate campuses", by="test")
+    session.flush()
+
+    assert capex.duplicate_groups(pairs) == [[a.id, b.id, c.id]], "the union still forms"
+    position = {p.key: p for p in capex.rollup(session, pairs=pairs)}["meta"]
+    assert position.mw_planned == 900, "so nothing is held out of the total"
+    assert position.duplicate_rows_skipped == 0
+
+
+def test_an_unjudged_group_of_three_still_holds_two_rows_out(session):
+    """The control: with nothing parked, the transitive group behaves as before."""
+    a = _project(session, name="Alpha", company="Meta", city="Abilene", mw_planned=300)
+    b = _project(session, name="Alpha II", company="Meta", city="Abilene", mw_planned=300)
+    c = _project(session, name="Alpha III", company="Meta", city="Abilene", mw_planned=300)
+    session.flush()
+
+    pairs = [
+        capex.DuplicatePair(
+            a_id=x.id,
+            a_company=x.company,
+            a_name=x.name,
+            b_id=c.id,
+            b_company=c.company,
+            b_name=c.name,
+            locality="abilene",
+            state="TX",
+            b_mw=300.0,
+        )
+        for x in (a, b)
+    ]
+    position = {p.key: p for p in capex.rollup(session, pairs=pairs)}["meta"]
+    assert position.mw_planned == 300, "one representative speaks for the campus"
+    assert position.duplicate_rows_skipped == 2
 
 
 def test_an_unconfirmed_obstacle_counts_toward_exposure_and_is_disclosed(session):
@@ -309,6 +451,30 @@ def test_coverage_reports_how_much_of_the_database_is_attributed(session):
     assert cover["named_tenant_pct"] == 25.0
     assert cover["self_built_pct"] == 25.0
     assert cover["attributed_pct"] == 50.0
+
+
+def test_the_coverage_footer_credits_a_campus_the_table_credits_to_nobody(session):
+    """The footer read `customer_key(p.customer)` and the table read `attribute`.
+
+    A campus whose sources name several buyers is credited to none of them, so the
+    table files it with no named customer — and the footer, reading the column
+    directly, counted it as attributed. The number a reader checks the footer
+    against is the table printed above it, so the two disagreeing is the worst
+    arrangement: the footer reported a higher attributed share than the view shows.
+    """
+    matador = _project(
+        session, name="Project Matador", company="Fermi America", customer="AMD", mw_planned=11000.0
+    )
+    for name in ("TensorWave", "AMD", "Amazon"):
+        _buyer(session, matador, name)
+    _project(session, name="Plain", company="Meta")
+
+    assert capex.attribute(matador)[1] == "", "the table credits this campus to nobody"
+    cover = capex.coverage(session)
+    assert cover["projects"] == 2
+    assert cover["named_tenant_pct"] == 0.0
+    assert cover["self_built_pct"] == 50.0
+    assert cover["attributed_pct"] == 50.0, "the footer now agrees with the table"
 
 
 def test_an_operator_named_as_a_customer_is_flagged_not_corrected(session):
@@ -897,6 +1063,28 @@ def test_year_columns_drop_the_past_and_cap_the_future():
     assert len(capex.year_columns([sprawl], start=2026)) == capex.MAX_YEAR_COLUMNS
 
     assert capex.year_columns([], start=2026) == []
+
+
+def test_a_year_the_grid_cannot_fit_is_reported_rather_than_dropped():
+    """The width budget is deliberate; silently truncating is not.
+
+    A buyer whose pipeline runs past the last column used to lose that year's
+    megawatts with nothing saying so, and the year columns no longer summed to the
+    planned total above them.
+    """
+    sprawl = capex.Position(name="b", key="b", mw_by_year={2026: 1.0, 2032: 40.0})
+    shown = capex.year_columns([sprawl], start=2026)
+    dropped = capex.year_columns_dropped([sprawl], start=2026)
+
+    assert shown == [2026, 2027, 2028, 2029, 2030, 2031]
+    assert dropped == [2032]
+    assert set(shown) | set(dropped) == set(range(2026, 2033)), "nothing is lost"
+
+
+def test_nothing_is_reported_when_the_grid_fits():
+    fits = capex.Position(name="a", key="a", mw_by_year={2026: 1.0, 2030: 2.0})
+    assert capex.year_columns_dropped([fits], start=2026) == []
+    assert capex.year_columns_dropped([], start=2026) == []
 
 
 def test_quarter_columns_stay_data_only():

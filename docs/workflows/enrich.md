@@ -337,6 +337,19 @@ agent's citations stay on the row as evidence. 38 stored figures rested on the a
 alone when this went live. Its other figures now keep whether the sentence states a
 plan, a contract or a guess (`_fact_axes`), as the article reader's always have.
 
+**The sentence has to state the value, as it does on the crawl path.** Until
+2026-12-04 this pass checked only that the quote was *published* — `agent.verbatim`
+— and not that it asserted the figure, so an agent could cite a real sentence from
+a real article and attach a number the sentence never mentions. The value then
+landed in `claims` with no 待确认 marker, so `upsert.derive_fields` counted it as
+quote-backed: it raised the row's confidence, counted toward "9 of 12", and took
+the field off the worklist (`enrich.pursuable`), so the right figure had to be
+found again at full price or never was. `gapfill.apply_facts` now runs
+`crawl._stated_in` on the accepted sentence, and `phase` goes through
+`normalize.norm_phase` as every other path does — a model writing "Cancelled" used
+to arrive as a string outside `vocab.PHASES`, which `upsert._resolve_ladder`
+ignores by exact membership, so the terminal stop was dropped in silence.
+
 A fact from an article the row already cites is **added to** that citation, not
 written over it. The agent reports only the gaps it came for, so treating its
 answer as a re-read of the whole article would erase every other claim the

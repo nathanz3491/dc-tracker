@@ -410,6 +410,21 @@ def _normalize_for_match(text: str) -> str:
     return re.sub(r"\s+", " ", folded).strip().lower()
 
 
+def _contains_word(haystack: str, needle: str) -> bool:
+    """`needle` in `haystack` as a whole run of words, not as a fragment of one.
+
+    A bare substring test confirmed `company="Meta"` from "the metaverse campus in
+    Abilene" and from "a metal plant in Texas" — a company the article never named,
+    on a column that is `FILL_ONLY` (so nothing downstream ever corrects it) and
+    that decides the row's `dedup_key`. Both sides arrive already folded by
+    `_normalize_for_match`; an empty needle matches nothing, so a missing value
+    cannot confirm itself.
+    """
+    if not needle:
+        return False
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
+
+
 def _normalize_with_offsets(text: str) -> tuple[str, list[int]]:
     """Normalize, and keep an index back to the original for every character.
 
@@ -1389,9 +1404,10 @@ def _stated_in(field: str, value: Any, quote: str) -> bool:
         )
 
     # Everything else is a string we copied out of the article, so it has to be
-    # in the quote verbatim.
+    # in the quote verbatim — as words, not as a fragment of one. See
+    # `_contains_word`: "Meta" is not stated by "the metaverse campus".
     if isinstance(value, str) and value.strip():
-        return _normalize_for_match(value) in _normalize_for_match(quote)
+        return _contains_word(_normalize_for_match(quote), _normalize_for_match(value))
     return False
 
 
@@ -1615,7 +1631,9 @@ def axis_gate(
     `as_of` is checked for parseability and for the one contradiction a date can
     have with a modality: something `achieved` cannot be dated in the future. It
     is deliberately not checked against the article's own publication date, which
-    would refuse every correct backward reference.
+    would refuse every correct backward reference — and not against the sentence
+    either, which was measured and would have refused 8 of the 9 terminal-phase
+    dates in the snapshot. See `docs/known-limitations.md` #23.
 
     `basis` is the one axis **nothing asks the model for**. It is read out of the
     quote alone, because that is the correction `scope` earned: a label the model
@@ -3307,7 +3325,7 @@ def _parties(raw: dict[str, Any], article_text: str, company: str | None) -> lis
         # in-article check, because `evidence_gate` has already ruled on it: it is
         # either quote-backed or already 待确认 in `claims`, and re-refusing it
         # here would delete the one party every article has.
-        if low_name != stated and low_name not in haystack:
+        if low_name != stated and not _contains_word(haystack, low_name):
             log.debug("party %r is not named in the article; dropped", _for_log(name))
             continue
         slot = (low_name, role)
@@ -5105,8 +5123,16 @@ def _split_cached(urls: list[str], cache_dir: Path | None) -> tuple[list[FetchRe
                     url,
                     True,
                     markdown=path.read_text(encoding="utf-8"),
-                    fetched_at=dt.datetime.fromtimestamp(path.stat().st_mtime).replace(
-                        microsecond=0
+                    # UTC, like every other timestamp in this schema
+                    # (`models.utcnow`, `discover`, `overnight`, `webui.sessions`).
+                    # `fromtimestamp` without a tz reads the host's local time, so
+                    # on a host east of UTC a cached re-read stamped a citation in
+                    # the future — and `upsert` only ever moves `fetched_at`
+                    # forward, so that future stamp was adopted and then won every
+                    # merge tiebreak while the source never looked stale. West of
+                    # UTC it read hours staler than it was.
+                    fetched_at=dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).replace(
+                        tzinfo=None, microsecond=0
                     ),
                     via="cache",
                 )

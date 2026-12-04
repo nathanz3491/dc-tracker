@@ -37,9 +37,18 @@ from tracker.models import Project
 log = logging.getLogger(__name__)
 
 #: Dollars per megawatt outside which one of the two figures is wrong. The band is
-#: deliberately generous: a bare powered shell can be under $2M/MW and a
-#: liquid-cooled AI build with land runs past $30M/MW, so anything outside
+#: deliberately generous: a bare powered shell can be under $2M/MW and an all-in AI
+#: campus that buys its own accelerators runs past $50M/MW, so anything outside
 #: [$0.3M, $60M] is not an expensive or a cheap project — it is a unit error.
+#:
+#: **Not the ingest ceiling, and the difference is the point.** `crawl.MAX_USD_PER_MW`
+#: is $50M and demotes a figure to 待确认 at write time, so a stored figure rarely
+#: exceeds it. What this catches is a pair whose *ratio moved after the write* — a
+#: capacity corrected downward, a figure that arrived by a path with no ratio gate
+#: (a hand-curated seed, the agent) — and for that the looser band is right: the
+#: question here is "is this pair a unit error", not "is this article about this
+#: campus". Two thresholds, two decisions; the message below states the band it
+#: actually uses rather than the one the reader might assume from the ingest rule.
 USD_PER_MW_FLOOR = 300_000
 USD_PER_MW_CEILING = 60_000_000
 
@@ -131,6 +140,7 @@ def check_project(project: Project, *, settings: Any = None) -> list[UnitFinding
     """Every plausibility check against one row. Pure, read-only."""
     from tracker import blocks as blocks_mod
     from tracker.compute import h200_equivalent
+    from tracker.confidence import cited_fields
 
     out: list[UnitFinding] = []
 
@@ -176,12 +186,11 @@ def check_project(project: Project, *, settings: Any = None) -> list[UnitFinding
     if mw and mw >= 5 and project.investment_usd:
         per_mw = project.investment_usd / mw
         if per_mw < USD_PER_MW_FLOOR or per_mw > USD_PER_MW_CEILING:
-            direction = "low" if per_mw < USD_PER_MW_FLOOR else "high"
             add(
                 "usd_per_mw_out_of_band",
                 f"${per_mw:,.0f} per MW (${project.investment_usd:,} over {mw:g} MW) "
-                f"— implausibly {direction}; real builds run $2M-$30M per MW, so one "
-                "of the two figures is wrong",
+                f"— outside the ${USD_PER_MW_FLOOR / 1e6:,.1f}M-${USD_PER_MW_CEILING / 1e6:,.0f}M "
+                "per MW band a real build can land in, so one of the two figures is wrong",
                 "check which figure has the quote; the unquoted one is the suspect",
             )
 
@@ -214,7 +223,15 @@ def check_project(project: Project, *, settings: Any = None) -> list[UnitFinding
     # `h200_equivalent` is derived from capacity, so the pair can only disagree
     # when one moved and the other did not — which is how Applied Digital
     # Jamestown was caught saying 7,500 MW beside an H200 figure meaning 7 MW.
-    if project.h200_equivalent and mw:
+    #
+    # **A count a source stated is not this check's business.**
+    # `upsert.apply_h200_equivalent` lets a cited chip count win over the derivation
+    # on purpose — an article saying "100,000 GPUs" has answered the question
+    # directly — so on such a row the two figures are *supposed* to differ, and the
+    # remedy this finding offers is one the recompute itself refuses. Left in, a
+    # campus whose source states a chip count was reported every night, forever,
+    # with nothing an operator could do about it.
+    if project.h200_equivalent and mw and "h200_equivalent" not in cited_fields(project.sources):
         expected = h200_equivalent(project.mw_built or mw, settings=settings)
         if expected and not (0.5 <= project.h200_equivalent / expected <= 2.0):
             add(

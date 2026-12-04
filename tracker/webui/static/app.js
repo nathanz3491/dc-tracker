@@ -193,19 +193,6 @@ function fmt(key, v) {
   if (key === "last_verified_at" || key === "updated_at") return String(v).slice(0, 10);
   return String(v);
 }
-/* The same conversion `tracker/compute.py` does, used only to tell a derived
- * count from a cited one so the drawer can label it. Kept in step by the ratio
- * the backend ships in the dataset — never hard-coded here, because two copies
- * of an assumption drift and the label would then lie about provenance. */
-function h200FromMw(mw, kwEach) {
-  if (mw == null || Number(mw) < 0.1) return null;
-  const exact = (Number(mw) * 1000) / (kwEach || H200_KW);
-  const magnitude = Math.floor(Math.log10(exact));
-  const step = Math.pow(10, Math.max(0, magnitude - 1));
-  return Math.round(exact / step) * step;
-}
-let H200_KW = 1.3;  // replaced from the dataset on load
-
 const place = (p) => (p.city || (p.county ? p.county + " Co." : "")) + (p.state ? ", " + p.state : "");
 /* A company as every page prints it: the one name the server gives each company
  * (`company.display_names` — the roster's, else the spelling most rows use), not
@@ -2792,7 +2779,11 @@ const SEV_TONE = { blocking: "--danger", material: "--warning", watch: "--muted-
  *
  * Every figure here is derived in the page from two payload scalars AND LABELLED
  * as derived. That is within the rule `dataset.py` states — the browser must not
- * re-implement a JUDGEMENT — and `h200FromMw` is the existing precedent.
+ * re-implement a JUDGEMENT. The one thing it used to re-implement was the H200
+ * conversion, which is now the server's `h200_cited` flag: both the count and the
+ * capacity behind it are rounded, and two roundings that disagree by one step
+ * read as a different provenance — `Math.round` takes a half up where Python's
+ * takes it to even, so a 16.25 MW campus was labelled as a source's own figure.
  *
  * Deliberately no "×N households" or "×N times the parish's usage", which is the
  * one LouisianAI idea this codebase should refuse: we hold no consumption
@@ -2833,7 +2824,9 @@ function InContext({ p, data }) {
     p.h200_equivalent && {
       label: "compute",
       value: fmt("h200_equivalent", p.h200_equivalent),
-      note: `H200-equivalent at ${data.kwPerH200} kW each — derived from megawatts, not cited`,
+      note: p.h200_cited
+        ? "a source stated this accelerator count outright — not derived from megawatts"
+        : `H200-equivalent at ${data.kwPerH200} kW each — derived from megawatts, not cited`,
     },
     acct?.total_is_floor && {
       label: "itemised",
@@ -7060,7 +7053,6 @@ function App() {
   const watch = useWatchState(data?.allow_watch);
 
   const load = useCallback(() => api("/api/dataset").then((payload) => {
-    if (payload.kwPerH200) H200_KW = payload.kwPerH200;
     setData(payload);
     setError(null);
     // The whole error object, not just its message: `unreachable` is what lets

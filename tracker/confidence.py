@@ -345,6 +345,24 @@ def cited_fields(sources: Iterable[SourceView]) -> set[str]:
     return out
 
 
+def _quoted(source: SourceView, field_name: str) -> bool:
+    """True when this citation's claim for `field_name` is quote-backed.
+
+    `source.fields` lists the fields the evidence gate confirmed and nothing else
+    (`upsert.derive_fields`, over `confirmed_claims()`), while `source.claims`
+    holds **every** claim the model made, confirmed or 待确认. So membership of
+    `fields` is exactly the question "did a sentence somebody published state
+    this", and it is the only thing that makes a claim able to corroborate or
+    contradict another.
+
+    Identity fields are exempt from the gate by design and are always in
+    `fields`, so this does not weaken them — they are not in `KEY_FIELDS` anyway.
+    """
+    if not source.fields:
+        return False
+    return field_name in {part.strip() for part in source.fields.split(",") if part.strip()}
+
+
 def values_conflict(a: object, b: object) -> bool:
     """True if two claims for the same field genuinely disagree."""
     if a is None or b is None:
@@ -366,10 +384,20 @@ def find_conflicts(sources: Sequence[SourceView]) -> dict[str, list[object]]:
 
     Numeric claims within :data:`CONFLICT_TOLERANCE` are treated as agreeing —
     "900 MW" and "1,000 MW" are the same story told twice, not a contradiction.
+
+    **Only quote-backed claims are compared.** `source.claims` holds every claim
+    a model made, including the ones the evidence gate refused, so reading it
+    directly let a 待确认 guess dock a well-sourced row a whole point and drop it
+    into `tracker review`. A disagreement is only a disagreement when somebody
+    published both figures.
     """
     conflicts: dict[str, list[object]] = {}
     for field_name in KEY_FIELDS:
-        values = [s.claims[field_name] for s in sources if s.claims.get(field_name) is not None]
+        values = [
+            s.claims[field_name]
+            for s in sources
+            if s.claims.get(field_name) is not None and _quoted(s, field_name)
+        ]
         if len(values) < 2:
             continue
         if any(values_conflict(values[0], other) for other in values[1:]):
@@ -381,13 +409,21 @@ def find_agreements(sources: Sequence[SourceView]) -> set[str]:
     """Key fields where two or more *independent* sources agree.
 
     Independence is by domain: one outlet repeating itself is not corroboration.
+
+    **And a claim has to be quote-backed to corroborate anything**, for the
+    reason :func:`find_conflicts` gives. Before this, a second URL whose every
+    claim the gate had refused still added "independent agreement on mw_planned"
+    and lifted the row from 2 to 3 — the top of the scale, which means "more than
+    one party says so" — on the strength of a guess. That is precisely the
+    laundering the 待确认 tier exists to prevent, and :func:`compute` already
+    applies the rule to the domain count beside it.
     """
     agreed: set[str] = set()
     for field_name in KEY_FIELDS:
         by_domain: dict[str, object] = {}
         for s in sources:
             value = s.claims.get(field_name)
-            if value is None:
+            if value is None or not _quoted(s, field_name):
                 continue
             by_domain.setdefault(registrable_domain(s.url), value)
         values = list(by_domain.values())

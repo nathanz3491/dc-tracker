@@ -237,25 +237,152 @@ More generally there is no staleness concept per row: nothing re-checks a projec
 whose `phase` was last read a year ago, and `tracker clean`'s `vintage_current`
 condition measures the *prompt* that read it rather than the age of the reading.
 
-### 13 — `/api/health` cannot report the commit from a worktree checkout
+### 19 — The sparse-row confidence guard cannot fire on 97% of rows
 
 | | |
 | --- | --- |
-| first observed | 2026-09-10 |
-| status | **open, low priority** — production is unaffected |
+| first observed | 2026-12-04 |
+| status | **open, deliberately** — fixing it is a scoring policy change, not a bug fix |
+| measured | 13 of 437 rows fall under `MIN_FIELDS_FOR_HIGH_CONFIDENCE`; 424 can never be capped |
 
-`webui.deployed_commit` reads `home()/".git"/"HEAD"` as a path, which is correct
-for an ordinary checkout and for the production host. In a **git worktree** `.git`
-is a pointer *file*, not a directory, so the read fails and the endpoint reports
-`None` while `git rev-parse` in the same directory answers correctly.
+`confidence.compute` refuses the top of the scale to a row carrying fewer than
+five tracked fields, so that a citation naming only a campus's identity cannot
+lift it to 3. Four of the twelve tracked fields are **schema-guaranteed** —
+`name`, `company` and `state` are `NOT NULL`, `phase` is `NOT NULL DEFAULT`, and
+`city`-or-`county` is required to create a row at all — so almost every row
+clears the threshold on fields that say nothing about the project. The guard is
+effectively dead.
 
-`tests/test_webui.py::test_health_reports_the_commit_it_is_serving` fails for this
-reason when the suite is run from a worktree. The fix is to follow the
-`gitdir:` pointer when `.git` is a file.
+Counting only the eight evidence-bearing fields instead would make it real, and
+would cap **46–71% of rows** at confidence 1 and flood `tracker review`. That is
+a different scoring policy with a large operational blast radius, so it is
+recorded here with the measurement rather than shipped as a correction.
+
+### 20 — A stated chip count can never reach `h200_equivalent` from a crawl
+
+| | |
+| --- | --- |
+| first observed | 2026-12-04 |
+| status | **open** — needs a decision about trusting an unverifiable conversion |
+| measured | 0 of 437 rows carry a citation for the column; the prompt asks for it on every article |
+
+`prompts/extract-v1.txt` asks for `h200_equivalent` and devotes a field note to
+how to convert other parts to H200-equivalents (H100 ~0.9, A100 ~0.3, B200 ~2.2,
+GB200 ~2.5), ending "a guess here overwrites it with a worse number wearing a
+citation". `crawl._coerce` has no key for the field and `_stated_in` no branch,
+so every stated count is discarded and the column always holds the
+megawatts-derived estimate.
+
+**It is not a one-line fix.** The prompt asks the model to *convert*, so the
+stored number is deliberately absent from the sentence it came from — no
+value-match gate can evidence it. `upsert.apply_h200_equivalent` lets a cited
+count beat the derivation, so enabling the write path means trusting a number
+nothing published, on a column that would then override a correct derived figure.
+The gate could bound the magnitude (the documented conversions span 0.3–2.5×),
+which would catch a wild hallucination and not a wrong factor — but choosing that
+band is a product decision, not a repair.
+
+### 21 — The agent path records no claim envelope
+
+| | |
+| --- | --- |
+| first observed | 2026-12-04 |
+| status | **open** — one unit of work, and it starts with the tool schema |
+| measured | `gapfill._fact_axes` passes `{}` to `axis_gate`; `record_facts` never asks for the axes |
+
+`crawl.axis_gate` reads `bound`, `modality` and `as_of` **only from the model's
+evidence entry**, never from the quote. `gapfill._fact_axes` passes an empty
+entry, so all three collapse to their neutral defaults on every agent citation —
+and the `record_facts` schema offers the model only `field`, `value`, `url` and
+`quote`, so there is nothing to pass. `basis` and `scope` survive because they
+are read out of the wording.
+
+The consequence is that the rule documented at `upsert.py` — *a plan its sentence
+states as a minimum is not contradicted by more running* — can never fire on an
+agent citation: an agent-cited "more than 20 MW" plan is treated as an exact
+20 MW and can be displaced by a rival figure. No repair command can recover the
+axes, because they were never stored. Fixing it needs the schema to ask, the
+fact dict to be carried through `apply_facts` rather than reduced to
+`(value, quote)`, and only then a `backfill` to re-gate what is already stored.
+
+### 22 — An obstacle on a finished track still reads as blocking it
+
+| | |
+| --- | --- |
+| first observed | 2026-12-04 |
+| status | **open, deliberately** — the obvious fix costs more signal than it saves |
+| measured | 17 of 2,185 track-instances across 437 projects are complete *and* obstructed |
+
+`tracks.RISK_TRACK` maps an obstacle to the track it blocks, and a track whose
+ladder is finished has nothing left to block. `chip_supply` is the clearest
+case: 3 of the 4 open ones sit on `operational` campuses, so the construction
+track reads "complete, obstructed" — a campus that was built and is waiting for
+accelerators, reported as a construction problem. The PRD's own line for
+construction obstacles is 变压器或冷却设备 (transformers or cooling equipment),
+which accelerators are not.
+
+The general fix — an obstacle cannot block a track with no milestone left — is
+one line on `TrackState.is_blocked`, and it is **not** the right change. The
+binding constraint is what `binding_blocker` returns, and that is what "Blocked
+on" prints; Colossus has all four tracks complete and obstructed at once, so the
+fix would blank its binding constraint while leaving four real obstacles open.
+Moving `chip_supply` to another track only relocates the mismatch, since no track
+among the five is "compute deployment". `feed.py` already filters blocked tracks
+on `next_milestone`, which is the reading the rest of the surfaces do not make.
+
+### 23 — `as_of` is the model's date, and an invented one can delete a real `cancelled`
+
+| | |
+| --- | --- |
+| first observed | 2026-12-04 |
+| status | **open, deliberately** — the obvious gate was measured and would destroy the axis |
+| measured | 8 of the 9 terminal-phase claims carrying an `as_of` state no year in their own quote; none of the 9 precedes its own source's announcement claim |
+
+`crawl.axis_gate` checks `bound` and `modality` against the wording of the
+sentence, and parses `as_of` for validity alone. That asymmetry is the defect:
+`upsert.hold_out_early_stops` holds a paused, cancelled or denied claim out of the
+merge when its `as_of` month precedes the campus's earliest quoted announcement,
+and `stale_claims` dates a claim by `as_of` before its article's publication — so
+a date the article never gave can delete a real `cancelled` or let a stale figure
+beat a live one.
+
+The obvious repair is to require the date to appear in the sentence, as the other
+two axes do. **It was written, measured and reverted.** A cancellation is reported
+as news and the date is the article's, not the sentence's: 8 of the 9 terminal
+claims carrying an `as_of` state no year in their own quote, including a real
+`cancelled` for Microsoft Racine, Cyxtera, the University of Delaware and Karis
+Critical. The rail would have dropped 8 of 9 legitimate dates to close a hole that
+holds nothing out on the snapshot.
+
+Requiring the year *inside* `hold_out_early_stops` instead is worse, not better:
+it trades "delete a real cancellation on an invented date" for "apply a foreign
+cancellation on a real but unstated date", and the measurement says the second is
+the likelier of the two. A gate that can distinguish them needs the article's
+publication date in hand, which `axis_gate` deliberately does not receive —
+checking `as_of` against it would refuse every correct backward reference ("as of
+December 2016" in a 2026 article).
 
 ---
 
 ## Fixed
+
+### 13 — `/api/health` could not report the commit from a worktree checkout
+
+| | |
+| --- | --- |
+| first observed | 2026-09-10 |
+| status | **fixed 2026-09-16** — `webui._git_dirs`, `webui.deployed_commit` (commit `0d2ea77`) |
+
+`webui.deployed_commit` read `home()/".git"/"HEAD"` as a path, which is correct
+for an ordinary checkout and for the production host. In a **git worktree** `.git`
+is a pointer *file*, not a directory, so the read failed and the endpoint reported
+`None` while `git rev-parse` in the same directory answered correctly.
+
+`_git_dirs` now follows the `gitdir:` pointer and reads `commondir` beside it,
+because **HEAD is per-worktree and refs are shared** — the loose ref and
+`packed-refs` live in the common directory, not the worktree's. This entry sat
+open for six days after the fix landed; the register is only as good as the pass
+that closes it.
 
 ### 18 — The console downloaded the whole database before it could show anything
 

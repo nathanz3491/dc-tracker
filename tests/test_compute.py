@@ -189,3 +189,59 @@ def test_a_row_with_no_capacity_stays_empty_through_a_recompute(session):
     thin = _project(session, mw_planned=None)
     recompute_h200(session)
     assert thin.h200_equivalent is None
+
+
+# --- where the number came from, which is not the same question ---------------
+#
+# The page used to label every count "derived from megawatts, not cited", and
+# worked that out by recomputing the conversion in JavaScript — where `Math.round`
+# takes a half up and Python's takes it to even, so a 16.25 MW campus read as a
+# source's own figure on the strength of a rounding difference. The payload now
+# carries the answer, asked of the citations that hold it.
+
+
+def test_the_payload_says_whether_a_source_stated_the_count(session):
+    from tracker.models import Source
+    from tracker.webui.dataset import project_payload
+
+    derived = _project(session, mw_planned=48.0)
+    stated = _project(session, mw_planned=48.0, name="Stated", dedup_key="meta|stated")
+    session.add(
+        Source(
+            project_id=stated.id,
+            url="https://example.test/chips",
+            source_type="trade_press",
+            claims='{"h200_equivalent": 100000}',
+            fields="h200_equivalent",
+            extractor="crawl:v1",
+        )
+    )
+    session.flush()
+    session.refresh(stated)
+
+    assert project_payload(derived)["h200_cited"] is False
+    assert project_payload(stated)["h200_cited"] is True
+
+
+def test_a_count_a_citation_never_confirmed_is_not_treated_as_stated(session):
+    """`source.fields` lists only what the evidence gate confirmed, so an
+    unconfirmed claim for the column is not a stated chip count."""
+    from tracker.models import Source
+    from tracker.webui.dataset import project_payload
+
+    project = _project(session, mw_planned=48.0)
+    session.add(
+        Source(
+            project_id=project.id,
+            url="https://example.test/unconfirmed",
+            source_type="trade_press",
+            claims='{"h200_equivalent": 100000}',
+            fields="mw_planned",
+            unconfirmed_fields="h200_equivalent",
+            extractor="crawl:v1",
+        )
+    )
+    session.flush()
+    session.refresh(project)
+
+    assert project_payload(project)["h200_cited"] is False

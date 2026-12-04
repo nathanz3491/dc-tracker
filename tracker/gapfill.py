@@ -262,6 +262,24 @@ def _coerce(field_name: str, raw: Any) -> Any:
             return dt.date.fromisoformat(str(raw).strip()[:10])
         except ValueError:
             return None
+    if field_name == "phase":
+        # `phase` is the one value the merge reads as a ladder, and it compares by
+        # exact membership (`upsert._resolve_ladder`: `c.value in rank`, `c.value in
+        # terminal`). Every other path normalises before storing — `crawl`,
+        # `manual`, `pjm` — so a model writing "Cancelled" or "Operational" arrived
+        # here as a string outside `vocab.PHASES` and was silently ignored: the row
+        # kept its old phase while `source.claims` and `source.fields` both said
+        # otherwise. `phase` is a `CLAIM_OWNED_FIELD`, so nothing downstream
+        # complains. A phase the vocabulary does not have is refused rather than
+        # stored, which is what `manual` does.
+        from tracker.normalize import NormalizationError, norm_phase
+        from tracker.vocab import PHASES
+
+        try:
+            value = norm_phase(str(raw))
+        except NormalizationError:
+            return None
+        return value if value in PHASES else None
     text = str(raw).strip()
     return text or None
 
@@ -338,6 +356,7 @@ def apply_facts(
     like three sources agreeing.
     """
     from tracker.agent import verbatim
+    from tracker.ingest.crawl import _stated_in as stated_in
     from tracker.ingest.crawl import classify_source_type
     from tracker.ingest.records import IngestRecord, SourceRecord
     from tracker.models import utcnow
@@ -379,6 +398,18 @@ def apply_facts(
         accepted, why = verbatim(quote, article)
         if not accepted:
             refused.append(f"{label}: {why}")
+            continue
+        # Being in the article is not the same as stating the value, and this path
+        # checked only the first. `crawl.evidence_gate` runs `_stated_in` on top of
+        # the verbatim run — the sentence has to *assert* the figure — and without
+        # it an agent could cite a real sentence from a real article and attach a
+        # number the sentence never mentions. That number then lands in `claims`
+        # with no `unconfirmed` marker, so `upsert.derive_fields` counts it as
+        # quote-backed: it raises the row's confidence, counts toward "9 of 12",
+        # and takes the field off the worklist (`enrich.pursuable`), so the correct
+        # value has to be found again at full price or never is.
+        if not stated_in(name, value, accepted):
+            refused.append(f"{label}: the quote does not state {value!r}")
             continue
 
         by_url.setdefault(url, {})[name] = (value, accepted)

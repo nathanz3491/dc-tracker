@@ -23,7 +23,7 @@ from tracker import __version__
 from tracker import delays as delays_mod
 from tracker import parties as parties_mod
 from tracker import required as required_list
-from tracker.confidence import SOURCE_WEIGHTS
+from tracker.confidence import SOURCE_WEIGHTS, cited_fields
 from tracker.dedup import company_key, company_slug, customer_key
 from tracker.export import fetch_projects, iso, to_json_object
 from tracker.gaps import measure as measure_gaps
@@ -283,6 +283,10 @@ def _capex_payload(session: Session, pairs: list[Any], positions: list[Any]) -> 
         "years": capex_mod.horizon(positions),
         "quarters": capex_mod.quarters(positions),
         "year_columns": capex_mod.year_columns(positions, start=as_of.year),
+        # What the width budget could not fit, so the page can say the year columns
+        # do not sum to the planned total rather than publishing a total that
+        # quietly does not add up. Empty whenever the grid fits.
+        "year_columns_dropped": capex_mod.year_columns_dropped(positions, start=as_of.year),
         "quarter_columns": capex_mod.quarter_columns(positions, start=as_of_quarter),
         "date_precision": capex_mod.date_precision(session),
         # How many stored capacities say which KIND of megawatt they are. The
@@ -574,6 +578,14 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     payload["nulls"] = _nulls(project)
     payload["unconfirmed_because"] = _unconfirmed_because(project)
     payload["filled"] = sum(1 for f in TRACKED_FIELDS if getattr(project, f, None) is not None)
+    # Whether the accelerator count is a source's own figure rather than a
+    # restatement of capacity. Asked of the citations, which are where the answer
+    # is, rather than recomputed in the browser: the page had `h200FromMw` doing
+    # the same arithmetic in JavaScript, where `Math.round` takes a half up and
+    # Python's `round` takes it to even — so a 16.25 MW campus was labelled "stated
+    # by a source" on the strength of a rounding difference. One question, one
+    # answer, asked where the evidence is.
+    payload["h200_cited"] = "h200_equivalent" in cited_fields(getattr(project, "sources", ()) or ())
     # Why this obstacle and not the other twenty-six. Computed by the module
     # that picked it, so the explanation cannot name a different risk than the
     # column holds.
@@ -688,9 +700,10 @@ def build(session: Session, *, db_path: str, schema_version: int) -> dict[str, A
         "sourceTypes": list(SOURCE_TYPES),
         "sourceWeight": dict(SOURCE_WEIGHTS),
         "trackedFields": list(TRACKED_FIELDS),
-        # The conversion the H200 column rests on. Sent rather than duplicated in
-        # the front end: the page needs it to tell a derived count from a cited
-        # one, and two copies of an assumption drift.
+        # The conversion the H200 column rests on, so the page can say which
+        # assumption a derived count carries. It does not recompute with it:
+        # whether a count is derived or a source's own is `h200_cited` on the row,
+        # because two roundings of one figure must not read as two provenances.
         "kwPerH200": _kw_per_h200(),
     }
 

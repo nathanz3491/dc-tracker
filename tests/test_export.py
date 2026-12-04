@@ -104,6 +104,9 @@ def test_csv_column_tuple_is_frozen():
 
     New columns go on the END. `risks` reads better beside `blocker`, and putting
     it there would have moved `confidence` and everything after it along by one.
+    `h200_equivalent` was appended for the same reason, and because `to_row` had
+    built it all along while `render_csv` writes only what this tuple names — so
+    the CSV was the one surface with no accelerator figure.
     """
     assert CSV_COLUMNS == (
         "id",
@@ -129,6 +132,7 @@ def test_csv_column_tuple_is_frozen():
         "mw_planned_basis",
         "mw_built_basis",
         "parties",
+        "h200_equivalent",
     )
 
 

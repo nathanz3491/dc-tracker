@@ -79,7 +79,7 @@ RULES
     "evidence": [{"field": "<a field of THIS block>", "quote": "<verbatim>"}]
   }],
   "investment_usd":  integer|null,
-  "phase":           "announced"|"permitting"|"construction"|"operational"|"paused"|"cancelled"|null,
+  "phase":           "announced"|"permitting"|"construction"|"operational"|"paused"|"cancelled"|"denied"|null,
   "first_announced": "YYYY-MM-DD"|null,
   "expected_online": "YYYY-MM-DD"|null,
   "notes":           string|null,
@@ -302,8 +302,13 @@ investment_usd   Whole US dollars, as an integer. Campus-wide only; a figure
                  projects are enlarged repeatedly (section 7) and the superseded
                  figure is the single most common wrong number in this database.
 phase            The furthest stage the article says the project has reached.
-                 Use "paused" for an indefinite hold and "cancelled" for
-                 abandoned or withdrawn.
+                 Use "paused" for an indefinite hold, "cancelled" for
+                 abandoned or withdrawn, and "denied" for a permit refused or
+                 plans voted down. "denied" is the one the evidence gate
+                 cannot reach any other way: it reads the words a rejection
+                 is written in, so a model answering "cancelled" to "supervisors
+                 rejected the plans" is refused as off-target and the denial is
+                 lost rather than stored.
                  "operational" REQUIRES the article to say the data center is
                  running: in service, energized and operating, or serving a
                  customer. Section 6 lists the phrases that are misread as

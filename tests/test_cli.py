@@ -2089,13 +2089,19 @@ def test_capex_json_is_parseable(dated_pipeline: Path):
     assert payload["year_columns"] == [2028, 2029, 2030]
     position = payload["positions"][0]
     for key in (
-        "h200_equivalent",
+        # Two restatements, each named for the megawatts it converts. The project
+        # column's `h200_equivalent` prefers built capacity per row, which is a
+        # per-site judgement that does not survive being summed, so a position
+        # reports the linear ones instead.
+        "h200_equivalent_planned",
+        "h200_equivalent_built",
         "investment_excluded_usd",
         "duplicate_rows_skipped",
         "mw_duplicate_skipped",
         "investment_duplicate_skipped_usd",
     ):
         assert key in position, key
+    assert "h200_equivalent" not in position, "the ambiguous name is gone"
 
 
 # --- what `--help` says about a command group ---------------------------------

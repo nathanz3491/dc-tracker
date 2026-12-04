@@ -215,6 +215,7 @@ def capex(
             {
                 "coverage": cover,
                 "year_columns": capex_mod.year_columns(positions, start=today.year),
+                "year_columns_dropped": capex_mod.year_columns_dropped(positions, start=today.year),
                 "quarter_columns": capex_mod.quarter_columns(
                     positions, start=f"{today.year}Q{(today.month - 1) // 3 + 1}"
                 ),
@@ -226,9 +227,18 @@ def capex(
                         "self_built": p.self_built,
                         "mw_planned": p.mw_planned,
                         "mw_built": p.mw_built,
-                        # Derived from MW, not a Position field — the same unit
-                        # conversion the project column uses.
-                        "h200_equivalent": h200_equivalent(p.mw_planned),
+                        # Two restatements, each named for the megawatts it
+                        # converts, and neither of them the project column's
+                        # `h200_equivalent`. That one prefers built capacity per
+                        # row, which is a per-site judgement that does not survive
+                        # being summed: a buyer with one campus half running and
+                        # one not started would be credited the running half of
+                        # the first and the whole of the second, and a reader
+                        # adding up the Compute column of those two rows would get
+                        # a different answer. A position's figures are linear in
+                        # the two columns above, so they stay additive.
+                        "h200_equivalent_planned": h200_equivalent(p.mw_planned),
+                        "h200_equivalent_built": h200_equivalent(p.mw_built),
                         "mw_unbuilt": p.mw_unbuilt,
                         "investment_usd": p.investment_usd,
                         "investment_excluded_usd": p.investment_excluded_usd,
@@ -321,6 +331,16 @@ def capex(
             "where a source that said only a year normalises to — those are a year of vagueness "
             "sitting in Q1.[/dim]"
         )
+    else:
+        dropped = capex_mod.year_columns_dropped(positions, start=today.year)
+        if dropped:
+            console.print(
+                f"[yellow]the year grid stops at {buckets[-1]}.[/yellow] [dim]Capacity is also "
+                f"dated {', '.join(str(y) for y in dropped)}, which the "
+                f"{capex_mod.MAX_YEAR_COLUMNS}-column width could not fit — so the year columns "
+                "do not sum to the planned total above. "
+                "`tracker capex --json` carries them in `year_columns_dropped`.[/dim]"
+            )
     console.print(
         "[dim]sums cover only cited figures — every number is a floor, not a total.[/dim]"
     )

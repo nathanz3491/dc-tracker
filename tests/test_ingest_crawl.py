@@ -4789,6 +4789,47 @@ def test_no_basis_is_recorded_for_a_field_that_cannot_have_one():
         assert "basis" not in got
 
 
+# --- the date a claim is "as of" is the model's, and why ----------------------
+#
+# `bound` and `modality` are checked against the wording; `as_of` is checked for
+# parseability and for the one contradiction a date can have with a modality —
+# something `achieved` cannot be dated in the future. It is deliberately **not**
+# required to appear in the sentence. Measured on the snapshot: 8 of the 9
+# terminal-phase claims carrying an `as_of` state no year in their own quote,
+# because a cancellation is reported as news and the date is the article's. A
+# year-in-quote rail would have dropped a real `cancelled` for Microsoft Racine,
+# Cyxtera, the University of Delaware and Karis Critical. `docs/known-limitations.md`
+# #23 records what that leaves open.
+
+
+def test_an_as_of_the_sentence_does_not_state_is_kept():
+    """The measured case, and the reason there is no rail here."""
+    got = crawl.axis_gate(
+        {"as_of": "2025-10-08"},
+        "Microsoft will not move forward with a data center development in a "
+        "Racine County community.",
+        field="phase",
+    )
+    assert got["as_of"] == "2025-10-08"
+
+
+# --- a name is not confirmed by a word that happens to contain it -------------
+
+
+def test_a_company_is_not_confirmed_by_a_word_that_contains_it():
+    """`company` is `FILL_ONLY`, so nothing downstream ever corrects a wrong one —
+    and it decides the row's `dedup_key`. A bare substring test confirmed "Meta"
+    from "the metaverse campus" and from "a metal plant in Texas"."""
+    assert not crawl._stated_in("company", "Meta", "The metaverse campus in Abilene is large.")
+    assert not crawl._stated_in("company", "Meta", "A metal plant in Texas.")
+
+
+def test_a_company_the_sentence_names_is_still_confirmed():
+    assert crawl._stated_in("company", "Meta", "Meta will build 2 GW at Richland Parish.")
+    assert crawl._stated_in("company", "Meta", "Meta's campus in Abilene.")
+    assert crawl._stated_in("county", "Loudoun", "The site sits in Loudoun County, Virginia.")
+
+
 def test_the_basis_markers_cover_every_non_default_value():
     from tracker.vocab import CLAIM_AXIS_DEFAULTS, CLAIM_BASES
 

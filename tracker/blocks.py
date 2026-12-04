@@ -327,33 +327,23 @@ def is_type_word_only(label: str) -> bool:
 
 #: Words that mark a named thing as GENERATING or DELIVERING power rather than
 #: consuming it. Taken from the vocabulary `prompts/_industry.txt` §2 enumerates,
-#: so the prompt that refuses to emit these as blocks and the rollup that refuses
-#: to count them cite one list.
-#:
-#: These belong to the utility, not the operator, and they are measured in a
-#: different kind of megawatt — a plant's nameplate output against a data center's
-#: IT load. Generation to serve a site is normally LARGER than the load: gas runs
-#: 1.1-1.5x for reserve margin, solar 3-4x because it produces about a quarter of
-#: nameplate over a year.
+#: Words that mean the tranche makes electricity. A plant's nameplate output
+#: against a data center's IT load are two different quantities, and generation
+#: built to serve a site is normally LARGER than the load: gas runs 1.1-1.5x for
+#: reserve margin, solar 3-4x because it produces about a quarter of nameplate over
+#: a year.
 _GENERATION_WORDS: Final[frozenset[str]] = frozenset(
     {
-        "battery",
-        "bess",
         "ccct",
         "ccgt",
         "generating",
         "generation",
-        "grid",
-        "interconnection",
         "nuclear",
         "plant",
         "plants",
         "powerplant",
         "ppa",
         "solar",
-        "storage",
-        "substation",
-        "transmission",
         "turbine",
         "turbines",
         "uprate",
@@ -362,9 +352,68 @@ _GENERATION_WORDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+#: Words that mean the tranche moves power to the campus rather than making it.
+#: A substation, a transmission line and an interconnection agreement are all
+#: quoted in megawatts by real projects — "a 240 MW grid connection", "the 765 kV
+#: substation serving the site" — and none of them is IT load, so all three stay
+#: out of the campus sum exactly as before. What changed is the label: they are
+#: not *generation*, and calling a substation "a utility's plant, generation is a
+#: different megawatt" tells a reader something false about the one piece of
+#: infrastructure that decides when a campus can energise.
+_GRID_DELIVERY_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "grid",
+        "interconnection",
+        "substation",
+        "transmission",
+    }
+)
+
+#: Words that mean the tranche stores power rather than making or moving it. A
+#: battery is usually the campus's own equipment behind its own meter, so "a
+#: utility's plant" is the wrong description of it too.
+#:
+#: **`storage` on its own is deliberately not here.** It is an ordinary
+#: data-center word — "cold storage expansion", "a CPU/storage building", "data
+#: storage" — and matching it bare took a campus's own building out of its
+#: capacity rollup and filed it as a utility's plant. `battery` and `bess` carry
+#: the meaning without the ambiguity.
+_STORAGE_WORDS: Final[frozenset[str]] = frozenset({"battery", "bess"})
+
+#: Every word that takes a tranche out of the campus's IT-load sum, whichever kind
+#: it is. Kept as one set so `is_generation` and its callers read one list.
+_POWER_WORDS: Final[frozenset[str]] = _GENERATION_WORDS | _GRID_DELIVERY_WORDS | _STORAGE_WORDS
+
+
+def _power_words(label: str | None, parent: str | None) -> set[str]:
+    """The vocabulary tokens of a tranche's own label and its parent's."""
+    words: set[str] = set()
+    for text in (label, parent):
+        if text:
+            words.update(part.strip(".,()") for part in str(text).lower().split())
+    return words
+
+
+def power_kind(label: str | None, parent: str | None = None) -> str | None:
+    """Which kind of power plant a tranche names, or None for a data-center part.
+
+    All three kinds are excluded from the campus's IT-load sum, so this changes no
+    figure; it exists so the residual line beside the arithmetic can say something
+    true. Generation is checked first because "gas plant with battery storage" is
+    a plant, and a plant is the quantity that most obviously is not IT load.
+    """
+    words = _power_words(label, parent)
+    if words & _GENERATION_WORDS:
+        return "generation"
+    if words & _GRID_DELIVERY_WORDS:
+        return "grid_delivery"
+    if words & _STORAGE_WORDS:
+        return "storage"
+    return None
+
 
 def is_generation(label: str | None, parent: str | None = None) -> bool:
-    """Whether a block names generation or grid plant rather than data center.
+    """Whether a block names power plant of any kind rather than a data center.
 
     Hyperion (#10) recorded 5,962 MW of Entergy's gas plants, solar farm and
     generating facilities as tranches of the campus, and `rollup` summed them into
@@ -379,12 +428,13 @@ def is_generation(label: str | None, parent: str | None = None) -> bool:
 
     `parent` is checked too because a bare "Unit 1" under a parent named for a
     power station is the station's unit, not the campus's.
+
+    True for all three kinds — generation, grid delivery and storage — because the
+    question every caller asks is "does this belong in the campus's IT-load sum",
+    and the answer is no for all of them. :func:`power_kind` is what distinguishes
+    them, for the residual line that has to say which.
     """
-    words = set()
-    for text in (label, parent):
-        if text:
-            words.update(part.strip(".,()") for part in str(text).lower().split())
-    return bool(words & _GENERATION_WORDS)
+    return bool(_power_words(label, parent) & _POWER_WORDS)
 
 
 # --- merge policy ------------------------------------------------------------
@@ -446,6 +496,8 @@ RESIDUAL_REASONS: Final[tuple[str, ...]] = (
     "unplaceable",
     "unitemised",
     "generation",
+    "grid_delivery",
+    "storage",
     "overlap",
     "out_of_scale",
     "same_as",
@@ -454,8 +506,19 @@ RESIDUAL_REASONS: Final[tuple[str, ...]] = (
 )
 
 #: Residuals named beside the total rather than inside it. See `accounted_mw`.
+#: All three kinds of power plant are here: none of them is the campus's IT load,
+#: so adding any of them in would make a campus fail to close.
 OUTSIDE_THE_TOTAL: Final[frozenset[str]] = frozenset(
-    {"overlap", "out_of_scale", "generation", "same_as", "superseded", "elsewhere"}
+    {
+        "overlap",
+        "out_of_scale",
+        "generation",
+        "grid_delivery",
+        "storage",
+        "same_as",
+        "superseded",
+        "elsewhere",
+    }
 )
 
 #: A tranche cannot be several times larger than the campus it is part of.
@@ -473,6 +536,14 @@ _RESIDUAL_NOTES: Final[dict[str, str]] = {
     "unplaceable": "names a phase without saying of which facility",
     "unitemised": "no source breaks this part of the campus down",
     "generation": "a utility's plant, not the data center — generation is a different megawatt",
+    "grid_delivery": (
+        "the grid connection serving the campus, not its computing load — a substation's "
+        "or a line's megawatts are not IT load"
+    ),
+    "storage": (
+        "power stored on site, not computing load — a battery's megawatts are not IT load, "
+        "and the model holds no MWh, so its duration is unknown"
+    ),
     "overlap": "tranches sum past the cited campus total — probably one described twice",
     "out_of_scale": "larger than the whole campus — almost always kilowatts read as megawatts",
     "same_as": "the same tranche under another name — counted once, under that name",
@@ -599,10 +670,21 @@ def account(project: Any, nested: Structure | None = None) -> Accounting:
         floor = True
 
     residuals: list[Residual] = []
+    # Each kind of power plant gets its own residual line. Splitting them out of one
+    # "generation" line is what lets the note say something true: a substation is not
+    # a utility's generating plant, and a battery is usually not the utility's at all.
+    power: dict[str, list[Any]] = {"generation": [], "grid_delivery": [], "storage": []}
+    for block in generation:
+        kind = power_kind(block.label, getattr(block, "parent", None))
+        if kind:
+            power[kind].append(block)
     for reason, mw, labels in (
         ("unconfirmed", tree.placed.unconfirmed, tree.unconfirmed_labels),
         ("unplaceable", tree.unplaced.total, tree.unplaced_labels),
-        ("generation", sum(b.mw for b in running(generation)), _labels(running(generation))),
+        *(
+            (kind, sum(b.mw for b in running(items)), _labels(running(items)))
+            for kind, items in power.items()
+        ),
         ("out_of_scale", sum(b.mw for b in rejected), _labels(rejected)),
         *((reason, *tree.set_aside[reason]) for reason in SET_ASIDE),
     ):

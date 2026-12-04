@@ -225,6 +225,77 @@ def test_a_single_claim_cannot_conflict_with_itself():
     assert find_conflicts([src("trade_press", "https://a.com/x", mw_planned=900)]) == {}
 
 
+# --- Only a quote-backed claim may corroborate or contradict -----------------
+#
+# `source.claims` holds every claim a model made; `source.fields` holds only the
+# ones the evidence gate confirmed. Reading `claims` directly let a 待确认 guess
+# both buy the trust of a quote and dock a row that had one.
+
+
+def test_an_unquoted_claim_cannot_corroborate():
+    """The defect: a second URL whose every claim was refused still lifted the row.
+
+    `find_agreements` read `claims`, so this reported "independent agreement on
+    mw_planned" and took a single-source row from 2 to 3 — the top of the scale,
+    which means more than one party says so.
+    """
+    quoted = src("trade_press", "https://www.dcd.com/a", mw_planned=900)
+    unquoted = src("general_media", "https://local.example/b", fields="", mw_planned=900)
+
+    assert find_agreements([quoted, unquoted]) == set()
+    assert compute([quoted], populated_tracked_fields=9).value == 2
+    assert compute([quoted, unquoted], populated_tracked_fields=9).value == 2
+
+
+def test_an_unquoted_claim_cannot_contradict():
+    """The mirror image: a guess the gate refused docked a well-sourced row a point."""
+    quoted = src("trade_press", "https://www.dcd.com/a", mw_planned=900)
+    unquoted = src("general_media", "https://local.example/b", fields="", mw_planned=120)
+
+    assert find_conflicts([quoted, unquoted]) == {}
+    score = compute([quoted, unquoted], populated_tracked_fields=9)
+    assert score.value == 2
+    assert not any("conflict" in r for r in score.reasons)
+
+
+def test_a_quoted_claim_still_corroborates_and_contradicts():
+    """The control: with the field in `fields`, both rules behave as before."""
+    quoted = src("trade_press", "https://www.dcd.com/a", mw_planned=900)
+    agreeing = src("trade_press", "https://www.dcf.com/b", mw_planned=900)
+    disagreeing = src("trade_press", "https://www.dcf.com/b", mw_planned=120)
+
+    assert find_agreements([quoted, agreeing]) == {"mw_planned"}
+    assert "mw_planned" in find_conflicts([quoted, disagreeing])
+
+
+def test_the_rule_is_per_field_not_per_source():
+    """A citation that quotes one field and guesses another corroborates only the first.
+
+    `_testifies` would have passed this source — it confirms `phase` — so filtering
+    whole sources is not enough; the check has to be on the claim.
+    """
+    quoted = src("trade_press", "https://www.dcd.com/a", mw_planned=900)
+    partial = src(
+        "trade_press",
+        "https://www.dcf.com/b",
+        fields="name,company,city,state,phase",
+        phase="construction",
+        mw_planned=900,
+    )
+
+    assert find_agreements([quoted, partial]) == set()
+    assert find_conflicts([quoted, partial]) == {}
+
+
+def test_an_absent_fields_list_claims_nothing():
+    """A pre-0007 row with no `fields` at all cannot corroborate or contradict."""
+    quoted = src("trade_press", "https://www.dcd.com/a", mw_planned=900)
+    legacy = src("trade_press", "https://www.dcf.com/b", fields=None, mw_planned=900)
+
+    assert find_agreements([quoted, legacy]) == set()
+    assert find_conflicts([quoted, legacy]) == {}
+
+
 # --- Coverage penalty -------------------------------------------------------
 
 

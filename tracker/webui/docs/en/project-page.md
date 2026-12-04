@@ -112,7 +112,7 @@ The timeline is a chart of the milestones reached on each track along one time a
 
 ## In context
 
-Starts closed. How this campus compares: its share of what is tracked in its state and overall, investment per megawatt (against a typical band of about $8–15 million per MW), compute — the capacity restated as NVIDIA H200 accelerators — and how much of its capacity is broken down into buildings or phases. Every figure here is worked out from two stored values and labelled as derived.
+Starts closed. How this campus compares: its share of what is tracked in its state and overall, investment per megawatt (against a typical band of about $8–15 million per MW), compute — the capacity restated as NVIDIA H200 accelerators, or the accelerator count itself when a source stated one — and how much of its capacity is broken down into buildings or phases. Every figure here is worked out from two stored values and labelled as derived; a chip count a source stated says so instead.
 
 ## Citations
 
