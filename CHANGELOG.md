@@ -48,6 +48,16 @@ initial build of the v1 PRD.
   listed in `fields` — which is exactly the question "did a sentence somebody
   published state this".
 
+  **Net, this raises more scores than it lowers.** Measured on the 2026-12-05
+  production copy, the deploy's recompute moves 268 of 1,581 campuses: 198 up and
+  70 down. 113 rise because their only "conflict" was a guess disagreeing with a
+  quote; 49 because guesses had been blocking agreement between real quotes; 36
+  for both reasons; 70 fall because their only agreement was a guess. 73 rows
+  leave `tracker review` and 26 join it. 35 rows end at 3 while still carrying an
+  unresolved conflict on another field. That comes from the existing scoring, which
+  adds a point for agreement on one field and takes one for conflict on another,
+  and this change makes it more common.
+
 - **The agent gap-fill pass now requires the sentence to state the value.** It
   checked only that the quote was published (`agent.verbatim`), not that it
   asserted the figure, so an agent could cite a real sentence from a real article
