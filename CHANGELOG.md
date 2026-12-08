@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First working version. Nothing has been released yet, so everything below is the
 initial build of the v1 PRD.
 
+### Added
+
+- **Sign-ups can skip the administrator's approval.** `tracker users approval off`
+  lets a new account in as soon as it confirms its email: the click that confirms
+  the address signs that browser in, and every admin gets a "new account" email in
+  place of "new sign-up waiting". The email confirmation stays, since the morning
+  email goes to that address, and new accounts still start without the AI panels and
+  API access. `tracker users approval` shows the setting and `on` restores the wait.
+  The setting is stored in the database (migration 0059) rather than `.env`, because
+  the console reads `.env` only at start-up and reads the database on every request,
+  so the change applies at once. Switching off lets in, and emails, anyone already
+  confirmed and waiting. Switching back on locks out nobody who joined in between.
+  The sign-up pages no longer count "of 3" steps, since there may be two.
+
 ### Changed
 
 - **The capex JSON's accelerator figure is now named for the megawatts it

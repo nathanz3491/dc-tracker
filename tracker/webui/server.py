@@ -1963,6 +1963,13 @@ class Handler(BaseHTTPRequestHandler):
         "account's confirmation link works for 24 hours; after that, an administrator "
         "reviews the request."
     )
+    #: The same answer while approval is off (`tracker users approval off`). It turns
+    #: on the switch alone, never on the address, so it still says nothing about which
+    #: addresses have accounts.
+    _CHECK_INBOX_OPEN: ClassVar[str] = (
+        "Check your inbox: we've emailed that address with what to do next. A new "
+        "account's confirmation link works for 24 hours and signs you straight in."
+    )
     _RESET_SENT: ClassVar[str] = (
         "If an account uses that address, we've sent it a link to choose a new password. "
         "It works for one hour."
@@ -1987,10 +1994,10 @@ class Handler(BaseHTTPRequestHandler):
     def _signup(self, body: dict[str, Any]) -> None:
         """Ask for an account. With an invite code this is `_register`, as before.
 
-        Without one, the address must be confirmed by a mailed link and an
-        administrator must approve the account before it can sign in (`accounts
-        .sign_up`). Refused outright on a console with no administrator, since
-        nobody could ever approve it.
+        Without one, the address must be confirmed by a mailed link and, while
+        approval is on, an administrator must approve the account before it can sign
+        in (`accounts.sign_up`). With approval on, refused outright on a console with
+        no administrator, since nobody could ever approve it.
         """
         if str(body.get("code") or "").strip():
             return self._register(body)
@@ -1999,6 +2006,9 @@ class Handler(BaseHTTPRequestHandler):
         url, refusal, status = self._forms_open()
         if refusal:
             return self._json(refusal, status=status)
+        with self.console.read_session() as session:
+            approval = accounts.approval_required(session)
+        check_inbox = self._CHECK_INBOX if approval else self._CHECK_INBOX_OPEN
         try:
             accounts.normalize_email(str(body.get("email") or ""))
             accounts.check_password_length(str(body.get("password") or ""))
@@ -2010,10 +2020,10 @@ class Handler(BaseHTTPRequestHandler):
         # still leave a row per attempt, for a link nobody will ever be sent.
         if not self.console.gate.may_mail(client):
             log.info("console: sign-up from %s over the mail budget; nothing done", client)
-            return self._json({"ok": True, "message": self._CHECK_INBOX})
+            return self._json({"ok": True, "message": check_inbox})
         try:
             with self.console.write_session() as session:
-                if not self._admin_addresses(session):
+                if approval and not self._admin_addresses(session):
                     return self._json(
                         {
                             "error": "This console isn't taking sign-ups. Ask whoever runs it for an invite code.",
@@ -2028,7 +2038,8 @@ class Handler(BaseHTTPRequestHandler):
                     name=str(body.get("name") or "") or None,
                 )
                 if outcome.pending is not None and outcome.token:
-                    to, notice = outcome.pending.email, account_mail.confirm(url, outcome.token)
+                    to = outcome.pending.email
+                    notice = account_mail.confirm(url, outcome.token, approval=approval)
                 elif outcome.existing is not None and outcome.existing_token:
                     to = outcome.existing.email
                     notice = account_mail.already_registered(
@@ -2060,7 +2071,7 @@ class Handler(BaseHTTPRequestHandler):
         if to and notice:
             self.console.send_mail(to, notice)
             log.info("console: sign-up mail for %s from %s", to, client)
-        self._json({"ok": True, "message": self._CHECK_INBOX})
+        self._json({"ok": True, "message": check_inbox})
 
     @staticmethod
     def _admin_addresses(session: Any) -> list[str]:
@@ -2069,16 +2080,28 @@ class Handler(BaseHTTPRequestHandler):
 
         return [a.email for a in accounts.admins(session) if accounts.status(a) == "active"]
 
-    def _tell_admins(self, admins: list[str], email: str, name: str | None) -> None:
+    def _tell_admins(
+        self, admins: list[str], email: str, name: str | None, *, joined: bool = False
+    ) -> None:
+        """Tell the administrators about a confirmed sign-up: waiting for them, or
+        `joined` already because approval is off."""
         from tracker import account_mail
 
-        notice = account_mail.pending_for_admin(self.console.mail_ready(), email, name)
+        compose = account_mail.joined_for_admin if joined else account_mail.pending_for_admin
+        notice = compose(self.console.mail_ready(), email, name)
         for admin in admins:
             self.console.send_mail(admin, notice)
         log.info("console: %s confirmed; told %d administrator(s)", email, len(admins))
 
     def _confirm(self, body: dict[str, Any]) -> None:
-        """Spend a confirmation link, and tell the administrators — once."""
+        """Spend a confirmation link, and tell the administrators — once.
+
+        With approval off the click also lets the account in, and signs this browser
+        in with it: whoever pressed the button holds the link, which is the proof of
+        the address the sign-up was waiting for. Only on the click that confirmed it —
+        a used link pressed again answers as a success but grants nothing, or a
+        confirmation email would be a sign-in link that never expires.
+        """
         from tracker import accounts
 
         locked = self._locked_out()
@@ -2089,7 +2112,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.console.write_session() as session:
                 account, first = accounts.confirm_email(session, str(body.get("token") or ""))
                 standing = accounts.status(account)
-                email, name = account.email, account.name
+                account_id, email, name = account.id, account.email, account.name
+                stamp = accounts.stamp_for(account)
                 admins = self._admin_addresses(session)
         except accounts.AccountError as exc:
             # A link that does not work is the one thing here that can be guessed.
@@ -2101,13 +2125,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "the console is busy; try again in a moment"}, status=503)
         if first and standing == "pending":
             self._tell_admins(admins, email, name)
+        if first and standing == "active":
+            self._tell_admins(admins, email, name, joined=True)
+            self.console.gate.succeed(client)
+            token = self.console.gate.grant(account_id, stamp=stamp)
+            log.info("console: %s confirmed and signed in from %s", email, client)
+            return self._json(
+                {
+                    "ok": True,
+                    "status": standing,
+                    "signed_in": True,
+                    "message": "Your email is confirmed and you're signed in.",
+                },
+                extra=self._set_session_cookie(token),
+            )
         message = (
             "Your email is confirmed. You can sign in now."
             if standing == "active"
             else "Your email is confirmed. An administrator will review your account, and "
             "we'll email you when it's ready."
         )
-        self._json({"ok": True, "status": standing, "message": message})
+        self._json({"ok": True, "status": standing, "signed_in": False, "message": message})
 
     def _forgot(self, body: dict[str, Any]) -> None:
         """Mail a reset link if the address has an account. Answers the same either way."""
@@ -2166,10 +2204,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             return self._json({"error": "the console is busy; try again in a moment"}, status=503)
         log.info("console: %s set a new password from a reset link (%s)", email, client)
-        if first and standing == "pending":
+        if first and standing in ("pending", "active"):
             # The reset link confirmed the address, so this is the moment the
-            # confirmation link would have been.
-            self._tell_admins(admins, email, name)
+            # confirmation link would have been — and with approval off, the moment
+            # it let them in.
+            self._tell_admins(admins, email, name, joined=standing == "active")
         if standing != "active":
             return self._json(
                 {
@@ -3057,8 +3096,9 @@ class Handler(BaseHTTPRequestHandler):
             "answers": "asks for an account; with an invite code, is /api/register",
             "writes": True,
             "note": "Body: {email, password, name?, code?, next?}. Without a code the "
-            "address is confirmed by a mailed link and an administrator approves the "
-            "account; answers the same sentence whether or not the address was new. A "
+            "address is confirmed by a mailed link and, unless `tracker users approval "
+            "off`, an administrator approves the account; answers the same sentence "
+            "whether or not the address was new. A "
             "refusal because sign-ups are closed carries `reason`: mail_off, no_admin, "
             "or full (too many sign-ups already wait on their confirmation link).",
         },
@@ -3066,7 +3106,8 @@ class Handler(BaseHTTPRequestHandler):
             "answers": "spends a confirmation link and tells the administrators",
             "writes": True,
             "note": "Body: {token}. The link in the email opens /confirm, which posts it "
-            "when the person presses its button — never on load.",
+            "when the person presses its button — never on load. With approval off, the "
+            "press that confirms the address also signs that browser in (`signed_in`).",
         },
         "POST /api/forgot": {
             "answers": "mails a password-reset link if the address has an account",

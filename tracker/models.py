@@ -1645,7 +1645,8 @@ class AccountMail(Base):
     Written by `account_mail.send` once the email was tried; read by the morning
     run, which asks Resend whether the sent ones bounced and reports each failure
     once (`notify.check_account_mail`, which stamps `reported_at`). `purpose` is
-    `Notice.purpose`: `confirm`, `registered`, `reset`, `approved`, `signup-waiting`.
+    `Notice.purpose`: `confirm`, `registered`, `reset`, `approved`, `signup-waiting`,
+    `signup-joined`.
     """
 
     __tablename__ = "account_mail"
@@ -1674,6 +1675,21 @@ class AccountMail(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<AccountMail {self.purpose} {self.status} to {self.email!r}>"
+
+
+class ConsoleSetting(Base):
+    """A switch set at the terminal and read by the console per request (0059).
+
+    A missing row is the default. See `accounts.approval_required` for the one
+    switch there is.
+    """
+
+    __tablename__ = "console_setting"
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    changed_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=_NOW)
+    changed_by: Mapped[str | None] = mapped_column(Text)
 
 
 class ConsoleSession(Base):

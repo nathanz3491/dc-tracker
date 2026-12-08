@@ -113,14 +113,20 @@ def _frame(
     )
 
 
-def confirm(console_url: str, token: str) -> Notice:
+def confirm(console_url: str, token: str, *, approval: bool = True) -> Notice:
+    """`approval`: whether an administrator reviews the account after this."""
+    after = (
+        "After that, an administrator reviews the request. You'll get another email "
+        "when your account is ready to use."
+        if approval
+        else "Confirming signs you straight in."
+    )
     return _frame(
         "Confirm your email for dc-tracker",
         [
             "Somebody — hopefully you — asked for a dc-tracker console account with this "
             "address. Confirm it's yours with the button below; the link works for 24 hours.",
-            "After that, an administrator reviews the request. You'll get another email "
-            "when your account is ready to use.",
+            after,
         ],
         button=("Confirm my email", link(console_url, "confirm", token)),
         footer="If this wasn't you, ignore this email: nobody can sign in with this "
@@ -179,6 +185,23 @@ def pending_for_admin(console_url: str | None, email: str, name: str | None) -> 
         button=("Review on the Admin page", link(console_url, "admin")) if console_url else None,
         footer="Or at the host: tracker users approve " + email,
         purpose="signup-waiting",
+    )
+
+
+def joined_for_admin(console_url: str | None, email: str, name: str | None) -> Notice:
+    """An administrator's notice of a sign-up that needed nobody's yes (approval off)."""
+    who = f"{name} ({email})" if name else email
+    return _frame(
+        f"New account: {email}",
+        [
+            f"{who} signed up for the dc-tracker console, confirmed the address and is "
+            "signed in. Approval is switched off, so nobody had to let them in.",
+            "New accounts start without the AI panels. To lock this one, use the Admin "
+            "page or `tracker users disable`.",
+        ],
+        button=("Open the Admin page", link(console_url, "admin")) if console_url else None,
+        footer="Turn approval back on at the host: tracker users approval on",
+        purpose="signup-joined",
     )
 
 

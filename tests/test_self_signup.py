@@ -1,4 +1,5 @@
-"""Signing up without an invite: a confirmed address, then an administrator's yes.
+"""Signing up without an invite: a confirmed address, then an administrator's yes —
+or, with `tracker users approval off`, the confirmed address alone.
 
 The properties, in the order a mistake would cost:
 
@@ -620,6 +621,132 @@ def test_the_panels_follow_the_account_switch(live, mailed, db):
     assert call(address, "/api/dataset", cookie=cookie)[1]["allow_ai"] is True
     status, _, _ = call(address, "/api/infer", "POST", {"project_id": project_id}, cookie=cookie)
     assert status == 400
+
+
+# --- with approval switched off -----------------------------------------------------
+
+
+def _approval(db, required: bool) -> None:
+    with _session(db) as session:
+        accounts.set_approval_required(session, required, by="test")
+
+
+def test_approval_is_on_until_somebody_switches_it_off(db):
+    with _session(db) as session:
+        assert accounts.approval_required(session)
+        assert accounts.set_approval_required(session, True) is False, "already the default"
+        assert accounts.set_approval_required(session, False, by="ops") is True
+        assert not accounts.approval_required(session)
+        assert accounts.set_approval_required(session, False) is False
+
+
+def test_with_approval_off_confirming_is_what_lets_somebody_in(db):
+    _approval(db, False)
+    with _session(db) as session:
+        made = accounts.sign_up(session, "new@example.com", PASSWORD)
+        assert accounts.status(made.pending) == "unconfirmed", "the address is still proved"
+        accounts.confirm_email(session, made.token)
+        assert accounts.status(made.pending) == "active" and not made.pending.ai_allowed
+
+
+def test_a_reset_link_confirms_and_lets_in_too_with_approval_off(db):
+    _approval(db, False)
+    with _session(db) as session:
+        row = accounts.sign_up(session, "new@example.com", PASSWORD).pending
+        _, token = accounts.request_reset(session, "new@example.com")
+        accounts.finish_reset(session, token, "a new one here")
+        assert accounts.status(row) == "active"
+
+
+def test_switching_off_lets_in_who_was_waiting_and_back_on_locks_out_nobody(db):
+    with _session(db) as session:
+        made = accounts.sign_up(session, "waiting@example.com", PASSWORD)
+        accounts.confirm_email(session, made.token)
+        assert accounts.status(made.pending) == "pending"
+        accounts.set_approval_required(session, False)
+        assert [a.email for a in accounts.admit_waiting(session)] == ["waiting@example.com"]
+        assert accounts.status(made.pending) == "active"
+
+        accounts.set_approval_required(session, True)
+        assert accounts.status(made.pending) == "active", "joined while off, stays in"
+        later = accounts.sign_up(session, "later@example.com", PASSWORD)
+        accounts.confirm_email(session, later.token)
+        assert accounts.status(later.pending) == "pending"
+
+
+def test_with_approval_off_the_link_signs_you_straight_in_over_http(live, mailed, db):
+    _approval(db, False)
+    address, _ = live
+    status, body, cookie = call(
+        address, "/api/signup", "POST", {"email": "new@example.com", "password": PASSWORD}
+    )
+    assert status == 200 and not cookie and "signs you straight in" in body["message"]
+    ((to, notice),) = mailed
+    assert to == "new@example.com" and "administrator" not in notice.text_body
+
+    status, body, cookie = call(address, "/api/confirm", "POST", {"token": _token(notice)})
+    assert status == 200 and body["signed_in"] is True and cookie
+    assert call(address, "/api/dataset", cookie=cookie)[0] == 200
+    [(admin, told)] = mailed[1:]
+    assert admin == ADMIN and told.purpose == "signup-joined" and "New account" in told.subject
+
+    # A used link answers as a success and grants nothing: otherwise the email would
+    # be a sign-in link that never expires.
+    status, body, again = call(address, "/api/confirm", "POST", {"token": _token(notice)})
+    assert status == 200 and body["signed_in"] is False and not again
+    assert len(mailed) == 2
+
+    status, _, _ = call(
+        address, "/api/login", "POST", {"email": "new@example.com", "password": PASSWORD}
+    )
+    assert status == 200
+
+
+def test_the_answer_turns_on_the_switch_never_on_the_address(live, mailed, db):
+    _approval(db, False)
+    address, _ = live
+    new = call(address, "/api/signup", "POST", {"email": "new@example.com", "password": PASSWORD})
+    taken = call(address, "/api/signup", "POST", {"email": ADMIN, "password": PASSWORD})
+    assert new[:2] == taken[:2]
+
+
+def test_with_approval_off_a_console_without_an_admin_still_takes_sign_ups(live, mailed, db):
+    _approval(db, False)
+    address, _ = live
+    with _session(db) as session:
+        accounts.set_admin(session, accounts.require(session, ADMIN), False)
+    status, _, _ = call(
+        address, "/api/signup", "POST", {"email": "new@example.com", "password": PASSWORD}
+    )
+    assert status == 200 and [to for to, _ in mailed] == ["new@example.com"]
+
+
+def test_the_cli_switches_approval_and_lets_in_who_was_waiting(db, monkeypatch):
+    from typer.testing import CliRunner
+
+    from tracker import account_mail
+    from tracker.cli import app
+
+    sent: list[str] = []
+    monkeypatch.setattr(account_mail, "send", lambda to, notice, **kw: sent.append(to) or True)
+    with _session(db) as session:
+        made = accounts.sign_up(session, "waiting@example.com", PASSWORD)
+        accounts.confirm_email(session, made.token)
+
+    def run(*args):
+        result = CliRunner().invoke(app, ["--db", str(db), "--json", "users", "approval", *args])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    assert run() == {"approval": "on", "waiting": 1}
+    switched = run("off")
+    assert switched["changed"] and switched["admitted"] == ["waiting@example.com"]
+    assert sent == ["waiting@example.com"], "told they are in"
+    assert run() == {"approval": "off", "waiting": 0}
+    assert run("off")["changed"] is False
+    assert run("on")["changed"] is True
+    bad = CliRunner().invoke(app, ["--db", str(db), "users", "approval", "maybe"])
+    assert bad.exit_code != 0
 
 
 # --- every account email is tried again and recorded ------------------------------

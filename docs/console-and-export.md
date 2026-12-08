@@ -183,6 +183,7 @@ tracker users add you@example.com     # prompts for a password
 tracker users                         # who exists: role, status, how much each watches
 tracker users invite --note carol     # a single-use code, printed once
 tracker users approve new@example.com # let a waiting sign-up in; --ai for the AI panels
+tracker users approval off            # sign-ups are in once they confirm; `on` to review each
 tracker users show you@example.com    # everything about one account
 tracker users edit you@example.com --email new@example.com --name "Ann" --see-all --ai --api
 tracker users passwd you@example.com
@@ -314,7 +315,7 @@ trusted:
 | --- | --- | --- | --- | --- |
 | `tracker users add`, at the host | no | no | on | on |
 | an invite code (`tracker users invite`), on `/register` | no | no | on | on |
-| **Create an account** on `/register`, no code | yes, by a mailed link | yes, by an admin | off until an admin switches them on | off, likewise |
+| **Create an account** on `/register`, no code | yes, by a mailed link | yes, by an admin — unless `tracker users approval off` | off until an admin switches them on | off, likewise |
 
 An invite is still the way to let somebody straight in: `tracker users invite`
 prints the code once and stores only its sha256, and the holder chooses their own
@@ -340,6 +341,19 @@ account would otherwise read the whole dataset the moment they clicked the link.
 The AI panels start off because each click spends tokens; API access starts off
 because a key is a stranger reading the whole dataset by program, which an admin
 should decide on separately from letting them read it in a browser.
+
+**Approval can be switched off.** `tracker users approval off` drops the second
+wait: the click that confirms the address also signs that browser in, and every
+admin gets a "new account" email instead of "new sign-up waiting". The confirmation
+stays, for the reason above, and so do the panels and API starting off.
+`tracker users approval` alone says which it is; `on` puts the wait back. The
+switch is a row in the database (`console_setting`, migration 0059) rather than a
+line in `.env`, because the console reads `.env` only when it starts and reads the
+database on every request — so it takes effect at once, with no restart. Switching
+off lets in, and emails, anyone already confirmed and waiting (`--quiet` skips the
+emails); switching back on locks out nobody who joined in between, because joining
+writes the approval onto the account. With approval off the sign-up form no longer
+needs an admin to exist, since nobody has to say yes.
 
 `/forgot` emails a link that sets a new password: one hour, one use, and every
 other session of the account ends. It works for any account that is not disabled,

@@ -11,7 +11,7 @@ There are two ways in.
 **Without a code.** Fill in **Create an account** with your email, a password of at least six characters and, if you like, your name (it is shown to whoever approves you). Then:
 
 1. **Confirm your email.** We send a message titled *Confirm your email for dc-tracker*. Open its link and press **Confirm my email**. The link works for 24 hours, and nothing happens until you press the button, so a mail scanner cannot confirm it for you.
-2. **Wait for approval.** An administrator reviews the request. When they approve it you receive *Your dc-tracker account is ready*, with a **Sign in** button.
+2. **Wait for approval**, if this console asks for it. An administrator reviews the request. When they approve it you receive *Your dc-tracker account is ready*, with a **Sign in** button. On a console that does not ask, pressing **Confirm my email** signs you straight in, and the confirmation email says so.
 
 > [!NOTE]
 > The page says the same thing whether or not the address already has an account, so it cannot be used to find out who has one. If you already had an account, the email you receive says so and offers a password reset instead.

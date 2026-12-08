@@ -234,7 +234,8 @@ document.documentElement.classList.add("js");
           if (res.ok && !payload.message) return go(payload.next);
           if (res.ok) {
             finish({
-              eyebrow: "Step 2 of 3 · Your email",
+              // No "of 3": with approval off there is no third step.
+              eyebrow: "Step 2 · Your email",
               title: "Request sent",
               result: payload.message,
               foot: ["", "Back to the front page", "/"],
@@ -320,10 +321,12 @@ document.documentElement.classList.add("js");
         "Confirming…",
         () => post("/api/confirm", { token }),
         (res, payload) => {
+          // With approval off, the press that confirms the address signs you in.
+          if (res.ok && payload.signed_in === true) return go("/");
           if (res.ok) {
             const active = payload.status === "active";
             finish({
-              eyebrow: active ? "All set" : "Step 3 of 3 · Approval",
+              eyebrow: active ? "All set" : "Step 3 · Approval",
               title: "Email confirmed",
               result: payload.message,
               action: active,

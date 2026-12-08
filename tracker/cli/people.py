@@ -412,6 +412,7 @@ def users(ctx: typer.Context) -> None:
                     "invites_outstanding": [
                         {"note": i.note, "expires_at": i.expires_at.isoformat()} for i in pending
                     ],
+                    "approval": "on" if accounts.approval_required(session) else "off",
                 }
             )
             return
@@ -443,6 +444,11 @@ def users(ctx: typer.Context) -> None:
                 )
             console.print(table)
 
+        if not accounts.approval_required(session):
+            console.print(
+                "\n[dim]approval is off: a sign-up is in as soon as it confirms its "
+                "email (`tracker users approval on` to review each one).[/dim]"
+            )
         waiting = [row for row in rows if accounts.status(row) == "pending"]
         if waiting:
             console.print(
@@ -787,6 +793,105 @@ def users_approve(
             if mailed
             else "[yellow]could not email them[/yellow][dim] — see the log; they can sign "
             "in regardless.[/dim]"
+        )
+
+
+@users_app.command("approval")
+def users_approval(
+    state: Annotated[
+        str | None,
+        typer.Argument(
+            help="`on`: a sign-up waits for an administrator. `off`: confirming the "
+            "email lets them straight in. Omit to see which it is.",
+        ),
+    ] = None,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", help="Switching off: do not email the people it lets in that they are in."
+        ),
+    ] = False,
+) -> None:
+    """Whether a sign-up from the form waits for an administrator's approval.
+
+    On by default. Off, a new account still has to confirm its email — that is what
+    stops somebody signing up with an address that is not theirs — and the click that
+    confirms it signs them in. Administrators are still told about each one, and new
+    accounts still start without the AI panels. The console reads the switch on every
+    request, so it takes effect at once, without a restart.
+
+    Switching off also lets in anyone already confirmed and waiting, and emails them,
+    since nobody is left to review them. Switching back on locks out nobody who joined
+    in between. Invite codes and `tracker users add` are unaffected either way.
+    """
+    import getpass
+
+    from tracker import account_mail, accounts
+    from tracker.config import get_settings
+
+    if state is not None and state.lower() not in ("on", "off"):
+        _fail(f"expected `on` or `off`, not {state!r}")
+        return
+
+    if state is None:
+        with session_scope(_read_engine(), commit=False) as session:
+            required = accounts.approval_required(session)
+            waiting = len(accounts.pending(session))
+        if json_mode():
+            emit({"approval": "on" if required else "off", "waiting": waiting})
+            return
+        console.print(
+            "approval is [bold]on[/bold][dim] — a sign-up waits for an administrator "
+            "(`tracker users approval off` lets them straight in)[/dim]"
+            if required
+            else "approval is [bold]off[/bold][dim] — confirming the email signs a new "
+            "account straight in (`tracker users approval on` to review each one)[/dim]"
+        )
+        return
+
+    required = state.lower() == "on"
+    admitted: list[tuple[str, str | None]] = []
+    with _explain_db_locks(), session_scope(_watch_engine()) as session:
+        changed = accounts.set_approval_required(session, required, by=getpass.getuser())
+        if not required:
+            admitted = [(row.email, row.name) for row in accounts.admit_waiting(session)]
+
+    mailed = 0
+    if admitted and not quiet:
+        url = (get_settings().notify_console_url or "").strip() or None
+        for email, name in admitted:
+            mailed += account_mail.send(
+                email,
+                account_mail.approved(url, name),
+                record=lambda: session_scope(_watch_engine()),
+            )
+    if json_mode():
+        emit(
+            {
+                "approval": "on" if required else "off",
+                "changed": changed,
+                "admitted": [email for email, _ in admitted],
+                "mailed": mailed,
+            }
+        )
+        return
+    if not changed:
+        console.print(f"[dim]approval was already {state.lower()}.[/dim]")
+    elif required:
+        console.print(
+            "[green]approval on[/green][dim] — new sign-ups wait for an administrator "
+            "again; everyone already in stays in.[/dim]"
+        )
+    else:
+        console.print(
+            "[green]approval off[/green][dim] — a new sign-up is signed in as soon as it "
+            "confirms its email. The console takes this on its next request.[/dim]"
+        )
+    if admitted:
+        console.print(
+            f"let in {len(admitted)} who were waiting: "
+            + ", ".join(escape(email) for email, _ in admitted)
+            + ("" if quiet else f"[dim] — emailed {mailed} of them.[/dim]")
         )
 
 

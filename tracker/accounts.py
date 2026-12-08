@@ -44,7 +44,7 @@ from typing import Final
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tracker.models import Account, AccountToken, Invite, utcnow
+from tracker.models import Account, AccountToken, ConsoleSetting, Invite, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -762,11 +762,75 @@ SIGN_UPS_FULL: Final = (
 )
 
 
+#: The `console_setting` row that says whether a sign-up waits for an administrator.
+APPROVAL_SETTING: Final = "signup_approval"
+
+
+def approval_required(session: Session) -> bool:
+    """Whether a confirmed sign-up waits for an administrator before it can sign in.
+
+    On unless `tracker users approval off` said otherwise, so a console nobody has
+    configured keeps the stricter behaviour it always had. Read on every request
+    rather than cached: the switch is made at a terminal, and the console has to
+    honour it without a restart.
+    """
+    row = session.get(ConsoleSetting, APPROVAL_SETTING)
+    return row is None or row.value != "off"
+
+
+def set_approval_required(session: Session, required: bool, *, by: str | None = None) -> bool:
+    """Switch approval on or off. Returns whether anything changed."""
+    value = "on" if required else "off"
+    row = session.get(ConsoleSetting, APPROVAL_SETTING)
+    if row is not None and row.value == value:
+        return False
+    if row is None and required:
+        return False
+    if row is None:
+        row = ConsoleSetting(name=APPROVAL_SETTING, value=value)
+        session.add(row)
+    row.value = value
+    row.changed_at = utcnow()
+    row.changed_by = by
+    session.flush()
+    return True
+
+
+def _admit(session: Session, account: Account) -> bool:
+    """Let a confirmed sign-up straight in when approval is off. Returns whether it did.
+
+    Written as `approved_at`, not inferred from the switch, so turning approval back
+    on later locks out nobody who already joined.
+    """
+    if account.approved_at is not None or account.email_verified_at is None:
+        return False
+    if approval_required(session):
+        return False
+    account.approved_at = utcnow()
+    _edited(account)
+    return True
+
+
+def admit_waiting(session: Session) -> list[Account]:
+    """Let in every confirmed sign-up still waiting, for when approval is switched off.
+
+    Those people were told an administrator would review them; with nobody reviewing
+    any more, leaving them waiting would strand exactly the ones who signed up first.
+    """
+    waiting = pending(session)
+    for account in waiting:
+        account.approved_at = utcnow()
+        _edited(account)
+    session.flush()
+    return waiting
+
+
 def sign_up(session: Session, email: str, password: str, *, name: str | None = None) -> SignUp:
     """Ask for an account without an invite. Raises `AccountError` on bad input.
 
-    The account cannot sign in until its address is confirmed and an administrator
-    approves it, and it starts without the model panels. Submitting again for an
+    The account cannot sign in until its address is confirmed and, while approval is
+    on (`approval_required`), an administrator approves it. It starts without the
+    model panels either way. Submitting again for an
     address still unconfirmed replaces the password and sends a fresh link, so a
     sign-up somebody else started with your address cannot hold it.
 
@@ -818,6 +882,8 @@ def confirm_email(session: Session, token: str) -> tuple[Account, bool]:
     tell an administrator, once. Clicking a link twice is not an error, since mail
     scanners open links before people do: a used link for an address already
     confirmed answers as a success, and says it was not the first.
+
+    With approval off, confirming is also what lets the account in.
     """
     unusable = AccountError(
         "that link is not usable. Create an account again with the same address for a fresh one."
@@ -837,6 +903,7 @@ def confirm_email(session: Session, token: str) -> tuple[Account, bool]:
     row.used_at = utcnow()
     first = account.email_verified_at is None
     account.email_verified_at = account.email_verified_at or utcnow()
+    _admit(session, account)
     session.flush()
     return account, first
 
@@ -877,6 +944,7 @@ def finish_reset(session: Session, token: str, password: str) -> tuple[Account, 
     reset_password(session, account, password)
     first = account.self_signup and account.email_verified_at is None
     account.email_verified_at = account.email_verified_at or utcnow()
+    _admit(session, account)
     session.flush()
     return account, first
 
@@ -911,6 +979,7 @@ def approve(session: Session, account: Account) -> bool:
 
 
 __all__ = [
+    "APPROVAL_SETTING",
     "DEFAULT_INVITE_DAYS",
     "LINK_TTL",
     "MAX_EMAIL_LEN",
@@ -925,7 +994,9 @@ __all__ = [
     "SignUpsFull",
     "Throttled",
     "admins",
+    "admit_waiting",
     "any_exist",
+    "approval_required",
     "approve",
     "by_email",
     "by_id",
@@ -953,6 +1024,7 @@ __all__ = [
     "reset_password",
     "session_stamp",
     "set_admin",
+    "set_approval_required",
     "set_disabled",
     "set_password",
     "set_watch_all",

@@ -1906,6 +1906,10 @@ _ACCOUNT_MAIL: Final[dict[str, tuple[str, str]]] = {
         '"new sign-up waiting" notice',
         "See who is waiting on the Admin page.",
     ),
+    "signup-joined": (
+        '"new account" notice',
+        "Nothing waits on it: approval is off, so they are already in. See them on the Admin page.",
+    ),
 }
 
 

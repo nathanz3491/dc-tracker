@@ -159,6 +159,7 @@ COMMANDS = {
     "users",
     "users add",
     "users admin",
+    "users approval",
     "users approve",
     "users disable",
     "users edit",

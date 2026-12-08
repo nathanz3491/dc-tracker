@@ -171,6 +171,7 @@ BLOCKED: dict[str, str] = {
     "users admin": "only a terminal on the host can grant admin",
     "users notify": "it sends email to an address you type — run it in a terminal",
     "users approve": "accounts are managed at a terminal or on the admin page",
+    "users approval": "only a terminal on the host decides who may sign up",
 }
 
 #: Flags that make no sense from a browser, or that would hand the request control
@@ -425,6 +426,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "users add",
             "users invite",
             "users approve",
+            "users approval",
             "users show",
             "users edit",
             "users passwd",

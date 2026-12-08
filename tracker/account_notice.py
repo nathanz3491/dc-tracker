@@ -41,7 +41,7 @@ class Notice:
     text_body: str
     #: What the console's account emails are about, for their record
     #: (`AccountMail.purpose`): `confirm`, `registered`, `reset`, `approved`,
-    #: `signup-waiting`. Empty for this module's own notice, which the operator sends
+    #: `signup-waiting`, `signup-joined`. Empty for this module's own notice, which the operator sends
     #: at the terminal and watches go.
     purpose: str = ""
 
