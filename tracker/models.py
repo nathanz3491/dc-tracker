@@ -1747,8 +1747,9 @@ class Condition(Base):
     ends_on: Mapped[dt.date | None] = mapped_column(Date)
     first_reported: Mapped[dt.date | None] = mapped_column(Date)
     last_reported: Mapped[dt.date | None] = mapped_column(Date)
-    #: Scope, place and need folded together: what two readings of one rule share
-    #: (`tracker.conditions.match_key`).
+    #: Scope, place and need folded together (`tracker.conditions.match_key`). Two
+    #: readings of one rule share the place part (`conditions.place_of`); the need
+    #: is a label articles disagree on.
     match_key: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=_NOW)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=_NOW)

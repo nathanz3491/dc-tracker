@@ -23,9 +23,11 @@ filed under is named in them, its status is worded in them, and any threshold's
 number is in them. A rule that fails is counted and dropped, never stored half-true.
 
 **Two readings of one rule are one condition.** The model is shown the rules already
-held for the states the article names and says which one it is reading
-(`same_as`); otherwise a rule with the same place, need and kind is the same
-(:func:`match_key`). Status, summary and dates come from the newest article
+held for the towns and states the article names and says which one it is reading
+(`same_as`); otherwise a rule with the same place, need and kind and a similar title
+is the same (:func:`match_key`). After each read, the rules held for each place —
+whatever need they were labelled with — are put to a model that groups readings of
+one rule (:func:`fold`). Status, summary and dates come from the newest article
 (:func:`settle`), so a pledge that becomes an order, and an order a court blocks,
 read as one history.
 
@@ -346,32 +348,86 @@ class Known:
     line: str
 
 
+#: The newsroom abbreviations of state names. Of the 154 articles behind a second
+#: copy of a rule, 2026-12-09, 16 named their state only this way ("Menasha, Wis.")
+#: and so were shown none of its rules.
+_STATE_ABBREVIATIONS: Final[dict[str, str]] = {
+    "Ala.": "AL", "Ariz.": "AZ", "Ark.": "AR", "Calif.": "CA", "Colo.": "CO",
+    "Conn.": "CT", "Del.": "DE", "Fla.": "FL", "Ga.": "GA", "Ill.": "IL", "Ind.": "IN",
+    "Kan.": "KS", "Ky.": "KY", "La.": "LA", "Md.": "MD", "Mass.": "MA", "Mich.": "MI",
+    "Minn.": "MN", "Miss.": "MS", "Mo.": "MO", "Mont.": "MT", "Neb.": "NE", "Nev.": "NV",
+    "N.H.": "NH", "N.J.": "NJ", "N.M.": "NM", "N.Y.": "NY", "N.C.": "NC", "N.D.": "ND",
+    "Okla.": "OK", "Ore.": "OR", "Pa.": "PA", "R.I.": "RI", "S.C.": "SC", "S.D.": "SD",
+    "Tenn.": "TN", "Vt.": "VT", "Va.": "VA", "Wash.": "WA", "W.Va.": "WV", "Wis.": "WI",
+    "Wyo.": "WY",
+}  # fmt: skip
+
+#: "Menasha, WI": a two-letter code after a town's name and a comma.
+_TOWN_COMMA_CODE: Final = re.compile(r"[A-Z][a-z]+, ([A-Z]{2})\b(?![a-z])")
+
+
 def states_named(text: str) -> set[str]:
-    """Codes of the US states an article names by name."""
-    from tracker.normalize import _STATE_NAMES
+    """Codes of the US states an article names: by name, abbreviation or "Town, ST"."""
+    from tracker.normalize import _STATE_NAMES, STATE_CODES
 
     found: set[str] = set()
     for name, code in _STATE_NAMES.items():
         if len(code) == 2 and re.search(rf"\b{re.escape(name.title())}\b", text):
             found.add(code)
+    for short, code in _STATE_ABBREVIATIONS.items():
+        # Not inside another: "Va." is the end of "W.Va.".
+        if re.search(rf"(?<![\w.]){re.escape(short)}", text):
+            found.add(code)
+    found.update(c for c in _TOWN_COMMA_CODE.findall(text) if c in STATE_CODES)
     return found
 
 
+#: Most rules for the whole country, an input or a grid region the reader is shown.
+#: Without a cap 170 of them competed with a state's own for the 40 places, newest
+#: first, and on 2026-12-09 the rule an article was about had been on its list in 44
+#: of 154 cases where it was filed a second time.
+UNPLACED_SHOWN: Final = 10
+
+
 def known_rules(session: Session, text: str, *, limit: int = 40) -> list[Known]:
-    """The rules held for the states the article names, and every unplaced one."""
-    states = states_named(text[:ARTICLE_CHARS])
+    """The rules most likely to be the one an article is about, best first.
+
+    The towns and counties the article names, then its states' own rules, then the
+    rest of those states' towns and counties, then at most :data:`UNPLACED_SHOWN`
+    national, input and grid-region rules; newest first within each.
+    """
+    head = text[:ARTICLE_CHARS]
+    states = states_named(head)
     query = select(Condition).where(
         (Condition.state.in_(states)) | (Condition.scope.in_(("national", "input", "grid_region")))
     )
     rows = session.scalars(query.order_by(Condition.last_reported.desc(), Condition.id.desc()))
-    out = []
-    for c in list(rows)[:limit]:
+    said = f" {_fold(head)} "
+
+    def named(c: Condition) -> bool:
+        town = c.place if c.scope == "place" else c.county
+        return any(k and f" {k} " in said for k in (_fold(town or ""), _town_key(town)))
+
+    def tier(c: Condition) -> int:
+        if c.scope in ("place", "county"):
+            return 0 if named(c) else 2
+        return 1 if c.scope == "state" else 3
+
+    out: list[Known] = []
+    unplaced = 0
+    for c in sorted(rows, key=tier):  # stable: newest first within a tier
+        if c.scope in ("national", "input", "grid_region"):
+            if unplaced >= UNPLACED_SHOWN:
+                continue
+            unplaced += 1
         where = c.state or c.region or c.scope
         out.append(
             Known(
                 c.id, f"#{c.id} [{where}, {c.scope}, {c.channel}, {c.status}, {c.effect}] {c.title}"
             )
         )
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -630,10 +686,19 @@ def gate(rule: Rule, article: str, *, title: str = "") -> tuple[dict[str, str], 
 # --- one rule, however many articles ------------------------------------------
 
 
+#: A town's name the way some articles write it and others do not. "City of
+#: Northville" and "Northville" are one town, and so are "Delhi Charter Township"
+#: and "Delhi Township" — the Census spelling drops "Township", which leaves
+#: "Charter". "Town of" and "Village of" are left alone: in Wisconsin, New York and
+#: New England the Town of Beloit and the City of Beloit are two governments.
+_CITY_OF: Final = re.compile(r"^city of ")
+_CHARTER: Final = re.compile(r" charter$")
+
+
 def _town_key(name: str | None) -> str:
     from tracker.ingest.geo import place_key
 
-    return place_key(name)
+    return _CHARTER.sub("", _CITY_OF.sub("", place_key(name)))
 
 
 def match_key(
@@ -658,7 +723,7 @@ def match_key(
     return f"{scope}|{where}|{channel}"
 
 
-def _rule_key(rule: Rule) -> str:
+def _rule_key(rule: Rule | Condition) -> str:
     return match_key(
         rule.scope,
         rule.channel,
@@ -668,6 +733,32 @@ def _rule_key(rule: Rule) -> str:
         region=rule.region,
         input=rule.input,
     )
+
+
+def place_of(key: str) -> str:
+    """The place part of a :func:`match_key`: its scope and where, without the need.
+
+    The need is a label two articles about one rule disagree on — the same county
+    moratorium is a permit problem in one and local opposition in the other — so it
+    does not decide which rules are compared (:func:`fold`).
+    """
+    return key.rsplit("|", 1)[0]
+
+
+def rekey(session: Session) -> int:
+    """Write every condition's key again from its fields; returns how many changed.
+
+    Needed when :func:`match_key` changes what it folds together, as it did when
+    "City of Northville" became "Northville".
+    """
+    changed = 0
+    for condition in session.scalars(select(Condition)):
+        key = _rule_key(condition)
+        if key != condition.match_key:
+            condition.match_key = key
+            changed += 1
+    session.flush()
+    return changed
 
 
 #: Words that say nothing about which rule a title names.
@@ -723,7 +814,7 @@ def _place_names(rule: Rule) -> list[str]:
 
 
 def _same_place(condition: Condition, rule: Rule) -> bool:
-    return condition.match_key.split("|")[:2] == _rule_key(rule).split("|")[:2]
+    return place_of(_rule_key(condition)) == place_of(_rule_key(rule))
 
 
 def _when(source: ConditionSource) -> dt.datetime:
@@ -845,14 +936,19 @@ def attach(
 # --- folding readings of one rule ----------------------------------------------
 
 FOLD_SYSTEM: Final = """You tidy a list of rules about data centers that all apply to one
-place and one need. Several lines may be readings of ONE rule from different articles:
-the same bill, order, ordinance, ballot measure or tariff, or the same person's pledge —
+place. Several lines may be readings of ONE rule from different articles: the same
+bill, order, ordinance, ballot measure or tariff, or the same person's pledge —
 including a pledge and the order that later carried it out, or a proposal and its
 passing. Group those together. Different measures stay apart: two different bills, a
 tax change and a zoning change, two different people's pledges.
 
-Each line: its number, [kind, status, first..last reported], the title, then the
-summary.
+The need — what the rule bears on: permitting, community opposition, water, grid
+capacity, financing — was labelled by different readers, and they disagree: one
+county's moratorium may be "permitting" on one line and "community_opposition" on
+another. A different need alone does not make two rules.
+
+Each line: its number, [kind, need, status, first..last reported], the title, then
+the summary.
 
 Answer with JSON only, listing only groups of two or more:
 {"same": [[1, 4], [2, 3, 5]]}
@@ -863,11 +959,14 @@ Answer with JSON only, listing only groups of two or more:
 class Folded:
     """What one fold pass did."""
 
-    #: Place-and-need groups put to the model.
+    #: Place groups put to the model.
     asked: int = 0
     #: Rules found to be one, and conditions merged into another.
     groups: int = 0
     merged: int = 0
+    #: Each merge as `(kept, [merged into it])`, every entry `(id, title)` — what a
+    #: dry run would have done, for a person to read before the real one.
+    merges: list[tuple[tuple[int, str], list[tuple[int, str]]]] = field(default_factory=list)
     #: Why the pass stopped early, or "".
     ceiling: str = ""
 
@@ -894,54 +993,62 @@ def fold(
     *,
     keys: Iterable[str] | None = None,
     commit: bool = True,
+    dry_run: bool = False,
 ) -> Folded:
     """Merge readings of one rule that were filed as several conditions.
 
     The reader is shown the rules already held and the fallback compares titles,
     and the election-week replay still filed Texas's governor-elect's moratorium
     four times and Georgia's five: each project in those states carried one rule
-    four or five times. So each place-and-need group holding more than one rule is
-    put to a model, without reasoning — a short list to sort, not an article to
-    read — and every group it names is merged into its oldest condition.
-    """
-    from sqlalchemy import func
+    four or five times. So each place holding more than one rule is put to a model,
+    without reasoning — a short list to sort, not an article to read — and every
+    group it names is merged into its oldest condition.
 
+    The groups are by place, not place and need. Grouped by need too, 2026-12-09
+    held about 150 pairs the pass had never compared: one county moratorium labelled
+    "permitting" by one article and "community_opposition" by the next. The code's
+    title test in :func:`attach` stays inside one need — across needs its low bar
+    merges New Castle County's zoning ordinance with its PSC capacity certificate —
+    so telling those apart is left to this model.
+
+    `keys` are match keys; their places are sorted. Places are worked out from each
+    condition's fields, not its stored key, so a dry run before :func:`rekey` sees
+    the groups the real run will. `dry_run` asks the model and records what it
+    would merge in :attr:`Folded.merges`, and changes nothing.
+    """
     from tracker.llm import LLMError, parse_json_object, spend_stage, without_thinking
     from tracker.spend import ceiling_reached
 
     quick = without_thinking(extractor) or extractor
-    query = select(Condition.match_key).group_by(Condition.match_key).having(func.count() > 1)
-    if keys is not None:
-        wanted = sorted(set(keys))
-        if not wanted:
-            return Folded()
-        query = query.where(Condition.match_key.in_(wanted))
+    wanted = None if keys is None else {place_of(k) for k in keys}
+    if wanted is not None and not wanted:
+        return Folded()
+    places: dict[str, list[Condition]] = {}
+    for condition in session.scalars(select(Condition).order_by(Condition.id)):
+        place = place_of(_rule_key(condition))
+        if wanted is None or place in wanted:
+            places.setdefault(place, []).append(condition)
     out = Folded()
-    for key in list(session.scalars(query)):
+    for place, rows in sorted(places.items()):
+        if len(rows) < 2:
+            continue
         why = ceiling_reached()
         if why:
             out.ceiling = why
             break
-        rows = list(
-            session.scalars(
-                select(Condition).where(Condition.match_key == key).order_by(Condition.id)
-            )
-        )
-        if len(rows) < 2:
-            continue
         lines = "\n".join(
-            f"{n}. [{c.kind}, {c.status}, {c.first_reported}..{c.last_reported}] "
+            f"{n}. [{c.kind}, {c.channel}, {c.status}, {c.first_reported}..{c.last_reported}] "
             f"{c.title} — {c.summary}"
             for n, c in enumerate(rows, 1)
         )
         try:
             with spend_stage("conditions fold"):
                 reply = quick.complete(
-                    system=FOLD_SYSTEM, user=f"Place and need: {key}\n\n{lines}", max_tokens=4096
+                    system=FOLD_SYSTEM, user=f"Place: {place}\n\n{lines}", max_tokens=4096
                 )
             payload = parse_json_object(reply.text)
         except (LLMError, ValueError) as exc:
-            log.warning("conditions fold: %s kept apart, no usable answer: %s", key, exc)
+            log.warning("conditions fold: %s kept apart, no usable answer: %s", place, exc)
             continue
         out.asked += 1
         groups = payload.get("same") if isinstance(payload, dict) else None
@@ -961,12 +1068,14 @@ def fold(
             if len(members) < 2:
                 continue
             keeper, *rest = members
+            out.merges.append(((keeper.id, keeper.title), [(o.id, o.title) for o in rest]))
             for other in rest:
                 gone.add(other.id)
-                merge_into(session, keeper, other)
+                if not dry_run:
+                    merge_into(session, keeper, other)
             out.groups += 1
             out.merged += len(rest)
-        if commit:
+        if commit and not dry_run:
             session.commit()
     return out
 

@@ -59,6 +59,23 @@ initial build of the v1 PRD.
   draws as nothing. d3 and topojson (287 KB) now load when the Map opens, the only
   page that draws with them.
 
+- **One law is one rule again, not two with different labels.** About 150 rules
+  for a place were a second copy of another, so a project in Asheville showed the
+  same moratorium twice, and one in Cromwell, Connecticut showed its moratorium
+  once as "proposed" and once as "in force". The cause was the label for what a
+  rule bears on: one article calls a county moratorium a permit problem and the
+  next calls it local opposition, and copies under different labels were never
+  compared. The nightly
+  pass that merges readings of one rule now compares every rule for a place,
+  whatever its label. The reader is also shown the rules most likely to match: the
+  towns the article names first, then the state's own rules, then at most 10
+  national ones, where before 170 national rules crowded the 40 places. States
+  written "Wis." or "Menasha, WI" now count as named. A town written "City of
+  Northville" is now Northville, so its rules also reach projects filed under
+  Northville. `tracker conditions fold --dry-run` lists the merges it would make
+  and writes nothing. The rules already stored are cleaned up by running
+  `tracker conditions fold` once on the host.
+
 - **The capex JSON's accelerator figure is now named for the megawatts it
   converts.** `positions[].h200_equivalent` restated `mw_planned`, while the
   project column of the same name prefers built capacity per row — a per-site

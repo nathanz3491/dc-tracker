@@ -436,6 +436,123 @@ def test_readings_of_one_rule_filed_apart_are_folded_into_the_oldest(session):
     assert session.scalars(select(Exposure).where(Exposure.condition_id == second.id)).all() == []
 
 
+SOCORRO = {"kind": "moratorium", "scope": "county", "state": "NM", "county": "Socorro",
+           "status": "in_force", "title": "Socorro County, NM one-year data center moratorium"}  # fmt: skip
+
+
+def test_one_rule_labelled_with_two_needs_is_put_to_the_model_as_one_place(session):
+    """2026-12-09: about 150 rules were a second copy of another, the first article
+    calling a county moratorium a permit problem and the next local opposition. The
+    code's title test keeps different needs apart; the model sees both."""
+    permits, _ = conditions.attach(
+        session, _one(channel="permitting", **SOCORRO), {"rule": "a"},
+        _page(url="https://news.example/s1"), now=NOW,
+    )  # fmt: skip
+    opposition, new = conditions.attach(
+        session, _one(channel="community_opposition", **SOCORRO), {"rule": "b"},
+        _page(url="https://news.example/s2"), now=NOW,
+    )  # fmt: skip
+    assert new and opposition.id != permits.id
+
+    grouper = _Grouper([[1, 2]])
+    got = conditions.fold(session, grouper, commit=False)
+
+    assert len(grouper.asked) == 1
+    assert "permitting" in grouper.asked[0] and "community_opposition" in grouper.asked[0]
+    assert (got.groups, got.merged) == (1, 1)
+    assert [c.id for c in session.scalars(select(Condition))] == [permits.id]
+
+
+def test_a_dry_fold_lists_its_merges_and_changes_nothing(session):
+    for n, channel in enumerate(("permitting", "community_opposition")):
+        conditions.attach(
+            session, _one(channel=channel, **SOCORRO), {"rule": "a"},
+            _page(url=f"https://news.example/d{n}"), now=NOW,
+        )  # fmt: skip
+    held = [c.id for c in session.scalars(select(Condition).order_by(Condition.id))]
+
+    got = conditions.fold(session, _Grouper([[1, 2]]), commit=False, dry_run=True)
+
+    assert got.merged == 1
+    assert got.merges == [((held[0], SOCORRO["title"]), [(held[1], SOCORRO["title"])])]
+    assert [c.id for c in session.scalars(select(Condition).order_by(Condition.id))] == held
+
+
+def test_a_town_spelled_city_of_is_the_town_and_a_town_of_is_not():
+    key = conditions._town_key
+    assert key("City of Northville") == key("Northville") == "northville"
+    assert key("Delhi Charter Township") == key("Delhi Township")
+    assert key("Town of Beloit") != key("Beloit")
+    # A county and a town of one name are two places.
+    county = conditions.match_key("county", "permitting", state="CA", county="Los Angeles")
+    town = conditions.match_key("place", "permitting", state="CA", place="Los Angeles")
+    assert conditions.place_of(county) != conditions.place_of(town)
+
+
+def test_rekey_writes_a_key_stored_under_an_old_spelling(session):
+    northville, _ = conditions.attach(
+        session,
+        _one(title="Northville, MI one-year data center moratorium", kind="moratorium",
+             scope="place", state="MI", place="City of Northville", status="in_force"),
+        {"rule": "a"}, _page(url="https://news.example/n1"), now=NOW,
+    )  # fmt: skip
+    northville.match_key = "place|MI:city of northville|permitting"
+    session.flush()
+
+    assert conditions.rekey(session) == 1
+    assert northville.match_key == "place|MI:northville|permitting"
+    assert conditions.rekey(session) == 0
+
+
+def test_a_state_named_by_abbreviation_or_after_a_town_is_found():
+    assert conditions.states_named("The Menasha, Wis., council voted.") == {"WI"}
+    assert conditions.states_named("Charleston, W.Va., is next.") == {"WV"}
+    assert conditions.states_named("Menasha, WI approved a pause.") == {"WI"}
+    assert conditions.states_named("Smith, ZZ voted; the plan is OK.") == set()
+
+
+def test_the_reader_sees_the_articles_own_town_first_and_few_national_rules(session):
+    """The 40 rules shown were newest first across a state's own and 170 national,
+    input and grid ones: the rule an article was about was on the list 44 times in
+    154. Its own town comes first now, and unplaced rules are capped."""
+    piqua, _ = conditions.attach(
+        session,
+        _one(title="Piqua ban", kind="ban", scope="place", state="OH", place="Piqua",
+             status="passed"),
+        {"rule": "a"}, _page(url="https://news.example/p", days=60), now=NOW,
+    )  # fmt: skip
+    ohio, _ = conditions.attach(
+        session, _one(title="Ohio HB 999 data center tax bill", kind="law", state="OH",
+                      channel="financing", status="proposed"),
+        {"rule": "b"}, _page(url="https://news.example/o", days=30), now=NOW,
+    )  # fmt: skip
+    words = [
+        "Alpha",
+        "Bravo",
+        "Charlie",
+        "Delta",
+        "Echo",
+        "Foxtrot",
+        "Golf",
+        "Hotel",
+        "India",
+        "Juliet",
+        "Kilo",
+        "Lima",
+    ]
+    for n, word in enumerate(words):
+        conditions.attach(
+            session, _one(title=word, kind="law", scope="national", state=None,
+                          status="proposed"),
+            {"rule": "c"}, _page(url=f"https://news.example/us{n}"), now=NOW,
+        )  # fmt: skip
+
+    known = conditions.known_rules(session, PIQUA)
+
+    assert [k.id for k in known[:2]] == [piqua.id, ohio.id]
+    assert len(known) == 2 + conditions.UNPLACED_SHOWN
+
+
 def test_first_seen_survives_a_rebuild(session):
     _project(session)
     conditions.attach(session, _one(), {"rule": "a"}, _page(), now=NOW)

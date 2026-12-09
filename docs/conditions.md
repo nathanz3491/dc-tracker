@@ -22,9 +22,12 @@ should reach every project in that place and stage, the day it is reported.
    rule is stated in (moratorium, ban, pause, ordinance, ballot, governor…), a word for
    a jurisdiction, and data centers. About 150 of ~700 pages a day pass.
 2. **One model call per page per prompt** (`STAMP`, `condition_read`). The model is
-   shown the rules already held for the states the article names, and offers rules
-   with one sentence for each thing it says: the rule, where, its status, its size
-   threshold.
+   shown up to 40 rules already held, best first: the towns and counties the article
+   names, then its states' own rules, then those states' other towns and counties,
+   then at most 10 national, input or grid-region rules. A state counts as named by
+   its name, its newsroom abbreviation ("Wis.") or a code after a town ("Menasha,
+   WI"). It offers rules with one sentence for each thing it says: the rule, where,
+   its status, its size threshold.
 3. **The gate.** A rule is kept only when each sentence is the article's own (the
    extraction path's matcher — the stored text is the article's, never the model's),
    the place it is filed under is named in those sentences or the headline, its
@@ -35,10 +38,21 @@ should reach every project in that place and stage, the day it is reported.
    same place) or, failing that, the same place, need and kind and a title about the
    same thing (Aurora, Colorado had two zoning rules in one week). That was not enough:
    the election-week replay filed Texas's governor-elect moratorium four times and
-   Georgia's five. So after each read, every place-and-need group holding more than one
-   rule is put to a model without reasoning, which names the lines that are one bill,
-   order, measure or person's pledge, and each such group is merged into its oldest
-   rule (`conditions fold`, also a command of its own).
+   Georgia's five. So after each read, every place holding more than one rule is put
+   to a model without reasoning, which names the lines that are one bill, order,
+   measure or person's pledge, and each such group is merged into its oldest rule
+   (`conditions fold`, also a command of its own; `--dry-run` lists the merges and
+   writes nothing).
+
+   The groups are by place, not place and need. Articles disagree on the need: one
+   county moratorium is a permit problem in one and local opposition in the next, and
+   on 2026-12-09 about 150 rules were a second copy filed under the other label,
+   which the pass, grouped by need, had never compared. The code's title test above
+   stays inside one need, because across needs its low bar would merge different
+   rules (New Castle County's zoning ordinance and its PSC capacity certificate).
+   A town written "City of Northville" is Northville, and "Delhi Charter Township"
+   is Delhi Township. "Town of" and "Village of" are left alone, because the Town of
+   Beloit and the City of Beloit are two governments.
 5. **A candidate's promise is a proposal.** Read from an article written before the
    vote, a pledge whose words call its maker a candidate, and nothing says they won,
    is settled as `proposed`, so a losing candidate's promise reaches nobody. Status, summary and
@@ -138,6 +152,7 @@ tracker conditions read --since 2026-11-03 --dry-run   # read at full cost, writ
 tracker conditions read                  # the last two days' saved pages
 tracker conditions match                 # rebuild which projects each rule reaches; free
 tracker conditions fold                  # merge readings of one rule filed apart, then match
+tracker conditions fold --dry-run        # list the merges it would make; write nothing
 tracker conditions read --behind pledged # read again the pages behind every pledged rule
 tracker conditions drop 12               # a rule read wrongly
 ```

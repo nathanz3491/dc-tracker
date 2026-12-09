@@ -288,49 +288,81 @@ def conditions_fold(
             show_default=False,
         ),
     ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Ask the model at full cost and list the merges it would make; write nothing.",
+        ),
+    ] = False,
 ) -> None:
     """Merge readings of one rule that were filed as separate rules, then match again.
 
-    Every place-and-need group holding more than one rule is put to a model, without
-    reasoning, which names the lines that are the same bill, order, measure or
-    person's pledge; each such group is merged into its oldest rule, its articles
-    kept. `conditions read` does this itself for the groups it touched; this runs it
-    over all of them, and settles every rule's status again first (a candidate's
-    promise read as a pledge becomes a proposal).
+    Every place holding more than one rule is put to a model, without reasoning,
+    which names the lines that are the same bill, order, measure or person's pledge;
+    each such group is merged into its oldest rule, its articles kept. The need a
+    rule was labelled with does not keep two readings apart: articles disagree on it.
+    `conditions read` does this itself for the places it touched; this runs it over
+    all of them, after writing every rule's key again (a town spelled "City of …" is
+    the town) and settling every rule's status again (a candidate's promise read as
+    a pledge becomes a proposal).
     """
     _use_llm(llm_provider)
     from tracker import conditions
 
     extractor = _model("judgement")
-    engine = _writable("conditions fold")
-    with _explain_db_locks(), session_scope(engine) as session:
-        changed = conditions.resettle(session)
-        session.commit()
-        folded = conditions.fold(session, extractor)
-        matched = conditions.rebuild(session)
+    engine = _read_engine() if dry_run else _writable("conditions fold")
+    rekeyed = changed = 0
+    matched = None
+    with _explain_db_locks(), session_scope(engine, commit=not dry_run) as session:
+        if not dry_run:
+            rekeyed = conditions.rekey(session)
+            changed = conditions.resettle(session)
+            session.commit()
+        folded = conditions.fold(session, extractor, dry_run=dry_run)
+        if not dry_run:
+            matched = conditions.rebuild(session)
     if json_mode():
         emit(
             {
+                "dry_run": dry_run,
+                "rekeyed": rekeyed,
                 "resettled": changed,
                 "asked": folded.asked,
                 "groups": folded.groups,
                 "merged": folded.merged,
-                "exposures": {
-                    "added": matched.added,
-                    "kept": matched.kept,
-                    "dropped": matched.dropped,
-                },
+                "merges": [
+                    {
+                        "kept": {"id": k[0], "title": k[1]},
+                        "merged": [{"id": i, "title": t} for i, t in rest],
+                    }
+                    for k, rest in folded.merges
+                ],
+                "exposures": None
+                if matched is None
+                else {"added": matched.added, "kept": matched.kept, "dropped": matched.dropped},
             }
         )
         return
-    console.print(
-        f"{changed} status(es) settled again; {folded.asked} place-and-need group(s) "
-        f"asked, {folded.merged} reading(s) of {folded.groups} rule(s) merged."
-    )
-    console.print(
-        f"projects affected: {matched.added} newly, {matched.kept} still, "
-        f"{matched.dropped} no longer."
-    )
+    if dry_run:
+        for (kid, ktitle), rest in folded.merges:
+            console.print(f"  [bold]#{kid}[/bold] {escape(ktitle)}")
+            for oid, otitle in rest:
+                console.print(f"      [dim]← #{oid}[/dim] {escape(otitle)}")
+        console.print(
+            f"[dim]Dry run: nothing written.[/dim] {folded.asked} place(s) asked; "
+            f"{folded.merged} rule(s) would merge into {folded.groups}."
+        )
+    elif matched is not None:
+        console.print(
+            f"{rekeyed} key(s) written again; {changed} status(es) settled again; "
+            f"{folded.asked} place(s) asked, {folded.merged} reading(s) of {folded.groups} "
+            f"rule(s) merged."
+        )
+        console.print(
+            f"projects affected: {matched.added} newly, {matched.kept} still, "
+            f"{matched.dropped} no longer."
+        )
     if folded.ceiling:
         console.print(f"[yellow]stopped early[/yellow] [dim]— {escape(folded.ceiling)}[/dim]")
 
