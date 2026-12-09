@@ -346,7 +346,7 @@ def missing_vendor() -> list[str]:
         "vendor/react.js",
         "vendor/react-dom.js",
         "vendor/htm.js",
-        "vendor/lucide.js",
+        "vendor/lucide-icons.js",
         "vendor/d3.js",
         "vendor/topojson-client.js",
         "vendor/meridian/styles.css",

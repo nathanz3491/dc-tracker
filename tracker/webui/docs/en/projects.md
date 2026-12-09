@@ -26,7 +26,7 @@ The obstacle and severity filters are checked separately: a row passes if it has
 
 The table always starts with **#** — the campus's number, with its ☆ watch button — followed by the tracked fields, in reading order: who, where, how far along, how big, when. Which fields show by default depends on how well filled they are: a field filled for at least half of the campuses is shown, the rest are behind **Show N sparser fields**. So the default columns can change as the data grows.
 
-The default table fits the width of the window, so there is nothing to scroll sideways, and its column names stay pinned under the console's header as you scroll down. Names too long for their column end in "…"; hover one for the full value. On a narrower window the columns a reader can most spare make room for the names: the **tracks** strip goes below about 1,400 pixels wide, the **filled** count below 1,260, the dates below 1,190. Narrower than about 1,070 the table scrolls sideways in its own box again and the column names scroll away; on a phone it becomes a list of cards.
+The default table fits the width of the window, so there is nothing to scroll sideways, and its column names stay pinned to the top of the window as you scroll down. Names too long for their column end in "…"; hover one for the full value. When the table itself is narrower, the columns a reader can most spare make room for the names: the **tracks** strip goes below about 1,340 pixels of table, the **filled** count below 1,200, the dates below 1,130. Narrower than about 1,010 the table scrolls sideways in its own box again and the column names scroll away; on a phone it becomes a list of cards.
 
 | Column | Meaning |
 | --- | --- |

@@ -17,6 +17,7 @@ import { AccountView, AdminView } from "/static/views-account.js";
 import { MonitorView } from "/static/views-monitor.js";
 import { MapView } from "/static/views-map.js";
 import { ExposureList, RulesView, eases } from "/static/views-rules.js";
+import { PageHead } from "/static/ui.js";
 
 const html = htm.bind(React.createElement);
 const { useState, useEffect, useMemo, useRef, useCallback } = React;
@@ -501,45 +502,6 @@ function useMedia(query) {
   return matches;
 }
 
-/* A number that counts up to its value on first sight.
- *
- * Only on first arrival. Re-animating on every filter keystroke would turn the
- * header into a slot machine, so the target is compared against what was last
- * animated to and a change of *filter* is not a change of *fact*.
- *
- * The one animation in the console driven by a timer rather than by CSS, so it
- * has to check `prefers-reduced-motion` itself — the global rule in base.css
- * cannot reach it. */
-function useCountUp(value, { ms = 420 } = {}) {
-  const [shown, setShown] = useState(value);
-  const from = useRef(value);
-  useEffect(() => {
-    const target = Number(value) || 0;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setShown(target);
-      from.current = target;
-      return;
-    }
-    const start = performance.now();
-    const origin = from.current;
-    if (origin === target) return;
-    let raf = 0;
-    const tick = (now) => {
-      const t = Math.min(1, (now - start) / ms);
-      // Same curve as --ease-spring, so it settles like everything else.
-      const eased = 1 - Math.pow(1 - t, 3);
-      setShown(Math.round(origin + (target - origin) * eased));
-      if (t < 1) raf = requestAnimationFrame(tick);
-      else from.current = target;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value, ms]);
-  return shown;
-}
-
-const Counted = ({ value }) => html`${useCountUp(value).toLocaleString()}`;
-
 /* ---- small shared pieces ------------------------------------------------- */
 
 /* The identity mark: a citation bracket with a bar that starts at the source and
@@ -566,22 +528,9 @@ const Mark = ({ size = 20, color = "var(--primary)" }) => html`
  * Every run is a React child, so the text is escaped on the way in — log lines
  * carry URLs and headlines fetched from the open web, and hand-built markup is
  * how one of those becomes a script tag. */
-function Eyebrow({ figure, title, children }) {
-  const [open, setOpen] = useState(false);
-  return html`
-    <div style=${{ display: "flex", flexDirection: "column", gap: 5 }}>
-      <span style=${{ fontFamily: "var(--font-mono)", fontSize: 12, textTransform: "uppercase",
-                      letterSpacing: "0.16em", color: "var(--muted-foreground)" }}>${figure}</span>
-      <h1 style=${{ margin: 0, fontFamily: "var(--font-display)", fontSize: 30, fontWeight: 500,
-                    letterSpacing: "-0.02em", lineHeight: 1.15 }}>${title}</h1>
-      ${children && open && html`
-        <p class="dc-intro" style=${{ margin: "2px 0 0", fontSize: 14, lineHeight: "22px",
-                                      color: "var(--muted-foreground)", maxWidth: "78ch" }}>${children}</p>`}
-      ${children && html`
-        <button type="button" class="dc-intro-toggle" aria-expanded=${open}
-                onClick=${() => setOpen(!open)}>${open ? "less" : "what is this?"}</button>`}
-    </div>`;
-}
+/* Every page's header (`ui.js`). Still called Eyebrow here, and passed to the map
+   view under that name, so the call sites did not move. */
+const Eyebrow = PageHead;
 
 /* A value, with the sentence behind it one hover — or one tap — away.
  *
@@ -1327,7 +1276,7 @@ function ProjectsView({ data, onOpen, watch, onGoto }) {
              went with it — it makes an ancestor scroll container, which changes
              how everything inside positions. See app.css for why the header row
              cannot also be sticky. */ ""}
-        <div style=${{ minWidth: 0 }}>
+        <div class="dc-table-frame">
           <div class=${`dc-paged${stale ? " dc-paged--stale" : ""}`}>
           <${Table} density="compact" containerClassName=${fit ? "dc-fit" : ""}
                     className=${fit ? "dc-fit-table" : ""}>
@@ -1660,8 +1609,7 @@ function ProjectPage({ id, data, onBack, watch, onGoto, onOpenCompany, onAllSour
         <div style=${{ display: "flex", alignItems: "baseline", gap: 11, flexWrap: "wrap" }}>
           <span class="dc-num" style=${{ fontSize: 13, color: "var(--muted-foreground)" }}
                 title=${p.dedup_key}>#${p.id}</span>
-          <h1 style=${{ margin: 0, fontFamily: "var(--font-display)", fontSize: 32, fontWeight: 500,
-                        letterSpacing: "-0.02em", lineHeight: 1.1 }}>${p.name}</h1>
+          <h1 class="dc-pagehead-title dc-pagehead-title--entity">${p.name}</h1>
           <span style=${{ alignSelf: "center" }}>
             <${WatchButton} id=${p.id} watch=${watch} wide=${true} onGoto=${onGoto} />
           </span>
@@ -5340,10 +5288,10 @@ function CapexBody({ data, capex, allowAi, aiOff, onOpen }) {
              [`${Math.round(cover.attributed_pct)}%`, "have a named buyer",
               "the rest sit in the bottom row as capacity nobody has claimed"],
             ].map(([big, label, why]) => html`
-            <div key=${label} style=${{ display: "grid", gap: 4, minWidth: 0 }}>
-              <span class="dc-num" style=${{ fontSize: 22, fontFamily: "var(--font-display)" }}>${big}</span>
-              <span style=${{ fontSize: 12, fontWeight: 600 }}>${label}</span>
-              <span style=${{ fontSize: 11, lineHeight: "16px", color: "var(--muted-foreground)" }}>${why}</span>
+            <div key=${label} class="dc-kpi">
+              <span class="dc-kpi-value dc-num">${big}</span>
+              <span class="dc-kpi-label">${label}</span>
+              <span class="dc-kpi-why" title=${why}>${why}</span>
             </div>`)}
         </div>
       <//>
@@ -5558,11 +5506,11 @@ function CapexBody({ data, capex, allowAi, aiOff, onOpen }) {
              ["size is known", cover.with_capacity_pct, "the rest count as zero MW here"],
              ["size and date known", cover.in_timeline_pct, "only these can appear in a year column"],
             ].map(([label, pct, why]) => html`
-            <div key=${label} style=${{ display: "grid", gap: 4, minWidth: 0 }}>
-              <span class="dc-num" style=${{ fontSize: 22, fontFamily: "var(--font-display)" }}>
+            <div key=${label} class="dc-kpi">
+              <span class="dc-kpi-value dc-num">
                 ${Math.round(pct)}%</span>
-              <span style=${{ fontSize: 12, fontWeight: 600 }}>${label}</span>
-              <span style=${{ fontSize: 11, lineHeight: "16px", color: "var(--muted-foreground)" }}>${why}</span>
+              <span class="dc-kpi-label">${label}</span>
+              <span class="dc-kpi-why" title=${why}>${why}</span>
             </div>`)}
         </div>
       <//>
@@ -6921,10 +6869,10 @@ function SourcesView({ data }) {
                [`${decidedTotal}`, "values resting on them",
                 "stored values where some citation's claim is the one that won — a publisher deciding nothing is being read without being used"],
               ].map(([big, label, why]) => html`
-              <div key=${label} style=${{ display: "grid", gap: 4, minWidth: 0 }}>
-                <span class="dc-num" style=${{ fontSize: 22, fontFamily: "var(--font-display)" }}>${big}</span>
-                <span style=${{ fontSize: 12, fontWeight: 600 }}>${label}</span>
-                <span style=${{ fontSize: 11, lineHeight: "16px", color: "var(--muted-foreground)" }}>${why}</span>
+              <div key=${label} class="dc-kpi">
+                <span class="dc-kpi-value dc-num">${big}</span>
+                <span class="dc-kpi-label">${label}</span>
+                <span class="dc-kpi-why" title=${why}>${why}</span>
               </div>`)}
           </div>
         <//>`}
@@ -6997,53 +6945,36 @@ function SourcesView({ data }) {
     </div>`;
 }
 
+/* One Lucide icon, drawn from `window.lucide` (`vendor/lucide-icons.js`, a subset:
+ * a name not in it draws nothing, and `scripts/subset_icons.py` adds it). */
+function Icon({ name, size = 18 }) {
+  const node = (window.lucide || {})[name];
+  if (!node) return null;
+  return React.createElement(
+    "svg",
+    { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+      className: "dc-icon" },
+    ...node.map(([tag, attrs], i) => React.createElement(tag, { key: i, ...attrs })),
+  );
+}
+
+const VIEW_ICONS = {
+  updates: "Newspaper", monitor: "Eye", projects: "Table2", rules: "Scale",
+  sources: "BookOpen", map: "Map", capex: "Wallet",
+};
+
 /* Sign out, and say so when it did not happen.
  *
  * A plain fetch rather than `api()`, whose 401 handling would bounce an already
  * expired session through the sign-in page with this page as `next`. The server
  * answers a sign-out 200 whatever the cookie holds, so anything but ok means the
- * request never landed — and the button says so instead of pretending.
+ * request never landed — and the control says so instead of pretending.
  *
  * Only ever a replace to `/signin?out=1`, never a reload: reloading /projects/42
  * signed out is the server's redirect to /signin?next=/projects/42, which would
  * show the next person at this computer where the last one was. */
-/* The row of views. On a phone it scrolls sideways (app.css, max-width 720px), so
- * two things are done here that a wide window never needs: the current view is
- * scrolled into the strip when it changes — opening /map otherwise left its tab
- * off the right edge — and the strip is told which edges have more behind them,
- * so CSS can fade that side. Scrolls the strip only, never the page. */
-function ViewStrip({ view, goto }) {
-  const strip = useRef(null);
-  const edges = useCallback(() => {
-    const el = strip.current;
-    if (!el) return;
-    const more = el.scrollWidth - el.clientWidth;
-    el.classList.toggle("dc-seg--more-left", more > 1 && el.scrollLeft > 1);
-    el.classList.toggle("dc-seg--more-right", more > 1 && el.scrollLeft < more - 1);
-  }, []);
-  useEffect(() => {
-    const el = strip.current;
-    const on = el && el.querySelector('[aria-pressed="true"]');
-    if (on && el.scrollWidth > el.clientWidth) {
-      const offset = on.getBoundingClientRect().left - el.getBoundingClientRect().left;
-      const left = el.scrollLeft + offset - (el.clientWidth - on.offsetWidth) / 2;
-      el.scrollLeft = Math.max(0, Math.min(left, el.scrollWidth - el.clientWidth));
-    }
-    edges();
-  }, [view, edges]);
-  useEffect(() => {
-    window.addEventListener("resize", edges);
-    return () => window.removeEventListener("resize", edges);
-  }, [edges]);
-  return html`
-    <div class="dc-seg" ref=${strip} onScroll=${edges}>
-      ${VIEWS.map(([key, label]) => html`
-        <button key=${key} type="button" class="dc-seg-btn" aria-pressed=${view === key}
-                onClick=${() => goto(key)}>${label}</button>`)}
-    </div>`;
-}
-
-function SignOut() {
+function useSignOut() {
   const [failed, setFailed] = useState(false);
   const signOut = async () => {
     try {
@@ -7061,9 +6992,106 @@ function SignOut() {
     }
     setFailed(true);
   };
-  return html`<${Button} size="sm" variant="ghost" onClick=${signOut}
-    title=${failed ? "Couldn't sign out. Check your connection, then try again." : undefined}>
-    ${failed ? "Retry sign-out" : "Sign out"}<//>`;
+  return [signOut, failed];
+}
+
+const SIGN_OUT_FAILED = "Couldn't sign out. Check your connection, then try again.";
+
+/* One row of the frame's navigation: an icon and a label, the current page marked
+ * with `aria-current`, which the CSS draws as the honey bar. */
+function NavItem({ icon, label, active, onClick, title }) {
+  return html`
+    <button type="button" class="dc-nav-item" aria-current=${active ? "page" : undefined}
+            title=${title || label} onClick=${onClick}>
+      <${Icon} name=${icon} /><span class="dc-nav-label">${label}</span>
+    </button>`;
+}
+
+/* The reader's own controls, the same list in the sidebar's foot and the phone's
+ * More sheet. `after` runs once a choice is made — the sheet closes itself. */
+function OwnItems({ view, goto, data, dark, setDark, after = () => {} }) {
+  const [signOut, failed] = useSignOut();
+  const account = data.account;
+  const go = (key) => { after(); goto(key); };
+  return html`
+    ${account && account.admin && html`
+      <${NavItem} icon="ShieldCheck" label="Admin" active=${view === "admin"} onClick=${() => go("admin")} />`}
+    <${NavItem} icon="CircleHelp" label="Help" onClick=${() => { window.location.href = "/help"; }} />
+    <${NavItem} icon=${dark ? "Sun" : "Moon"} label=${dark ? "Light theme" : "Dark theme"}
+                onClick=${() => { setDark((d) => !d); after(); }} />
+    ${account && html`
+      <${NavItem} icon="CircleUser" label=${account.name || account.email}
+                  title=${`${account.email} — your account and password`}
+                  active=${view === "account"} onClick=${() => go("account")} />
+      <${NavItem} icon="LogOut" label=${failed ? "Retry sign-out" : "Sign out"}
+                  title=${failed ? SIGN_OUT_FAILED : "Sign out"} onClick=${signOut} />`}`;
+}
+
+/* The frame, on a screen wide enough for one: every page, then the reader's own
+ * controls at the foot. It replaced a top bar whose seven tabs, counts and account
+ * controls needed 1,535px and wrapped below that. Between 768 and 1,023px it is a
+ * rail of icons with the labels as tooltips; below 768 it is hidden and `TabBar`
+ * takes over. */
+function Sidebar(props) {
+  const { view, goto, data } = props;
+  return html`
+    <aside class="dc-side" aria-label="Pages">
+      <button type="button" class="dc-brand" onClick=${() => goto("updates")}
+              aria-label="dc-tracker, Updates">
+        <${Mark} /><span class="dc-brand-word">dc-tracker</span>
+      </button>
+      <nav class="dc-nav">
+        ${VIEWS.map(([key, label]) => html`
+          <${NavItem} key=${key} icon=${VIEW_ICONS[key]} label=${label}
+                      active=${view === key} onClick=${() => goto(key)} />`)}
+      </nav>
+      <div class="dc-nav dc-nav--foot">
+        <${OwnItems} ...${props} />
+        <div class="dc-side-meta dc-num" title="The version running, and the campuses it holds">
+          v${data.version} · ${(data.totals.projects || 0).toLocaleString("en-US")} campuses
+        </div>
+      </div>
+    </aside>`;
+}
+
+/* The frame on a phone: the four pages a thumb reaches for most, and More for the
+ * rest and the account. A sheet of 44px rows rather than a menu, because that is
+ * what a thumb can hit; Escape, the backdrop and every choice close it. */
+const TAB_VIEWS = ["updates", "monitor", "projects", "map"];
+
+function TabBar(props) {
+  const { view, goto } = props;
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  const close = () => setOpen(false);
+  const labels = Object.fromEntries(VIEWS);
+  const rest = VIEWS.filter(([key]) => !TAB_VIEWS.includes(key));
+  return html`
+    ${open && html`<div class="dc-sheet-backdrop" onClick=${close} />`}
+    ${open && html`
+      <div class="dc-sheet" role="dialog" aria-label="More pages">
+        ${rest.map(([key, label]) => html`
+          <${NavItem} key=${key} icon=${VIEW_ICONS[key]} label=${label} active=${view === key}
+                      onClick=${() => { close(); goto(key); }} />`)}
+        <div class="dc-sheet-rule" />
+        <${OwnItems} ...${props} after=${close} />
+      </div>`}
+    <nav class="dc-tabbar" aria-label="Pages">
+      ${TAB_VIEWS.map((key) => html`
+        <button key=${key} type="button" class="dc-tab" aria-current=${view === key ? "page" : undefined}
+                onClick=${() => { close(); goto(key); }}>
+          <${Icon} name=${VIEW_ICONS[key]} size=${20} /><span>${labels[key]}</span>
+        </button>`)}
+      <button type="button" class="dc-tab" aria-expanded=${open}
+              aria-current=${!TAB_VIEWS.includes(view) ? "page" : undefined} onClick=${() => setOpen(!open)}>
+        <${Icon} name="Ellipsis" size=${20} /><span>More</span>
+      </button>
+    </nav>`;
 }
 
 function App() {
@@ -7168,20 +7196,6 @@ function App() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
 
-  // The table's sticky header must sit below the app header, which changes
-  // height when it wraps. Measure rather than hard-code.
-  useEffect(() => {
-    const header = document.querySelector("header");
-    if (!header) return;
-    const apply = () => document.documentElement.style.setProperty(
-      "--dc-header-h", `${Math.round(header.getBoundingClientRect().height)}px`);
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(header);
-    return () => observer.disconnect();
-  }, [data]);
-  useEffect(() => { if (window.lucide?.createIcons) window.lucide.createIcons(); });
-
   if (error) {
     // Three different failures, and telling a reader the wrong one costs them a
     // debugging session: nothing answering at all, the server answering that its
@@ -7225,62 +7239,16 @@ function App() {
     </div>`;
   }
 
-  const t = data.totals;
-
   return html`
-    <div style=${{ minHeight: "100vh", background: "var(--background)" }}>
-      <div id="dc-page">
-        <header class="dc-head" style=${{ position: "sticky", top: 0, zIndex: 40, display: "flex", flexWrap: "wrap",
-          alignItems: "center", gap: "12px 20px", padding: "14px 26px",
-          borderBottom: "1px solid var(--border)",
-          background: "color-mix(in oklab, var(--background) 75%, transparent)",
-          backdropFilter: "blur(12px)" }}>
-          ${/* The lockup sits on one baseline, mark included. A block-level flex item
-                has no baseline of its own, so flexbox aligns the mark by its bottom
-                edge — which lands it exactly on the wordmark's baseline, and the mark
-                is drawn full-height on its 24-unit grid to match a wordmark with no
-                descenders. Centring the mark on the line box instead drops it 3.5px,
-                which reads as a sag next to a 24px serif. */ ""}
-          <div style=${{ display: "flex", alignItems: "baseline", gap: 10, flex: "none" }}>
-            <${Mark} />
-            <span class="dc-head-word" style=${{ fontFamily: "var(--font-display)", fontSize: 24, fontWeight: 500,
-                            letterSpacing: "-0.015em" }}>dc-tracker</span>
-            <span class="dc-head-version" style=${{ fontFamily: "var(--font-mono)", fontSize: 12,
-                            color: "var(--muted-foreground)" }}>v${data.version}</span>
-          </div>
-
-          <${ViewStrip} view=${view} goto=${goto} />
-
-          <span class="dc-head-spacer" style=${{ flex: "1 1 40px" }} />
-
-          ${/* The bar gives way in order of importance as the window narrows — the
-                states and citations counts, then the project count, then tab padding —
-                and only then wraps. See `.dc-head-stats` in app.css. */ ""}
-          <div class="dc-head-actions" style=${{ display: "flex", alignItems: "center", gap: 10, flex: "none" }}>
-            <span class="dc-num dc-head-counts dc-head-stats" style=${{ fontSize: 12, color: "var(--muted-foreground)" }}>
-              <${Counted} value=${t.projects} /> projects<span class="dc-head-extra"> · <${Counted} value=${t.states} /> states · <${Counted} value=${t.citations} /> citations</span>
-            </span>
-            <${Button} size="icon" variant="outline" aria-label="Toggle theme"
-                       onClick=${() => setDark((d) => !d)}>${dark ? "☀" : "☾"}<//>
-            ${/* The documentation, a site of its own; `/help` sends the browser there. */ ""}
-            <${Button} size="sm" variant="outline" aria-label="Help"
-                       onClick=${() => { window.location.href = "/help"; }}>
-              <span class="dc-head-help-mark" aria-hidden="true">?</span><span class="dc-head-help-word">Help</span><//>
-            ${/* Who is reading, and the way out. `account` is null on a console
-                  with no accounts at all, where there is nobody to sign out. */ ""}
-            ${data.account && html`
-              ${data.account.admin && html`
-                <${Button} size="sm" variant=${view === "admin" ? "secondary" : "ghost"}
-                           onClick=${() => goto("admin")}>Admin<//>`}
-              <button type="button" class="dc-link dc-head-counts dc-head-who"
-                      style=${{ fontSize: 12, color: "var(--muted-foreground)", maxWidth: 200,
-                                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                      title=${`${data.account.email} — your account and password`}
-                      onClick=${() => goto("account")}>
-                ${data.account.name || data.account.email}
-              </button>
-              <${SignOut} />`}
-          </div>
+    <div class="dc-shell">
+      <${Sidebar} view=${view} goto=${goto} data=${data} dark=${dark} setDark=${setDark} />
+      <div class="dc-main" id="dc-page">
+        <header class="dc-topbar">
+          <button type="button" class="dc-brand" onClick=${() => goto("updates")}
+                  aria-label="dc-tracker, Updates">
+            <${Mark} /><span class="dc-brand-word">dc-tracker</span>
+          </button>
+          <span class="dc-topbar-meta dc-num">v${data.version}</span>
         </header>
 
         ${view === "updates" && html`<${UpdatesView} data=${data} onOpen=${openProject} onGoto=${goto} />`}
@@ -7312,7 +7280,7 @@ function App() {
         ${view === "account" && html`<${AccountView} data=${data} api=${api} />`}
         ${view === "admin" && html`<${AdminView} data=${data} api=${api} />`}
       </div>
-
+      <${TabBar} view=${view} goto=${goto} data=${data} dark=${dark} setDark=${setDark} />
     </div>`;
 }
 

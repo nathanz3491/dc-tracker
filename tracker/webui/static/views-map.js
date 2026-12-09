@@ -28,9 +28,26 @@ const ATLAS = "/static/vendor/us-states-10m.json";
 let atlasPromise = null;
 // A failed load is not kept: a promise that rejected once would be the answer for
 // the life of the page, long after the network came back.
+/* d3 and topojson arrive with the atlas, not with the page: the Map is the only
+   view that draws with them, and loading 287 KB of script on every other page to
+   save a moment on this one was the wrong way round. Same origin, so the page's
+   `script-src 'self'` allows them. */
+const loadScript = (src) => new Promise((resolve, reject) => {
+  const tag = document.createElement("script");
+  tag.src = src;
+  tag.onload = resolve;
+  tag.onerror = () => reject(new Error(`could not load ${src}`));
+  document.head.appendChild(tag);
+});
+const loadDrawing = () => Promise.all([
+  window.d3 ? null : loadScript("/static/vendor/d3.js"),
+  window.topojson ? null : loadScript("/static/vendor/topojson-client.js"),
+]);
 const loadAtlas = () =>
-  (atlasPromise = atlasPromise || fetch(ATLAS)
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+  (atlasPromise = atlasPromise || Promise.all([
+    fetch(ATLAS).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+    loadDrawing(),
+  ]).then(([atlas]) => atlas)
     .catch((e) => { atlasPromise = null; throw e; }));
 
 const STAGES = ["announced", "permitting", "construction", "operational", "paused", "cancelled", "denied"];

@@ -40,6 +40,25 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The console has a new frame, and reads as an instrument rather than a magazine.**
+  The top bar of seven tabs, counts and account controls needed 1,535px and wrapped
+  below that; the pages are now a sidebar (an icon rail from 768 to 1,023px, and on a
+  phone a bottom bar of four pages and More). Every page opens with its name and the
+  question it answers, from one shared header (`static/ui.js`) where four copies
+  printed a "FIG. 03" overline over a 30px serif headline. Cards are ruled rather than
+  shadowed, on a page one step darker; headline figures sit in one ruled strip in the
+  mono face; nothing fades or slides in. The Projects table's column breakpoints
+  measure the table's box rather than the window, since the sidebar takes 220px of
+  it. Direction from a design review; the components stay Meridian's vendored
+  bundle, because `meridian add` emits TSX for a React 19 + Tailwind build this
+  console deliberately does not have.
+
+- **Every page downloads about 830 KB less.** All of Lucide (546 KB, 1,864 icons) was
+  loaded for the 88 the console names; `vendor/lucide-icons.js` is that subset, made
+  by `scripts/subset_icons.py` — run it after naming a new icon, which otherwise
+  draws as nothing. d3 and topojson (287 KB) now load when the Map opens, the only
+  page that draws with them.
+
 - **The capex JSON's accelerator figure is now named for the megawatts it
   converts.** `positions[].h200_equivalent` restated `mw_planned`, while the
   project column of the same name prefers built capacity per row — a per-site

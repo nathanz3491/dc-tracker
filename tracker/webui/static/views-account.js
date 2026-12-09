@@ -16,6 +16,7 @@
  */
 
 import { ChecksPanel } from "/static/views-checks.js";
+import { PageHead as Heading } from "/static/ui.js";
 
 const html = htm.bind(React.createElement);
 const { useState, useEffect, useCallback } = React;
@@ -25,17 +26,6 @@ const {
   Table, TableHeader, TableBody, TableRow, TableHead,
 } = NS;
 
-function Heading({ figure, title, children }) {
-  return html`
-    <div style=${{ display: "flex", flexDirection: "column", gap: 5 }}>
-      <span style=${{ fontFamily: "var(--font-mono)", fontSize: 12, textTransform: "uppercase",
-                      letterSpacing: "0.16em", color: "var(--muted-foreground)" }}>${figure}</span>
-      <h1 style=${{ margin: 0, fontFamily: "var(--font-display)", fontSize: 30, fontWeight: 500,
-                    letterSpacing: "-0.02em", lineHeight: 1.15 }}>${title}</h1>
-      ${children && html`<p style=${{ margin: "2px 0 0", fontSize: 14, lineHeight: "22px",
-                                      color: "var(--muted-foreground)", maxWidth: "78ch" }}>${children}</p>`}
-    </div>`;
-}
 
 function Notice({ tone, children }) {
   if (!children) return null;
@@ -394,7 +384,7 @@ function Editor({ a, self, act, onDeleted }) {
     <${Card}>
       <div style=${pad}>
         <div style=${{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline" }}>
-          <span style=${{ fontFamily: "var(--font-display)", fontSize: 22 }}>${a.email}</span>
+          <span style=${{ fontSize: 17, fontWeight: 600 }}>${a.email}</span>
           ${a.admin && html`<span style=${{ fontSize: 12, color: "var(--muted-foreground)" }}>admin</span>`}
           ${self && html`<span style=${{ fontSize: 12, color: "var(--muted-foreground)" }}>(you)</span>`}
         </div>
@@ -483,8 +473,9 @@ export function AdminView({ data, api }) {
   return html`
     <div class="dc-view dc-rise" style=${{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)",
                                             gap: 16, padding: "22px 26px 60px" }}>
+      <${Heading} figure="fig. 07 — admin" title="Spot checks, sign-ups and accounts" />
       <${ChecksPanel} api=${api} />
-      <${Heading} figure="admin" title="Accounts" />
+      <h2 class="dc-sec-title" style=${{ margin: "8px 0 0" }}>Accounts</h2>
       <${Notice} tone="danger">${state.error}<//>
       <${ApprovalSwitch} approval=${state.approval} api=${api} onChanged=${load}
         waiting=${accounts.filter((a) => a.status === "pending").length} />

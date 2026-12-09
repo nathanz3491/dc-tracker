@@ -2939,7 +2939,7 @@ def test_the_front_end_goes_to_sign_in_not_the_front_page():
         body = _js_function(app, name)
         assert "toSignIn()" in body, name
         assert 'location.replace("/")' not in body, name
-    sign_out = _js_function(app, "function SignOut()")
+    sign_out = _js_function(app, "function useSignOut()")
     assert "location.reload()" not in sign_out
     assert 'location.replace("/signin?out=1")' in sign_out
 

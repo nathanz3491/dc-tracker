@@ -2,16 +2,17 @@
 
 This walks through the console once, in the order most people use it. Each step links to the full page about it.
 
-## 1. The bar along the top
+## 1. The list down the left
 
-Across the top of every page:
+Down the left of every page:
 
-- **dc-tracker** and the version number;
-- the six pages: **Updates**, **Monitor**, **Projects**, **Sources**, **Map**, **Capex**;
-- how many projects, states and citations the tracker holds (these hide on narrower windows);
-- the theme switch (☾ / ☀), **Help** (these docs), your name, which opens [your account](account), and **Sign out**.
+- the seven pages: **Updates**, **Monitor**, **Projects**, **Rules**, **Sources**, **Map**, **Capex**;
+- at the foot, **Admin** (administrators only), **Help** (these docs), the theme switch, your name, which opens [your account](account), and **Sign out**;
+- under those, the version number and how many campuses the tracker holds.
 
-Each page has its own address, so you can bookmark a page, send a link, and use your browser's back button. Under each page's heading there is a short explanation folded behind **what is this?**.
+On a narrower window the list becomes a column of icons; hover one for its name. On a phone it moves to a bar along the bottom: Updates, Monitor, Projects and Map, with **More** for the rest.
+
+Each page has its own address, so you can bookmark a page, send a link, and use your browser's back button. Each page opens with its name and the question it answers; a longer explanation is folded behind **About this page**.
 
 ## 2. Choose what to follow — Monitor
 

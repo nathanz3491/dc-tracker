@@ -400,7 +400,7 @@ confirmation that never arrived looked like somebody who changed their mind.
 
 **One role, and it is about accounts only.** Every account reads the same
 dataset and keeps its own watchlist. An *admin* also gets the admin page (`/admin`,
-behind the **Admin** button in the header), which does what the `users` commands
+behind **Admin** in the list of pages), which does what the `users` commands
 above do, except two things: an admin cannot disable or delete their own account
 there, and **nobody can grant admin from a browser**. Only `tracker users admin` on
 the host does that, so a stolen admin session can manage accounts but cannot make
@@ -408,8 +408,8 @@ itself permanent. Every admin route re-reads the role from the row, so revoking 
 at the terminal takes effect on the next request.
 
 **Changing your own password asks for nothing but the new one.** Being signed in
-is the authentication, by the operator's decision. Click your name in the header
-to reach `/account`. Every *other* session of the account ends; the one the change
+is the authentication, by the operator's decision. Click your name at the foot of the
+list of pages to reach `/account`. Every *other* session of the account ends; the one the change
 was made in stays signed in. The same rule applies to an admin who signs
 themselves out everywhere, or resets their own password from the admin page.
 
@@ -571,8 +571,8 @@ anywhere: they are `tracker stats` and `tracker clean`, which is where they were
 computed from all along.
 
 **Everything explanatory folds.** Each view opened with a paragraph that is useful
-once and furniture thereafter — the caption and heading stay, the prose sits behind
-"what is this?". On Projects the coverage strip and the seven-swatch provenance key
+once and furniture thereafter — the page's name and its question stay, the prose
+sits behind "About this page". On Projects the coverage strip and the seven-swatch provenance key
 fold too; both were permanent furniture above the table. The filter card collapses
 at every width, with a count on the button so a hidden active filter cannot
 mislead you.

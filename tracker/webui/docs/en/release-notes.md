@@ -1,6 +1,17 @@
 # Release notes
 
-Changes a reader of the console will notice, newest first. The console's version number is in its top bar.
+Changes a reader of the console will notice, newest first. The console's version number is at the foot of the list of pages.
+
+## 9 December 2026
+
+### A new layout for the console
+
+- **Pages are listed down the left.** Below them, at the foot, sit your own controls: Admin, Help, the theme, your account and Sign out, with the version and the number of campuses the tracker holds. In a narrower window the list becomes a column of icons; hover over one to see its name.
+- **On a phone, a bar runs along the bottom.** Updates, Monitor, Projects and Map are one tap away; **More** holds Rules, Sources, Capex and your account.
+- **Every page opens the same way:** its name, the question it answers, and a longer explanation under **About this page**.
+- **Figures line up.** The numbers at the top of a page sit in one ruled strip, and every digit is the same width, so you can compare figures down a column.
+- **Pages appear at once.** Nothing fades or slides in.
+- **Pages load faster.** The console downloads about 830 KB less on every page, and the map's drawing code loads only when you open the Map.
 
 ## 22 October 2026
 

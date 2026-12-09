@@ -43,9 +43,12 @@
 <script src="/static/vendor/react.js"></script>
 <script src="/static/vendor/react-dom.js"></script>
 <script src="/static/vendor/htm.js"></script>
-<script src="/static/vendor/lucide.js"></script>
-<script src="/static/vendor/d3.js"></script>
-<script src="/static/vendor/topojson-client.js"></script>
+<!--
+  Icons are the subset the console names (`scripts/subset_icons.py`), 16 KB of
+  Lucide's 546. d3 and topojson are not here at all: only the Map draws with them,
+  so it loads them when it opens (`views-map.js`), and no other page pays 287 KB.
+-->
+<script src="/static/vendor/lucide-icons.js"></script>
 <script src="/static/vendor/meridian/_ds_bundle.js"></script>
 <script type="module" src="/static/app.js"></script>
 </body>

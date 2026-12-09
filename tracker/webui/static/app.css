@@ -125,21 +125,6 @@ tr.dc-enter { animation-name: fade-in; }
 .dc-seg-btn:hover      { color: var(--foreground); }
 .dc-seg-btn[aria-pressed="true"] { background: var(--surface); color: var(--foreground); }
 
-/* ---- App header: what gives way as the window narrows ---------------------
-   One row needs ~1,535px with every item in it: logo 166, seven views 523, and
-   counts, theme, Admin, account and Sign out 693. A seventh view (Watch for)
-   pushed that past a common 1,510px window, and the whole right-hand group fell to
-   a second row under the logo. So the least useful item goes first — the states
-   and citations counts, then the project count, then the views' padding and the
-   account name's width — and the row wraps only below ~1,150px. When it does, the
-   account group keeps to the right rather than landing under the logo. */
-.dc-head-actions { margin-left: auto; }
-.dc-head-help-mark { display: none; }
-@media (max-width: 1599px) { .dc-head-extra { display: none; } }
-@media (max-width: 1359px) { .dc-head-stats { display: none; } }
-@media (max-width: 1259px) {
-  .dc-head .dc-seg-btn { padding: 0 10px; }
-  .dc-head-who         { max-width: 140px !important; }
 }
 
 /* ---- Table rows and the sticky identity columns -------------------------- */
@@ -558,9 +543,9 @@ h5.dc-md-h {
  * behind a click; these scroll to a section that is already on the page, so the
  * reader can see a campus's capacity and the obstacle blocking it at once.
  *
- * Sticky because the page is long by design. Offset by `--dc-header-h`, which a
- * ResizeObserver measures off the real header — the table's sticky head already
- * relies on it, so the two cannot drift apart. */
+ * Sticky because the page is long by design. Offset by `--dc-header-h`, the
+ * height of any bar pinned above the page — none since the frame moved to a
+ * sidebar, so 0 — which the table's sticky head reads too. */
 .dc-jump {
   position: sticky; top: calc(var(--dc-header-h, 56px) + 0px); z-index: 5;
   display: flex; flex-wrap: wrap; gap: 6px;
@@ -900,33 +885,6 @@ h5.dc-md-h {
 
 /* ---- Narrow screens ------------------------------------------------------- */
 @media (max-width: 720px) {
-  /* The header was 161px and sticky — 15% of a phone screen permanently spent on
-     chrome. Logo and views only; the counts move into the page. */
-  .dc-head        { padding: 10px 14px !important; gap: 8px 12px !important; }
-  .dc-head-counts { display: none; }
-  .dc-seg {
-    order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap;
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
-  }
-  .dc-seg::-webkit-scrollbar { display: none; }
-  .dc-seg-btn     { flex: none; padding: 0 11px; font-size: 12px; }
-  /* Seven views do not fit across a phone, and a strip cut clean at the edge
-     reads as the whole list. A fade on whichever side has more says it scrolls;
-     the classes are set by the header as the strip moves. */
-  .dc-seg.dc-seg--more-right { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-  .dc-seg.dc-seg--more-left  { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-  .dc-seg.dc-seg--more-left.dc-seg--more-right {
-    mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-  }
-
-  /* Logo and buttons share one row, so the sticky header is two rows, not three:
-     the version and the Help label give way, the buttons tighten. */
-  .dc-head-version, .dc-head-spacer, .dc-head-help-word { display: none; }
-  .dc-head-help-mark { display: inline; }
-  .dc-head-word    { font-size: 21px !important; }
-  .dc-head-actions { gap: 4px !important; }
-  .dc-head-actions .mrd-btn--sm { padding-left: 10px; padding-right: 10px; }
-
   .dc-view        { padding: 16px 14px 48px !important; gap: 12px !important; }
 
   /* The jump nav scrolls rather than wrapping to four rows on a phone. */
@@ -990,7 +948,7 @@ h5.dc-md-h {
    The "all fields" view keeps the sideways scroller, with the id and name pinned
    while you scroll across, and its header scrolls away: twenty columns cannot fit,
    and that view is for checking data rather than reading it. */
-:root { --dc-header-h: 60px; }
+:root { --dc-header-h: 0px; }
 
 .dc-fit.mrd-table-wrap { overflow: visible; }
 .dc-fit-table { table-layout: fixed; }
@@ -1002,10 +960,14 @@ h5.dc-md-h {
 }
 .dc-fit-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-fit-table .dc-cell, .dc-fit-table .dc-cell--wide { max-width: none; }
-@media (max-width: 1400px) { .dc-fit-table .dc-col-tracks { display: none; } }
-@media (max-width: 1260px) { .dc-fit-table .dc-col-filled { display: none; } }
-@media (max-width: 1190px) { .dc-fit-table .dc-col-date { display: none; } }
-@media (max-width: 1068px) {
+/* Measured on the table's own box, not the window: the frame's sidebar takes 220px
+   of the window, and window breakpoints left the project name a few letters wide.
+   The widths are the old window widths less the 52px of padding the page had. */
+.dc-table-frame { min-width: 0; container-type: inline-size; }
+@container (max-width: 1340px) { .dc-fit-table .dc-col-tracks { display: none; } }
+@container (max-width: 1200px) { .dc-fit-table .dc-col-filled { display: none; } }
+@container (max-width: 1130px) { .dc-fit-table .dc-col-date { display: none; } }
+@container (max-width: 1010px) {
   .dc-fit.mrd-table-wrap { overflow-x: auto; }
   .dc-fit-table { table-layout: auto; }
   .dc-fit-table thead th { position: static; box-shadow: none; }
@@ -1801,3 +1763,195 @@ a.dc-cond-src-title:hover { text-decoration: underline; text-underline-offset: 2
 .dc-co-staterow { display: grid; grid-template-columns: 28px 1fr 24px; gap: 10px; align-items: center; font-size: 12.5px; }
 .dc-co-stack { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; }
 .dc-co-stack > span { min-width: 4px; }
+
+/* ==== The frame ==============================================================
+   The December 2026 overhaul, as one layer over everything above: the console as
+   an instrument rather than a magazine. Last in the file so it wins without
+   `!important` wherever specificity allows. What it does, in order of how much
+   each changed how reliable the page reads:
+
+   1. Surfaces are ruled, not floated. Cards keep a 1px border and lose their
+      resting shadow; the page sits one step darker than the cards on it, so a
+      panel reads as a panel. Shadows remain for things that float — menus,
+      popovers, dialogs.
+   2. Every page opens the same way (`ui.js` PageHead): its name in the UI face,
+      the question it answers as one muted line, the explanation behind a toggle.
+      The serif stays for the wordmark and the public pages, not for headings.
+   3. Figures are set in the mono face, tabular, at one size per role.
+   4. Nothing animates in. A view change is instant; a page that slides into
+      place reads as one that was not ready. */
+
+:root, .dark { --dc-page: color-mix(in oklab, var(--muted) 55%, var(--background)); }
+body { background: var(--dc-page); }
+
+/* 4 — no entrance motion. Hover and press transitions stay. */
+.dc-rise, .dc-enter, tr.dc-enter, .dc-slide, .dc-pop,
+.dc-view .dc-seg-cell, .dc-bar { animation: none; }
+
+/* 1 — ruled surfaces. */
+.mrd-card { box-shadow: none; border-radius: var(--radius-xl); }
+.mrd-card--interactive:hover { box-shadow: var(--shadow-card); }
+
+/* The view frame: one padding, one gap, whatever the page set inline. */
+.dc-view { padding: 20px 24px 56px !important; gap: 16px !important; }
+
+/* 2 — the page header. */
+.dc-pagehead { display: grid; gap: 2px; }
+.dc-pagehead-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.dc-pagehead-title {
+  margin: 0; font-family: var(--font-sans); font-size: 20px; line-height: 28px;
+  font-weight: 600; letter-spacing: -0.01em; color: var(--foreground);
+}
+.dc-pagehead-title--entity { font-size: 22px; line-height: 28px; }
+.dc-pagehead-sub { margin: 0; font-size: 13.5px; line-height: 20px; color: var(--muted-foreground); }
+.dc-pagehead-about {
+  height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--muted-foreground); font: 500 12px var(--font-sans);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-swift), border-color var(--duration-fast) var(--ease-swift);
+}
+.dc-pagehead-about:hover { color: var(--foreground); border-color: var(--input); }
+.dc-pagehead-about[aria-expanded="true"] { color: var(--foreground); background: var(--muted); }
+.dc-pagehead-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.dc-pagehead .dc-intro {
+  display: block; margin-top: 8px; max-width: 80ch; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
+  font-size: 13.5px; line-height: 21px; color: var(--muted-foreground);
+}
+
+/* Section and card headings in the UI face. */
+.dc-sec-title { font-family: var(--font-sans); font-size: 16px; font-weight: 600; letter-spacing: -0.005em; }
+.dc-sec.is-closed .dc-sec-title { font-size: 15px; }
+.dc-cond-title, .dc-wf-name { font-family: var(--font-sans); font-size: 15px; font-weight: 600; line-height: 1.35; }
+.dc-co-name { font-family: var(--font-sans); font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+
+/* 3 — figures. One strip of cells divided by rules, not a row of loose cards. Each
+   cell draws its rule as a shadow to its left and above; the container clips the
+   ones on the outer edge, so a strip that wraps to two rows stays a clean grid. */
+.dc-capex-cover, .dc-tiles, .mapv-figures {
+  display: grid; gap: 0; padding: 0; overflow: hidden;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+.dc-tiles, .mapv-figures {
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface);
+}
+.dc-kpi, .dc-tiles > .dc-tile, .mapv-figures > div {
+  display: grid; align-content: start; gap: 3px; min-width: 0; padding: 14px 16px;
+  border: 0; border-radius: 0; background: transparent;
+  box-shadow: -1px 0 0 var(--border), 0 -1px 0 var(--border);
+}
+.dc-kpi-value, .dc-tile-value, .mapv-figures dd, .dc-kf-value, .dc-tr-big, .dc-co-stat-value {
+  margin: 0; font-family: var(--font-mono); font-size: 22px; line-height: 28px; font-weight: 600;
+  letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+}
+.dc-kpi-label, .dc-tile-label, .mapv-figures dt {
+  order: -1; font: 500 12px/16px var(--font-sans); letter-spacing: 0; text-transform: none;
+  color: var(--muted-foreground);
+}
+.dc-kpi-why, .dc-tile-hint {
+  font-size: 12px; line-height: 16px; color: var(--muted-foreground);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+button.dc-tile:not(:disabled):hover { background: var(--muted); border-color: transparent; }
+@supports (grid-template-rows: subgrid) {
+  .dc-tiles > .dc-tile { grid-row: auto; grid-template-rows: none; }
+}
+
+/* Tables: one density everywhere. 36px rows, labels quieter than the data. */
+.mrd-table th { font-size: 11px; letter-spacing: 0.06em; }
+.mrd-table--compact td { padding-top: 8px; padding-bottom: 8px; }
+.mrd-table td.dc-num, .mrd-table td .dc-num { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 720px) {
+  .dc-view { padding: 14px 14px 48px !important; gap: 12px !important; }
+  .dc-pagehead-title { font-size: 18px; line-height: 24px; }
+  .dc-capex-cover, .dc-tiles, .mapv-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dc-kpi, .dc-tiles > .dc-tile, .mapv-figures > div { padding: 12px; }
+  .dc-kpi-value, .dc-tile-value, .mapv-figures dd { font-size: 19px; line-height: 24px; }
+  .mrd-table--compact td { padding-top: 10px; padding-bottom: 10px; }
+}
+
+/* ---- The shell: sidebar, rail, phone tab bar -------------------------------
+   ≥1024px a 220px sidebar; 768–1023px a 60px rail of icons; under 768px the
+   sidebar goes and a bottom tab bar (four pages and More) takes its place, with a
+   plain top line for the wordmark. Nothing is pinned above the page, so sticky
+   table headers and the project page's section buttons sit at the very top. */
+.dc-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+.dc-main { min-width: 0; }
+
+.dc-side {
+  position: sticky; top: 0; height: 100vh; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 14px; padding: 14px 10px 12px;
+  border-right: 1px solid var(--border); background: var(--surface); overflow-y: auto;
+}
+.dc-brand {
+  display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 8px;
+  border: 0; background: none; color: var(--foreground); cursor: pointer; border-radius: var(--radius-lg);
+}
+.dc-brand-word { font-family: var(--font-display); font-size: 21px; letter-spacing: -0.015em; }
+.dc-nav { display: grid; gap: 2px; }
+.dc-nav--foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.dc-nav-item {
+  position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px;
+  border: 0; border-radius: var(--radius-lg); background: none; color: var(--muted-foreground);
+  font: 500 13.5px var(--font-sans); text-align: left; cursor: pointer; min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-swift), color var(--duration-fast) var(--ease-swift);
+}
+.dc-nav-item:hover { background: var(--muted); color: var(--foreground); }
+.dc-nav-item[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 600; }
+.dc-nav-item[aria-current="page"]::before {
+  content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--primary);
+}
+.dc-nav-item .dc-icon { flex: none; }
+.dc-nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-side-meta { padding: 8px 10px 0; font-size: 11px; color: var(--muted-foreground); }
+
+.dc-topbar, .dc-tabbar, .dc-sheet, .dc-sheet-backdrop { display: none; }
+
+@media (max-width: 1023px) {
+  .dc-shell { grid-template-columns: 60px minmax(0, 1fr); }
+  .dc-side { padding: 12px 8px; align-items: stretch; }
+  .dc-side .dc-brand { justify-content: center; padding: 0; }
+  .dc-side .dc-brand-word, .dc-side .dc-nav-label, .dc-side .dc-side-meta { display: none; }
+  .dc-side .dc-nav-item { justify-content: center; padding: 0; height: 40px; }
+  .dc-side .dc-nav-item[aria-current="page"]::before { left: -8px; }
+}
+
+@media (max-width: 767px) {
+  .dc-shell { display: block; padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+  .dc-side { display: none; }
+  .dc-topbar {
+    display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 10px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .dc-topbar-meta { font-size: 11px; color: var(--muted-foreground); padding-right: 4px; }
+  .dc-topbar .dc-brand-word { font-size: 19px; }
+  .dc-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)); height: 60px;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .dc-tab {
+    display: grid; justify-items: center; align-content: center; gap: 3px; border: 0; background: none;
+    color: var(--muted-foreground); font: 500 11px var(--font-sans); cursor: pointer;
+  }
+  .dc-tab[aria-current="page"] { color: var(--primary); font-weight: 600; }
+  .dc-sheet-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 48;
+    background: color-mix(in oklab, var(--foreground) 28%, transparent);
+  }
+  .dc-sheet {
+    display: grid; gap: 2px; position: fixed; left: 8px; right: 8px; z-index: 49;
+    bottom: calc(68px + env(safe-area-inset-bottom)); padding: 8px;
+    border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface);
+    box-shadow: var(--shadow-lift); max-height: 70vh; overflow-y: auto;
+  }
+  .dc-sheet .dc-nav-item { height: 44px; font-size: 15px; }
+  .dc-sheet .dc-nav-item[aria-current="page"]::before { left: -8px; }
+  .dc-sheet-rule { height: 1px; margin: 4px 6px; background: var(--border); }
+}
+/* Labels are written lower-case in the views, as they read mid-sentence elsewhere;
+   at the head of a figure they start with a capital. */
+.dc-kpi-label::first-letter, .dc-tile-label::first-letter { text-transform: uppercase; }

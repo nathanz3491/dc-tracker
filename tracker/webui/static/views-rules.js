@@ -23,6 +23,8 @@
  * it, and so does `views-monitor.js`).
  */
 
+import { PageHead as Heading } from "/static/ui.js";
+
 const html = htm.bind(React.createElement);
 const { useState, useEffect } = React;
 const NS = window.MeridianDesignSystem_6e9015 || {};
@@ -276,17 +278,6 @@ function RuleCard({ rule, api, onOpen }) {
     </article>`;
 }
 
-function Heading({ figure, title, children }) {
-  return html`
-    <div style=${{ display: "flex", flexDirection: "column", gap: 5 }}>
-      <span style=${{ fontFamily: "var(--font-mono)", fontSize: 12, textTransform: "uppercase",
-                      letterSpacing: "0.16em", color: "var(--muted-foreground)" }}>${figure}</span>
-      <h1 style=${{ margin: 0, fontFamily: "var(--font-display)", fontSize: 30, fontWeight: 500,
-                    letterSpacing: "-0.02em", lineHeight: 1.15 }}>${title}</h1>
-      ${children && html`<p style=${{ margin: "2px 0 0", fontSize: 14, lineHeight: "22px",
-                                      color: "var(--muted-foreground)", maxWidth: "78ch" }}>${children}</p>`}
-    </div>`;
-}
 
 export function RulesView({ api, onOpen }) {
   const [payload, setPayload] = useState(null);
