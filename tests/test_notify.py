@@ -467,7 +467,7 @@ def test_a_quiet_day_sends_what_to_watch_for(session):
 
     assert outcome.kind == "quiet"
     message = post.sent[0]
-    assert message["subject"].startswith("No new updates today")
+    assert message["subject"].startswith("No news today")
     assert "rezoning vote" in message["html"]
     assert "Would clear it" in message["text"], "the milestone that would clear it"
     assert "aquifer" not in message["html"], "not reported in two months: not current"
@@ -923,9 +923,19 @@ def test_the_subject_names_the_lead_rather_than_only_counting():
     """A bare count is a number somebody defers; a sentence is one they open."""
     sig = signal(sign="bad", kind="obstacle_opened", label="grid_capacity")
     subject = notify.subject_for(brief_of(sig), (sig,))
-    assert "Nscale" in subject
-    assert "grid capacity" in subject
-    assert len(subject) <= 150
+    assert subject == "Obstacle: Nscale — grid capacity"
+
+
+def test_a_subject_fits_an_inbox_list_and_counts_the_rest_last():
+    """The inbox shows 30-45 characters: the kind and the company come first, the
+    count last, and a long label is cut at a word rather than mid-word."""
+    long = signal(sign="bad", kind="obstacle_opened", label="community_opposition_" * 4)
+    other = signal(sign="good", kind="obstacle_cleared", label="permitting")
+    subject = notify.subject_for(brief_of(long), (long, other))
+    assert subject.startswith("Obstacle: Nscale — community opposition")
+    assert subject.endswith("… (+1)") and len(subject) <= notify.SUBJECT_MAX
+    cleared = notify.subject_for(brief_of(other), (other,))
+    assert cleared == "Cleared: Nscale — permitting"
 
 
 # --- the transport ---------------------------------------------------------------
@@ -1087,9 +1097,7 @@ def test_a_rule_over_a_watched_project_is_mailed_once_at_each_status(session):
     assert first.kind == "updates", "a day whose only news is a rule is not a quiet day"
     assert (first.signals, first.rules) == (0, 1)
     message = post.sent[0]
-    assert message["subject"] == (
-        "Texas: pause on new data center permits — pledged — 1 of your projects"
-    )
+    assert message["subject"] == "Texas: pause on new data center permits — pledged"
     assert "Rules affecting your projects" in message["html"]
     assert "Reaches 1 of your projects: Nscale — Monarch." in message["text"]
     assert "The pause is pledged, she said." in message["html"], "the article's own sentence"
@@ -1103,7 +1111,7 @@ def test_a_rule_over_a_watched_project_is_mailed_once_at_each_status(session):
     )
     [third] = send(session, post, now=utcnow() + dt.timedelta(days=2))
     assert third.kind == "updates" and third.rules == 1
-    assert "— in force —" in post.sent[-1]["subject"]
+    assert post.sent[-1]["subject"].endswith("— in force")
 
 
 def test_a_lifted_rule_is_cleared_only_for_readers_told_of_it(session):
@@ -1165,7 +1173,7 @@ def test_a_rule_that_eases_has_its_own_heading_and_is_not_drawn_as_a_problem(ses
     assert outcome.rules == 2 and outcome.blockers == 0, "an easing is never a blocker"
     message = post.sent[0]
     assert message["subject"].startswith("Texas: pause on new data center permits — pledged")
-    assert message["subject"].endswith("(+1 more rule)")
+    assert message["subject"].endswith("(+1)")
     html, text = message["html"], message["text"]
     assert html.index("Rules affecting your projects") < html.index("Rules easing your projects")
     assert "RULES EASING YOUR PROJECTS" in text
@@ -1209,7 +1217,7 @@ def test_a_day_with_updates_and_a_rule_keeps_the_updates_subject(session):
 
     assert (outcome.signals, outcome.rules) == (1, 1)
     message = post.sent[0]
-    assert message["subject"].startswith("1 update — Nscale")
+    assert message["subject"].startswith("Update: Nscale")
     assert message["html"].index("1 new update") < message["html"].index(
         "Rules affecting your projects"
     )

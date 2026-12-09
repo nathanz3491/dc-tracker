@@ -578,17 +578,42 @@ def _rules_words(rules: tuple[RuleCard, ...]) -> str:
     return f"{_plural(len(rules), 'rule')} affecting your projects moved"
 
 
-def rules_subject(rules: tuple[RuleCard, ...]) -> str:
-    """The subject on a day whose only news is a rule: the rule itself, by name.
+#: How long a subject may run. An inbox list shows 30 to 45 characters of it — a
+#: subject of "2 updates — xAI: community opposition — obstacle (+1 more needing
+#: attention)" showed as "2 updates — xAI: community …", the count and the
+#: company and nothing of what happened. So the news leads, the count goes last as
+#: "(+1)", and the preview line under the subject carries the rest.
+SUBJECT_MAX = 60
 
-    Like :func:`subject_for`, a sentence somebody opens rather than a count.
+
+def _short(text: str, room: int) -> str:
+    """`text` cut to `room` characters at a word, with an ellipsis if it was cut."""
+    if len(text) <= room:
+        return text
+    cut = text[: max(room - 1, 1)].rsplit(" ", 1)[0].rstrip(" ,;:—-")
+    return f"{cut}…"
+
+
+def _subject(lead: str, rest: str, more: int, *, then: str = "") -> str:
+    """`lead: rest then (+more)`, kept to `SUBJECT_MAX` by shortening `rest` only."""
+    tail = (f" — {then}" if then else "") + (f" (+{more})" if more > 0 else "")
+    room = SUBJECT_MAX - len(lead) - len(tail) - 2
+    return f"{lead}: {_short(rest, max(room, 12))}{tail}"
+
+
+def rules_subject(rules: tuple[RuleCard, ...]) -> str:
+    """The subject on a day whose only news is a rule: where, and the rule.
+
+    "Texas: pause on new data center permits — lifted (+2)". The status stays,
+    because it is the news; how many of the reader's projects it reaches is in the
+    email, and a long name is what gets shortened.
     """
     if not rules:
         return ""
-    head = rules[0].line()
-    if len(rules) > 1:
-        head += f" (+{_plural(len(rules) - 1, 'more rule')})"
-    return head[:150]
+    first = rules[0]
+    what = first.what[:1].upper() + first.what[1:]
+    lead, rest = (first.where, first.what) if first.where else ("Rule", what)
+    return _subject(lead, rest, len(rules) - 1, then=first.status_words)
 
 
 def _rule_row(card: RuleCard) -> str:
@@ -681,34 +706,33 @@ def _rules_section(rules: tuple[RuleCard, ...]) -> tuple[str, list[str]]:
 # --- rendering ----------------------------------------------------------------
 
 
-def subject_for(digest: Digest, signals: tuple[Signal, ...]) -> str:
-    """One line that says how much and how bad, because it is read in a list.
+#: The first word of a subject: what kind of news leads it, so the part an inbox
+#: list always shows says whether to worry.
+_SUBJECT_KIND = {"obstacle_opened": "Obstacle", "obstacle_cleared": "Cleared"}
 
-    Naming the worst thing rather than counting is deliberate: "3 updates" is a
-    number somebody defers, and "grid capacity — obstacle" is a sentence they open.
+
+def subject_for(digest: Digest, signals: tuple[Signal, ...]) -> str:
+    """The worst news first, in a few words, because it is read in a list.
+
+    "Obstacle: xAI — community opposition (+1)". Naming the worst thing rather than
+    counting is deliberate: "3 updates" is a number somebody defers, and "grid
+    capacity" is a sentence they open. How many there are, and how many need
+    attention, is the preview line's job (`render`).
     """
-    count = len(signals)
-    bad = sum(1 for s in signals if s.sign == "bad")
-    lead = signals[0] if signals else None
-    head = f"{count} update{'s' if count != 1 else ''}"
-    if lead is not None:
-        head += f" — {lead.company}: {lead.headline}"
-    if bad and count > 1:
-        head += f" (+{bad - 1} more needing attention)" if bad > 1 else ""
-    return head[:150]
+    if not signals:
+        return ""
+    lead = signals[0]
+    kind = _SUBJECT_KIND.get(lead.kind, "Update")
+    label = lead.label.replace("_", " ")
+    return _subject(kind, f"{lead.company} — {label}", len(signals) - 1)
 
 
 def quiet_subject(watch: WatchReport) -> str:
     """The subject on a day with no news. Says so, and says what is still open."""
     blocked = len(watch.blocked)
     if not blocked:
-        return "No new updates today — nothing open on your projects"
-    total = len(watch.projects)
-    verb = "has" if blocked == 1 else "have"
-    return (
-        f"No new updates today — {blocked} of your {total} project{'s' if total != 1 else ''} "
-        f"still {verb} open blockers"
-    )[:150]
+        return "No news today — nothing blocked"
+    return f"No news today — {_plural(blocked, 'project')} still blocked"
 
 
 def _chip(text: str, *, bg: str, fg: str) -> str:

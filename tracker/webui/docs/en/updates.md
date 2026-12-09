@@ -76,8 +76,8 @@ The twelve most recent are shown; **Show all** lists the rest. A [company's page
 
 At **8:00 China Standard Time** each day the tracker emails you what is new and worth emailing on your watchlist, if you have not already been sent it.
 
-- **On a day with news** the subject names the first update and how many more there are. The email lists each one with when it happened, when it was reported and a link to the publisher, then a short *watch for* list of what would move your projects next, and a button to open this week on the Updates page.
-- **On a quiet day** the subject says there are no new updates and how many of your projects still have open blockers; the email lists what is still open and what would clear it.
+- **On a day with news** the subject leads with the most important update, in a few words — *Obstacle: xAI — community opposition (+1)* — so it fits an inbox list; the preview line under it says how many there are. The email lists each one with when it happened, when it was reported and a link to the publisher, then a short *watch for* list of what would move your projects next, and a button to open this week on the Updates page.
+- **On a quiet day** the subject says so and how many of your projects are still blocked — *No news today — 3 projects still blocked*; the email lists what is still open and what would clear it.
 
 An update goes in the email if you have not been sent it before, it clears the *worth emailing* bar, it was reported in the last 60 days, and either it reached the tracker since your last email or it was reported in the last 14 days.
 
