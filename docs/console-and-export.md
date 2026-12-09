@@ -342,8 +342,10 @@ The AI panels start off because each click spends tokens; API access starts off
 because a key is a stranger reading the whole dataset by program, which an admin
 should decide on separately from letting them read it in a browser.
 
-**Approval can be switched off.** `tracker users approval off` drops the second
-wait: the click that confirms the address also signs that browser in, and every
+**Approval can be switched off**, at the terminal with `tracker users approval
+off` or by an admin with the switch at the top of the admin page's Accounts
+(`POST /api/admin/signups/approval`; the page asks first when people are waiting,
+since they get in too). Off drops the second wait: the click that confirms the address also signs that browser in, and every
 admin gets a "new account" email instead of "new sign-up waiting". The confirmation
 stays, for the reason above, and so do the panels and API starting off.
 `tracker users approval` alone says which it is; `on` puts the wait back. The

@@ -1731,6 +1731,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._admin_act("delete", body)
             if parsed.path == "/api/admin/users/approve":
                 return self._admin_act("approve", body)
+            if parsed.path == "/api/admin/signups/approval":
+                return self._admin_approval(body)
             if parsed.path == "/api/admin/tranches/rule":
                 return self._admin_tranche("rule", body)
             if parsed.path == "/api/admin/tranches/undo":
@@ -2359,7 +2361,59 @@ class Handler(BaseHTTPRequestHandler):
                 {"note": i.note, "expires_at": i.expires_at.isoformat()}
                 for i in accounts.outstanding(session)
             ]
-        self._json({"accounts": rows, "invites": invites})
+            approval = accounts.approval_required(session)
+        self._json({"accounts": rows, "invites": invites, "approval": "on" if approval else "off"})
+
+    def _admin_approval(self, body: dict[str, Any]) -> None:
+        """Switch sign-up approval on or off from the admin page.
+
+        The same switch as `tracker users approval`, with the same consequence:
+        switching off lets in everyone already confirmed and waiting, since nobody
+        is left to review them, and emails each of them that they are in.
+        """
+        from tracker import accounts
+
+        required = body.get("required")
+        if not isinstance(required, bool):
+            return self._error(400, "required must be true or false")
+        try:
+            with self.console.write_session() as session:
+                admin = self._admin(session)
+                if admin is None:
+                    return self._error(403, "the admin page is for admins")
+                changed = accounts.set_approval_required(session, required, by=admin.email)
+                admitted = (
+                    [] if required else [(r.email, r.name) for r in accounts.admit_waiting(session)]
+                )
+                who = admin.email
+        except OperationalError as exc:
+            if not _database_busy(exc):
+                raise
+            return self._error(503, "the database is busy writing; try again in a moment")
+        if changed:
+            log.info(
+                "console: admin %s switched sign-up approval %s",
+                who,
+                "on" if required else "off",
+            )
+        mailed = 0
+        url = self.console.mail_ready()
+        for email, name in admitted:
+            log.info("console: admin %s's switch let in %s", who, email)
+            if url is not None:
+                from tracker import account_mail
+
+                self.console.send_mail(email, account_mail.approved(url, name))
+                mailed += 1
+        self._json(
+            {
+                "ok": True,
+                "approval": "on" if required else "off",
+                "changed": changed,
+                "admitted": [email for email, _ in admitted],
+                "mailed": mailed,
+            }
+        )
 
     def _admin_tranche(self, action: str, body: dict[str, Any]) -> None:
         """An admin's ruling on how one tranche nests, or taking one back.
@@ -3024,9 +3078,16 @@ class Handler(BaseHTTPRequestHandler):
             "note": "Body: {id}. The row stays, marked revoked, so the list still shows it.",
         },
         "GET /api/admin/users": {
-            "answers": "every account in full, and the unredeemed invites",
+            "answers": "every account in full, the unredeemed invites, and whether sign-ups "
+            "wait for approval",
             "reads": "the account table",
-            "note": "Admins only. Never a password hash.",
+            "note": "Admins only. Never a password hash. `approval` is `on` or `off`.",
+        },
+        "POST /api/admin/signups/approval": {
+            "answers": "switches whether a sign-up waits for an admin's approval",
+            "writes": True,
+            "note": "Admins only. Body: {required}. `false` lets in everyone confirmed and "
+            "waiting, and emails them. The same as `tracker users approval on|off`.",
         },
         "GET /api/admin/checks": {
             "answers": "one night's spot check — changed values drawn at random for a person "

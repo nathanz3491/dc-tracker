@@ -749,6 +749,50 @@ def test_the_cli_switches_approval_and_lets_in_who_was_waiting(db, monkeypatch):
     assert bad.exit_code != 0
 
 
+def test_the_admin_page_switches_approval_and_lets_in_who_was_waiting(live, mailed, db):
+    address, _ = live
+    with _session(db) as session:
+        made = accounts.sign_up(session, "waiting@example.com", PASSWORD)
+        accounts.confirm_email(session, made.token)
+    _, _, admin = call(address, "/api/login", "POST", {"email": ADMIN, "password": PASSWORD})
+    assert call(address, "/api/admin/users", cookie=admin)[1]["approval"] == "on"
+
+    status, body, _ = call(
+        address, "/api/admin/signups/approval", "POST", {"required": False}, cookie=admin
+    )
+    assert status == 200 and body["approval"] == "off" and body["changed"]
+    assert body["admitted"] == ["waiting@example.com"] and body["mailed"] == 1
+    assert [to for to, _ in mailed] == ["waiting@example.com"], "told they are in"
+    assert call(address, "/api/admin/users", cookie=admin)[1]["approval"] == "off"
+    with _session(db) as session:
+        assert not accounts.approval_required(session)
+        assert accounts.status(accounts.require(session, "waiting@example.com")) == "active"
+
+    status, body, _ = call(
+        address, "/api/admin/signups/approval", "POST", {"required": True}, cookie=admin
+    )
+    assert status == 200 and body["approval"] == "on" and body["admitted"] == []
+    assert (
+        call(address, "/api/admin/signups/approval", "POST", {"required": "no"}, cookie=admin)[0]
+        == 400
+    )
+
+
+def test_only_an_admin_may_switch_approval(live, mailed, db):
+    address, _ = live
+    with _session(db) as session:
+        accounts.create(session, "reader@example.com", PASSWORD)
+    _, _, reader = call(
+        address, "/api/login", "POST", {"email": "reader@example.com", "password": PASSWORD}
+    )
+    status, _, _ = call(
+        address, "/api/admin/signups/approval", "POST", {"required": False}, cookie=reader
+    )
+    assert status == 403
+    with _session(db) as session:
+        assert accounts.approval_required(session)
+
+
 # --- every account email is tried again and recorded ------------------------------
 
 

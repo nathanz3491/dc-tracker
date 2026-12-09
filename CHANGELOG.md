@@ -12,6 +12,20 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **Admins can switch sign-up approval from the admin page.** A switch at the top
+  of Accounts does what `tracker users approval on|off` does, so changing it no
+  longer needs a terminal on the host. Switching off with people waiting asks
+  first, because they get in, and are emailed, at the same moment.
+
+- **The console fits a phone.** On a project page the row of section buttons
+  could not shrink, and the page's grid let it set the page width: a project page
+  was 453px wide on a 375px phone, so every section scrolled sideways. Every page
+  and section is now held to the screen's width. The sticky header drops from
+  three rows to two (logo and buttons share a row; the version and the Help label
+  give way to a "?"). The view tabs scroll to the current page and fade at the edge
+  that has more, where the Map tab used to sit off-screen with no hint. The summary
+  tiles go two across, aligned, instead of four stacked.
+
 - **Sign-ups can skip the administrator's approval.** `tracker users approval off`
   lets a new account in as soon as it confirms its email: the click that confirms
   the address signs that browser in, and every admin gets a "new account" email in
@@ -52,6 +66,11 @@ initial build of the v1 PRD.
   retrains it by hand once there are new labels.
 
 ### Fixed
+
+- **The front page no longer promises an administrator's review.** It said
+  "Accounts are approved by an administrator", which stopped being true on a
+  console with approval off. It now says only what holds either way: you confirm
+  your email before you first sign in.
 
 - **An unquoted claim can no longer corroborate or contradict another source.**
   `confidence.find_agreements` and `find_conflicts` read every claim a citation

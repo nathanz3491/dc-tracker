@@ -134,6 +134,7 @@ tr.dc-enter { animation-name: fade-in; }
    account name's width — and the row wraps only below ~1,150px. When it does, the
    account group keeps to the right rather than landing under the logo. */
 .dc-head-actions { margin-left: auto; }
+.dc-head-help-mark { display: none; }
 @media (max-width: 1599px) { .dc-head-extra { display: none; } }
 @media (max-width: 1359px) { .dc-head-stats { display: none; } }
 @media (max-width: 1259px) {
@@ -576,6 +577,14 @@ h5.dc-md-h {
               color var(--duration-fast) var(--ease-swift);
 }
 .dc-jump-btn:hover { border-color: var(--input); color: var(--foreground); }
+.dc-jump-btn { flex: none; white-space: nowrap; }
+
+/* Every page is one column, and the column has to be the page's width, not its
+   widest child's. A grid with no template sizes its implicit column to content,
+   so on a phone one row that would not shrink — the section buttons above, a
+   wide table — made the whole project page 453px on a 375px screen, and every
+   section beneath scrolled sideways with it. */
+.dc-view { grid-template-columns: minmax(0, 1fr); }
 
 .dc-jump-btn.is-closed { border-style: dashed; }
 
@@ -584,7 +593,7 @@ h5.dc-md-h {
  * Sections whose heading opens and closes them; the summary an investor reads
  * first; the twelve fields as two columns of one-line facts; obstacles one line
  * each. What each is for is in `app.js`, beside `PAGE_SECTIONS`. */
-.dc-sec { display: grid; gap: 12px; scroll-margin-top: 80px; }
+.dc-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; scroll-margin-top: 80px; }
 .dc-sec-title {
   margin: 0; font-family: var(--font-display); font-size: 21px; font-weight: 500;
   letter-spacing: -0.01em; line-height: 1.25;
@@ -610,7 +619,7 @@ h5.dc-md-h {
   margin: 0 0 0 18px; font-size: 12.5px; line-height: 18px; color: var(--muted-foreground); max-width: 86ch;
 }
 .dc-sec-blurb { margin-top: -6px; }
-.dc-sec-body { display: grid; gap: 14px; }
+.dc-sec-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .dc-quiet { color: var(--muted-foreground); }
 
 /* The summary's key figures: six across on a wide page, wrapping as it narrows. */
@@ -901,6 +910,22 @@ h5.dc-md-h {
   }
   .dc-seg::-webkit-scrollbar { display: none; }
   .dc-seg-btn     { flex: none; padding: 0 11px; font-size: 12px; }
+  /* Seven views do not fit across a phone, and a strip cut clean at the edge
+     reads as the whole list. A fade on whichever side has more says it scrolls;
+     the classes are set by the header as the strip moves. */
+  .dc-seg.dc-seg--more-right { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+  .dc-seg.dc-seg--more-left  { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+  .dc-seg.dc-seg--more-left.dc-seg--more-right {
+    mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+  }
+
+  /* Logo and buttons share one row, so the sticky header is two rows, not three:
+     the version and the Help label give way, the buttons tighten. */
+  .dc-head-version, .dc-head-spacer, .dc-head-help-word { display: none; }
+  .dc-head-help-mark { display: inline; }
+  .dc-head-word    { font-size: 21px !important; }
+  .dc-head-actions { gap: 4px !important; }
+  .dc-head-actions .mrd-btn--sm { padding-left: 10px; padding-right: 10px; }
 
   .dc-view        { padding: 16px 14px 48px !important; gap: 12px !important; }
 
@@ -1553,6 +1578,21 @@ button.dc-tile:disabled { cursor: default; }
 }
 .dc-tile-value { font-family: var(--font-display); font-size: 32px; line-height: 1.05; }
 .dc-tile-hint { font-size: 12px; line-height: 17px; color: var(--muted-foreground); }
+/* Two a row on a phone rather than four stacked: a number and its label fit in
+   half the width, and one column pushed the news itself below the fold. */
+@media (max-width: 720px) {
+  .dc-tiles      { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dc-tile       { padding: 12px; }
+  .dc-tile-value { font-size: 26px; }
+  .dc-tile-label { letter-spacing: .06em; }
+}
+/* Every tile is label, number, hint. As a subgrid the three line up across a row,
+   so a label that wraps to two lines does not drop its number below its
+   neighbour's — which at half a phone's width most labels do. */
+@supports (grid-template-rows: subgrid) {
+  .dc-tiles > .dc-tile { grid-row: span 3; grid-template-rows: subgrid; row-gap: 4px; align-content: start; }
+  .dc-tile-label { align-self: end; }
+}
 
 /* One day of the "earlier this week" list. */
 .dc-dayhead {

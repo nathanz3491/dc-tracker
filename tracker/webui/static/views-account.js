@@ -301,6 +301,49 @@ function Waiting({ rows, act }) {
     <//>`;
 }
 
+/* Whether a sign-up waits for an admin — the same switch as `tracker users
+   approval`. Switching it off lets in everyone already confirmed and waiting, so
+   that is asked before it happens, with the count. */
+function ApprovalSwitch({ approval, waiting, api, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const [error, setError] = useState(null);
+  if (approval == null) return null;
+  const on = approval === "on";
+  const flip = async (next) => {
+    if (!next && waiting > 0 && !window.confirm(
+      `Let new accounts in without approval? The ${waiting} waiting now get in too, and are emailed.`)) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const reply = await api("/api/admin/signups/approval", { method: "POST", body: { required: next } });
+      const n = reply.admitted.length;
+      setMessage(next ? "New sign-ups now wait for an admin."
+        : `New sign-ups now get in once they confirm their email.${n ? ` Let in ${n} who were waiting.` : ""}`);
+      await onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`
+    <${Card}>
+      <div style=${pad}>
+        <${Switch} size="sm" label="New sign-ups wait for an admin to approve them"
+                   checked=${on} disabled=${busy} onCheckedChange=${(v) => flip(!!v)} />
+        <div style=${{ fontSize: 13, color: "var(--muted-foreground)", maxWidth: "70ch" }}>
+          ${on ? "Someone who signs up confirms their email, then waits here until an admin approves them."
+               : "Someone who signs up is in as soon as they confirm their email. Admins are emailed about each one."}
+          ${" "}Invite codes skip the wait either way.
+        </div>
+        <${Notice} tone="success">${message}<//>
+        <${Notice} tone="danger">${error}<//>
+      </div>
+    <//>`;
+}
+
 function Row({ a, active, onPick }) {
   return html`
     <tr class="dc-row" role="button" tabindex="0" aria-pressed=${active}
@@ -411,13 +454,14 @@ function Editor({ a, self, act, onDeleted }) {
 }
 
 export function AdminView({ data, api }) {
-  const [state, setState] = useState({ accounts: null, invites: [], error: null });
+  const [state, setState] = useState({ accounts: null, invites: [], approval: null, error: null });
   const [picked, setPicked] = useState(null);
   const me = data.account;
 
   const load = useCallback(() => api("/api/admin/users")
-    .then((reply) => setState({ accounts: reply.accounts, invites: reply.invites, error: null }))
-    .catch((e) => setState({ accounts: null, invites: [], error: e.message })), [api]);
+    .then((reply) => setState({ accounts: reply.accounts, invites: reply.invites,
+                                approval: reply.approval ?? null, error: null }))
+    .catch((e) => setState({ accounts: null, invites: [], approval: null, error: e.message })), [api]);
   useEffect(() => { if (me && me.admin) load(); }, [me, load]);
 
   if (!me || !me.admin) {
@@ -442,6 +486,8 @@ export function AdminView({ data, api }) {
       <${ChecksPanel} api=${api} />
       <${Heading} figure="admin" title="Accounts" />
       <${Notice} tone="danger">${state.error}<//>
+      <${ApprovalSwitch} approval=${state.approval} api=${api} onChanged=${load}
+        waiting=${accounts.filter((a) => a.status === "pending").length} />
       <${Waiting} rows=${accounts.filter((a) => a.status === "pending")} act=${act} />
       <${Card}>
         ${/* Scrolls inside its card on a phone rather than widening the page. */ ""}

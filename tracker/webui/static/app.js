@@ -7007,6 +7007,42 @@ function SourcesView({ data }) {
  * Only ever a replace to `/signin?out=1`, never a reload: reloading /projects/42
  * signed out is the server's redirect to /signin?next=/projects/42, which would
  * show the next person at this computer where the last one was. */
+/* The row of views. On a phone it scrolls sideways (app.css, max-width 720px), so
+ * two things are done here that a wide window never needs: the current view is
+ * scrolled into the strip when it changes — opening /map otherwise left its tab
+ * off the right edge — and the strip is told which edges have more behind them,
+ * so CSS can fade that side. Scrolls the strip only, never the page. */
+function ViewStrip({ view, goto }) {
+  const strip = useRef(null);
+  const edges = useCallback(() => {
+    const el = strip.current;
+    if (!el) return;
+    const more = el.scrollWidth - el.clientWidth;
+    el.classList.toggle("dc-seg--more-left", more > 1 && el.scrollLeft > 1);
+    el.classList.toggle("dc-seg--more-right", more > 1 && el.scrollLeft < more - 1);
+  }, []);
+  useEffect(() => {
+    const el = strip.current;
+    const on = el && el.querySelector('[aria-pressed="true"]');
+    if (on && el.scrollWidth > el.clientWidth) {
+      const offset = on.getBoundingClientRect().left - el.getBoundingClientRect().left;
+      const left = el.scrollLeft + offset - (el.clientWidth - on.offsetWidth) / 2;
+      el.scrollLeft = Math.max(0, Math.min(left, el.scrollWidth - el.clientWidth));
+    }
+    edges();
+  }, [view, edges]);
+  useEffect(() => {
+    window.addEventListener("resize", edges);
+    return () => window.removeEventListener("resize", edges);
+  }, [edges]);
+  return html`
+    <div class="dc-seg" ref=${strip} onScroll=${edges}>
+      ${VIEWS.map(([key, label]) => html`
+        <button key=${key} type="button" class="dc-seg-btn" aria-pressed=${view === key}
+                onClick=${() => goto(key)}>${label}</button>`)}
+    </div>`;
+}
+
 function SignOut() {
   const [failed, setFailed] = useState(false);
   const signOut = async () => {
@@ -7207,19 +7243,15 @@ function App() {
                 which reads as a sag next to a 24px serif. */ ""}
           <div style=${{ display: "flex", alignItems: "baseline", gap: 10, flex: "none" }}>
             <${Mark} />
-            <span style=${{ fontFamily: "var(--font-display)", fontSize: 24, fontWeight: 500,
+            <span class="dc-head-word" style=${{ fontFamily: "var(--font-display)", fontSize: 24, fontWeight: 500,
                             letterSpacing: "-0.015em" }}>dc-tracker</span>
-            <span style=${{ fontFamily: "var(--font-mono)", fontSize: 12,
+            <span class="dc-head-version" style=${{ fontFamily: "var(--font-mono)", fontSize: 12,
                             color: "var(--muted-foreground)" }}>v${data.version}</span>
           </div>
 
-          <div class="dc-seg">
-            ${VIEWS.map(([key, label]) => html`
-              <button key=${key} type="button" class="dc-seg-btn" aria-pressed=${view === key}
-                      onClick=${() => goto(key)}>${label}</button>`)}
-          </div>
+          <${ViewStrip} view=${view} goto=${goto} />
 
-          <span style=${{ flex: "1 1 40px" }} />
+          <span class="dc-head-spacer" style=${{ flex: "1 1 40px" }} />
 
           ${/* The bar gives way in order of importance as the window narrows — the
                 states and citations counts, then the project count, then tab padding —
@@ -7231,7 +7263,9 @@ function App() {
             <${Button} size="icon" variant="outline" aria-label="Toggle theme"
                        onClick=${() => setDark((d) => !d)}>${dark ? "☀" : "☾"}<//>
             ${/* The documentation, a site of its own; `/help` sends the browser there. */ ""}
-            <${Button} size="sm" variant="outline" onClick=${() => { window.location.href = "/help"; }}>Help<//>
+            <${Button} size="sm" variant="outline" aria-label="Help"
+                       onClick=${() => { window.location.href = "/help"; }}>
+              <span class="dc-head-help-mark" aria-hidden="true">?</span><span class="dc-head-help-word">Help</span><//>
             ${/* Who is reading, and the way out. `account` is null on a console
                   with no accounts at all, where there is nobody to sign out. */ ""}
             ${data.account && html`
