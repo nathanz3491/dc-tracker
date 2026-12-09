@@ -704,7 +704,9 @@ class Fact(Base):
         CheckConstraint("held IN (0, 1)", name="ck_fact_held"),
         CheckConstraint("quoted IS NULL OR quoted IN (0, 1)", name="ck_fact_quoted"),
         CheckConstraint("doubted IS NULL OR doubted IN (0, 1)", name="ck_fact_doubted"),
-        Index("ix_fact_project_id", "project_id"),
+        # Campus first: a field-first index alone made SQLite scan every campus
+        # statement to read one campus's (migration 0060).
+        Index("ix_fact_project_entity", "project_id", "entity", "field"),
         Index("ix_fact_field", "entity", "field"),
         Index("ix_fact_source_id", "source_id"),
     )

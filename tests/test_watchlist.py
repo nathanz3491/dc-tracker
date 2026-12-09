@@ -369,3 +369,19 @@ def test_monitor_lists_only_obstacles_reported_in_two_months(session, account):
     assert [b.category for b in row.blockers] == ["permitting"]
     assert row.older == 1
     assert report.as_json()["counts"]["older"] == 1
+
+
+def test_an_empty_list_loads_no_campus(session, account, monkeypatch):
+    _project(session)
+    monkeypatch.setattr(watchlist, "load_index", lambda _s: pytest.fail("loaded the campuses"))
+    assert watchlist.watched(session, account_id=account.id) == []
+
+
+def test_a_shared_index_matches_as_loading_does(session, account):
+    a = _project(session, name="Colossus", dedup_key="a")
+    _project(session, name="Fairwater", company="Microsoft", state="WI", dedup_key="c")
+    watchlist.add(session, "xAI", account_id=account.id)
+    index = watchlist.load_index(session)
+    shared = watchlist.watched(session, account_id=account.id, index=index)
+    loaded = watchlist.watched(session, account_id=account.id)
+    assert [e.matches for e in shared] == [e.matches for e in loaded] == [{a.id: "operator"}]

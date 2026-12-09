@@ -63,7 +63,7 @@ from sqlalchemy.exc import OperationalError
 from tracker import __version__
 from tracker.config import home
 from tracker.db import MigrationError, make_engine, session_scope
-from tracker.webui import assets, docsite, mapsummary, publicapi, statussite
+from tracker.webui import assets, docsite, mapsummary, publicapi, statussite, warm
 from tracker.webui.auth import COOKIE, Gate, cookie_value
 from tracker.webui.reads import ReadSide
 
@@ -2759,6 +2759,17 @@ class Handler(BaseHTTPRequestHandler):
             body = path.read_bytes()
         self._send(200, body, assets.content_type(path), cache=cache)
 
+    def _dataset_shared(self) -> dict[str, Any]:
+        """The part of `/api/dataset` that is the same for every reader, cached."""
+        from tracker import delays
+        from tracker.webui import dataset
+
+        def fresh() -> dict[str, Any]:
+            with self.console.read_session() as session:
+                return dataset.light(session, schema_version=self.console.schema_version)
+
+        return self.console.cached(("dataset", delays.as_of()), fresh)
+
     def _dataset(self) -> None:
         """The shell payload: a light index of every project, plus the aggregates.
 
@@ -2780,14 +2791,8 @@ class Handler(BaseHTTPRequestHandler):
         campus is a suspected delay and by how many days, and a quiet night with no
         commit would otherwise serve yesterday's count all of today.
         """
-        from tracker import delays
-        from tracker.webui import dataset
 
-        def fresh() -> dict[str, Any]:
-            with self.console.read_session() as session:
-                return dataset.light(session, schema_version=self.console.schema_version)
-
-        shared = self.console.cached(("dataset", delays.as_of()), fresh)
+        shared = self._dataset_shared()
         with self.console.read_session() as session:
             # Who is reading, so the header can say so and the watchlist knows
             # whether it has an owner. None on an open console with no accounts,
@@ -3247,7 +3252,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, str(exc))
 
         with self.console.read_session() as session:
-            total, rows = projects_query.page(session, filters, offset=offset, limit=limit)
+            total, rows = projects_query.page(
+                session, filters, offset=offset, limit=limit, built=self._project_rows()
+            )
         self._json(
             {
                 "total": total,
@@ -3262,6 +3269,25 @@ class Handler(BaseHTTPRequestHandler):
                 "q": filters.q,
             }
         )
+
+    def _project_rows(self) -> dict[int, dict[str, Any]]:
+        """Built table rows by project id, for the database as it is now."""
+        from tracker import delays
+
+        # One map of built rows per database version and day (a row says how many
+        # days late its campus is), filled as pages are asked for. The map itself
+        # is the cached value, so a commit swaps in an empty one.
+        return self.console.cached(("project-rows", delays.as_of()), dict)
+
+    def _first_projects_page(self) -> None:
+        """Build the rows of the Projects table as it opens, for the warmer."""
+        from tracker.webui import query as projects_query
+
+        filters, offset, limit = projects_query.parse({})
+        with self.console.read_session() as session:
+            projects_query.page(
+                session, filters, offset=offset, limit=limit, built=self._project_rows()
+            )
 
     def _capex(self) -> None:
         """The capex rollup, on its own route.
@@ -3324,17 +3350,24 @@ class Handler(BaseHTTPRequestHandler):
         q = (query.get("q") or [""])[0]
         host = (query.get("host") or [""])[0]
 
-        def fresh() -> dict[str, Any]:
-            with self.console.read_session() as session:
-                return dataset.articles(session, q=q, host=host)
-
         # The resting list and each publisher's expansion are asked for again and
         # again, so they are cached. A search is not: the box refetches as it is
         # typed, every keystroke a new question, and caching those would only push
         # the answers worth keeping out of a bounded cache.
         if q.strip():
-            return self._json(fresh())
-        self._json(self.console.cached(("articles", host), fresh))
+            with self.console.read_session() as session:
+                return self._json(dataset.articles(session, q=q, host=host))
+        self._json(self._articles_shared(host))
+
+    def _articles_shared(self, host: str = "") -> dict[str, Any]:
+        """The citations list with no search typed, the same for every reader, cached."""
+        from tracker.webui import dataset
+
+        def fresh() -> dict[str, Any]:
+            with self.console.read_session() as session:
+                return dataset.articles(session, q="", host=host)
+
+        return self.console.cached(("articles", host), fresh)
 
     def _project(self, query: dict[str, list[str]]) -> None:
         """One project, everything about it, for that project's own page.
@@ -3490,6 +3523,9 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def _publishers(self) -> None:
+        self._json(self._publishers_shared())
+
+    def _publishers_shared(self) -> dict[str, Any]:
         """Which publishers actually decide a stored value.
 
         **Its own route, and that is not a style choice.** `/api/dataset` is
@@ -3525,7 +3561,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
             }
 
-        self._json(self.console.cached(("publishers",), fresh))
+        return self.console.cached(("publishers",), fresh)
 
     def _updates(self, query: dict[str, list[str]]) -> None:
         """What changed on the watchlist, and whether it was good news.
@@ -3590,15 +3626,11 @@ class Handler(BaseHTTPRequestHandler):
         # copy of production — so the route used to pay that twice. With nobody
         # signed in there is no list to draw, and the digest resolves its own
         # every-account view exactly as it always has.
-        from tracker import watchfor, watchlist
+        from tracker import watchfor
 
         account_id = self._account_id
         with self.console.read_session() as session:
-            entities = (
-                watchlist.watched(session, account_id=account_id)
-                if account_id is not None
-                else None
-            )
+            entities = self._watched(session, account_id) if account_id is not None else None
             payload = feed.digest(
                 session,
                 since=since,
@@ -3703,15 +3735,11 @@ class Handler(BaseHTTPRequestHandler):
         `/api/updates` — `tracker.watchfor` stores nothing — and per reader, so
         never cached across accounts.
         """
-        from tracker import feed, notify, watchfor, watchlist
+        from tracker import feed, notify, watchfor
 
         account_id = self._account_id
         with self.console.read_session() as session:
-            entities = (
-                watchlist.watched(session, account_id=account_id)
-                if account_id is not None
-                else None
-            )
+            entities = self._watched(session, account_id) if account_id is not None else None
             payload = watchfor.report(session, account_id=account_id, entities=entities).as_json()
             payload["watchlist"] = self._watchlist_json(session, account_id, entities=entities)
             payload["watch_all"] = (
@@ -3725,6 +3753,29 @@ class Handler(BaseHTTPRequestHandler):
             payload["last_email"] = last.prepared_at.isoformat() if last is not None else None
         self._json(payload)
 
+    def _watched(self, session: Any, account_id: int) -> list[Any]:
+        """One account's watchlist, matched against the shared campus index.
+
+        The index — every campus with the company keys it answers to — is the same
+        for every reader, so it is built once per database version
+        (`watchlist.load_index`, about half a second on production's 1,600
+        campuses) instead of once per Updates, Monitor or Projects request. Only
+        the matching, which is per reader, runs each time.
+        """
+        from tracker import watchlist
+
+        return watchlist.watched(session, account_id=account_id, index=self._watch_index())
+
+    def _watch_index(self) -> Any:
+        """`watchlist.load_index`, shared by every reader until the data changes."""
+        from tracker import watchlist
+
+        def fresh() -> Any:
+            with self.console.read_session() as session:
+                return watchlist.load_index(session)
+
+        return self.console.cached(("watchlist-index",), fresh)
+
     def _watch_state(self) -> None:
         """Which projects this reader follows, and which of those by an exact watch.
 
@@ -3733,7 +3784,7 @@ class Handler(BaseHTTPRequestHandler):
         every project any entry covers; `exact` is the ones a button can turn off —
         a project covered only by a company-wide entry is turned off on Monitor.
         """
-        from tracker import feed, watchlist
+        from tracker import feed
 
         account_id = self._account_id
         if account_id is None:
@@ -3741,7 +3792,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"watched": [], "exact": [], "watch_all": False, "allow_watch": False}
             )
         with self.console.read_session() as session:
-            entities = watchlist.watched(session, account_id=account_id)
+            entities = self._watched(session, account_id)
             covered: dict[int, str] = {}
             for entity in entities:
                 for pid in entity.matches:
@@ -3764,18 +3815,23 @@ class Handler(BaseHTTPRequestHandler):
         rules. An unknown state is a 400 rather than an empty page, because "no
         rules" and "your filter was not understood" look the same.
         """
-        from tracker.webui import rules
 
         state = (query.get("state") or [""])[0].strip().upper() or None
         if state is not None and not re.fullmatch(r"[A-Z]{2}", state):
             return self._error(400, f"state must be a two-letter code, not {state!r}")
         cleared = (query.get("cleared") or [""])[0] in {"1", "true", "yes"}
 
+        self._json(self._rules_shared(state, cleared))
+
+    def _rules_shared(self, state: str | None = None, cleared: bool = False) -> dict[str, Any]:
+        """The Rules view for one filter, the same for every reader, cached."""
+        from tracker.webui import rules
+
         def fresh() -> dict[str, Any]:
             with self.console.read_session() as session:
                 return rules.listing(session, state=state, cleared=cleared)
 
-        self._json(self.console.cached(("rules", state, cleared), fresh))
+        return self.console.cached(("rules", state, cleared), fresh)
 
     def _rule(self, query: dict[str, list[str]]) -> None:
         """One rule, its articles, and every project it reaches with the fit and why.
@@ -3845,9 +3901,7 @@ class Handler(BaseHTTPRequestHandler):
         if account_id is None:
             return []
         if entities is None:
-            from tracker import watchlist
-
-            entities = watchlist.watched(session, account_id=account_id)
+            entities = self._watched(session, account_id)
         return [entity.as_json() for entity in entities]
 
     def _watch(self, body: dict[str, Any]) -> None:
@@ -4258,6 +4312,19 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
 
 
+class _Offline(Handler):
+    """A handler with no request behind it, for building the shared pages.
+
+    The `_*_shared` methods, `_capex_bundle`, `_map_summary`, `_watch_index` and
+    `_first_projects_page` read only `self.console`, which is what lets the warmer call them; anything
+    that reads a request — headers, the cookie, who is signed in — must not be
+    called on this.
+    """
+
+    def __init__(self, console: Console) -> None:  # no socket, so no super()
+        self.console = console
+
+
 def serve(
     db_path: Path,
     *,
@@ -4327,6 +4394,23 @@ def serve(
         watch.start()
         log.info("mail watch: checks the morning email from %s", due.strftime("%H:%M"))
 
+    # The shared pages, rebuilt after each change before a reader asks (`webui/warm.py`).
+    offline = _Offline(console)
+    warmer = warm.Warmer(
+        console.reads.generation,
+        [
+            ("dataset", offline._dataset_shared),
+            ("capex", offline._capex_bundle),
+            ("map", offline._map_summary),
+            ("publishers", offline._publishers_shared),
+            ("articles", offline._articles_shared),
+            ("rules", offline._rules_shared),
+            ("watchlist index", offline._watch_index),
+            ("projects table", offline._first_projects_page),
+        ],
+    )
+    warmer.start()
+
     url = f"http://{host}:{port}/"
     log.info("console on %s", url)
     if open_browser:
@@ -4340,6 +4424,7 @@ def serve(
             prober.stop()
         if watch is not None:
             watch.stop()
+        warmer.stop()
         httpd.server_close()
         console.close()
 

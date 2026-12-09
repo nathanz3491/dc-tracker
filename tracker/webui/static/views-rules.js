@@ -221,10 +221,26 @@ function ReachedProjects({ id, api, onOpen }) {
     </div>`;
 }
 
+/* A rule's articles, asked for when they are opened. The list of rules carries only
+   how many there are: the sentences behind every rule were most of a 6.9 MB page. */
+function FetchedArticles({ id, api }) {
+  const [state, setState] = useState({ loading: true, sources: [], error: null });
+  useEffect(() => {
+    let cancelled = false;
+    api(`/api/rule?id=${id}`)
+      .then((body) => { if (!cancelled) setState({ loading: false, sources: body.rule?.sources || [], error: null }); })
+      .catch((err) => { if (!cancelled) setState({ loading: false, sources: [], error: err.message || "could not read them" }); });
+    return () => { cancelled = true; };
+  }, [id]);
+  if (state.loading) return html`<${Skeleton} style=${{ height: 64 }} />`;
+  if (state.error) return html`<div class="dc-wf-meta" style=${{ color: "var(--danger)" }}>${state.error}</div>`;
+  return html`<${RuleArticles} sources=${state.sources} />`;
+}
+
 function RuleCard({ rule, api, onOpen }) {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [articlesOpen, setArticlesOpen] = useState(false);
-  const articles = (rule.sources || []).length;
+  const articles = rule.articles ?? (rule.sources || []).length;
   return html`
     <article class="dc-wf-card">
       <header style=${{ display: "flex", gap: 12, alignItems: "flex-start", justifyContent: "space-between",
@@ -254,7 +270,9 @@ function RuleCard({ rule, api, onOpen }) {
             ${articlesOpen ? "hide the" : "the"} ${counted(articles, "article")} and ${articles === 1 ? "its" : "their"} sentences</button>`}
       </div>
       ${projectsOpen && html`<${ReachedProjects} id=${rule.id} api=${api} onOpen=${onOpen} />`}
-      ${articlesOpen && html`<${RuleArticles} sources=${rule.sources} />`}
+      ${articlesOpen && (rule.sources
+        ? html`<${RuleArticles} sources=${rule.sources} />`
+        : html`<${FetchedArticles} id=${rule.id} api=${api} />`)}
     </article>`;
 }
 

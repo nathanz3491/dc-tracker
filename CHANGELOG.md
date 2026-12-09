@@ -67,6 +67,30 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **The console answers in milliseconds where it took seconds.** Measured on a
+  copy of production (1,647 campuses), before → after:
+  - *Updates* 2.8s → about 1s for a reader following 350 campuses. The news digest
+    loaded every campus with its events and risks (~70,000 objects) and all 20,000
+    sources; it now loads the campuses the reader follows and the link and date of
+    the sources they cite.
+  - *The watchlist*, asked by every page, 0.7s even when empty → 0.005s empty, 0.025s
+    with twelve entries. An empty list loaded every campus to match nothing, and
+    every match made one extra query per campus (1,647). The campus index it
+    matches against is now built once per database version and shared.
+  - *A page of the Projects table* 1.1s → 0.35s the first time, 0.015s after. One
+    query chose the wrong index and scanned 145,000 statements to read 30 campuses'
+    (380ms → 1ms; migration 0060 adds the index it needed, which also makes the
+    one-campus reads the nightly checks make each night). Built rows are kept until
+    the data changes.
+  - *Rules* sent 6.9 MB, 4.5 MB of it the quoted sentences behind every rule, shown
+    only when one rule's articles are opened; it now sends 1.9 MB and fetches a
+    rule's articles when they are opened.
+  - *The first reader after any change* used to rebuild the shared pages — Capex
+    3.8s, the Sources publisher survey 2.3s, the citations list and Rules about 1s.
+    A background thread now rebuilds them once the data has been still for a
+    minute (`webui/warm.py`), so nobody waits for it. While the nightly loop is
+    committing it does nothing, since each commit would throw the work away.
+
 - **The front page no longer promises an administrator's review.** It said
   "Accounts are approved by an administrator", which stopped being true on a
   console with approval off. It now says only what holds either way: you confirm

@@ -866,30 +866,53 @@ def digest(
     earliest = dt.datetime.combine(today - dt.timedelta(days=REPORT_WINDOW_DAYS), dt.time.min)
     since = max(since, earliest)
 
-    projects = list(
-        session.scalars(
-            select(Project)
-            .options(
-                selectinload(Project.events),
-                selectinload(Project.risks),
-                selectinload(Project.blocks),
-                selectinload(Project.nesting),
-            )
-            .order_by(Project.id.asc())
-        ).all()
-    )
-    by_id = {p.id: p for p in projects}
-
-    # Every citation any signal might point at, in one query. Loading
-    # `Project.sources` instead would pull every claim envelope on 300 projects to
-    # render a publisher name.
-    sources = {
-        row.id: row for row in session.scalars(select(Source).order_by(Source.id.asc())).all()
-    }
-    last_crawl = _as_datetime(session.scalar(select(func.max(Source.fetched_at))))
-
     if entities is None:
         entities = watchlist.watched(session, account_id=account_id)
+    # Read before the campuses, because it decides which campuses to read. See the
+    # comment at its use below.
+    everything = not entities if account_id is None else watches_all(session, account_id)
+
+    # Only the campuses this page can show. Loading every campus with its events
+    # and risks built ~70,000 objects per request on a copy of production — 1.5s
+    # of a 2.8s Updates page — for a reader who follows a dozen.
+    wanted: set[int] | None = None if everything else {pid for e in entities for pid in e.matches}
+    stmt = (
+        select(Project)
+        .options(
+            selectinload(Project.events),
+            selectinload(Project.risks),
+            selectinload(Project.blocks),
+            selectinload(Project.nesting),
+        )
+        .order_by(Project.id.asc())
+    )
+    projects: list[Project] = []
+    if wanted is None:
+        projects = list(session.scalars(stmt).all())
+    else:
+        ordered = sorted(wanted)
+        for start in range(0, len(ordered), 500):
+            chunk = ordered[start : start + 500]
+            projects.extend(session.scalars(stmt.where(Project.id.in_(chunk))).all())
+    by_id = {p.id: p for p in projects}
+
+    # The citation each signal points at: its link and its date, and nothing else
+    # (`_citation`). Plain rows of three columns, for only the sources these
+    # campuses cite — loading `Project.sources`, or every Source as an object,
+    # would build a claim envelope per citation to render a publisher name.
+    cited = sorted(
+        {e.source_id for p in projects for e in p.events if e.source_id}
+        | {r.source_id for p in projects for r in p.risks if r.source_id}
+    )
+    sources: dict[int, Any] = {}
+    for start in range(0, len(cited), 500):
+        chunk = cited[start : start + 500]
+        for row in session.execute(
+            select(Source.id, Source.url, Source.published_at).where(Source.id.in_(chunk))
+        ):
+            sources[row.id] = row
+    last_crawl = _as_datetime(session.scalar(select(func.max(Source.fetched_at))))
+
     collected: list[Signal] = []
     digests: list[EntityDigest] = []
     watched_ids: set[int] = set()
@@ -909,8 +932,7 @@ def digest(
     # the CLI's `tracker digest` with no `--user` is asking *every* account's view,
     # and a console with no accounts at all has nobody whose preference to read. In
     # neither case has a person said "nothing"; there is simply no person.
-    everything = not entities if account_id is None else watches_all(session, account_id)
-
+    # (`everything` is decided above, before the campuses are read.)
     if everything:
         for project in projects:
             collected.extend(

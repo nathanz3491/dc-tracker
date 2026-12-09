@@ -349,9 +349,21 @@ def ids(session: Session, filters: Filters) -> list[int]:
 
 
 def page(
-    session: Session, filters: Filters, *, offset: int = 0, limit: int = PAGE
+    session: Session,
+    filters: Filters,
+    *,
+    offset: int = 0,
+    limit: int = PAGE,
+    built: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
-    """`(total, rows)` — the count for the whole filter, and one page of it."""
+    """`(total, rows)` — the count for the whole filter, and one page of it.
+
+    `built` is rows already made, by project id, valid for the database as it is
+    now; rows it lacks are made and added to it. A row is the same for every
+    reader and costs ~17ms to build on production data, nearly all of a page's
+    time, so the console keeps one such map per database version
+    (`Handler._projects`) and a page anyone has scrolled past comes back at once.
+    """
     from tracker.company import display_names
     from tracker.export import fetch_projects
     from tracker.webui.dataset import table_row
@@ -361,14 +373,17 @@ def page(
     if not wanted:
         return len(matching), []
 
-    # Hydrated in the order the page asked for, not the order the database
-    # returned them in: `fetch_projects` orders by content for the export's sake,
-    # and a page sorted by investment must arrive sorted by investment.
-    order = {pid: i for i, pid in enumerate(wanted)}
-    rows = sorted(fetch_projects(session, only=wanted), key=lambda p: order[p.id])
-    # Counted once for the page rather than once per row.
-    names = display_names(session)
-    return len(matching), [table_row(project, names=names) for project in rows]
+    cache = built if built is not None else {}
+    missing = [pid for pid in wanted if pid not in cache]
+    if missing:
+        # Counted once for the page rather than once per row.
+        names = display_names(session)
+        for project in fetch_projects(session, only=missing):
+            cache[project.id] = table_row(project, names=names)
+    # In the order the page asked for, not the order the database returned them
+    # in: `fetch_projects` orders by content for the export's sake, and a page
+    # sorted by investment must arrive sorted by investment.
+    return len(matching), [cache[pid] for pid in wanted if pid in cache]
 
 
 # --- "Quoted only" ----------------------------------------------------------

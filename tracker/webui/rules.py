@@ -99,11 +99,18 @@ def source_json(source: ConditionSource) -> dict[str, Any]:
 
 
 def rule_json(
-    condition: Condition, *, reach: int | None = None, sources: bool = True
+    condition: Condition,
+    *,
+    reach: int | None = None,
+    sources: bool = True,
+    articles: int | None = None,
 ) -> dict[str, Any]:
     """One rule as the console draws it: `conditions.as_json`, plus the words for it.
 
     Articles newest first, because the newest is the one that set the status.
+    `sources=False` leaves them out and says only how many there are (`articles`):
+    the Rules list fetches one rule's articles when that rule is opened. Pass that
+    count as `articles` when it is already known, or reading it loads the articles.
     """
     out = conditions.as_json(condition, reach=reach)
     covers = COVERS.get(condition.applies_to, condition.applies_to)
@@ -122,6 +129,7 @@ def rule_json(
             "market": condition.scope not in conditions.PLACED,
         }
     )
+    out["articles"] = articles if articles is not None else len(condition.sources)
     if sources:
         newest_first = sorted(
             condition.sources,
@@ -202,14 +210,31 @@ def listing(session: Session, *, state: str | None = None, cleared: bool = False
 
     restricting = [c for c in standing if c.effect != EASES]
     market = conditions.market(session)
+    # Counted in one query: read off each rule, it was a query per rule.
+    articles: dict[int, int] = dict(
+        session.execute(
+            select(ConditionSource.condition_id, func.count()).group_by(
+                ConditionSource.condition_id
+            )
+        ).all()
+    )
     return {
         "state": wanted,
         "cleared": cleared,
+        # Without their articles. Each article carries the sentences it was kept on,
+        # and those were 4.5 MB of a 6.9 MB list on production — downloaded whole by
+        # every visit to the page, for text shown only when one rule is opened, which
+        # `one` (`/api/rule`) answers.
         "rules": [
-            rule_json(c, reach=reach.get(c.id, 0) if c.status in conditions.EXPOSING else 0)
+            rule_json(
+                c,
+                reach=reach.get(c.id, 0) if c.status in conditions.EXPOSING else 0,
+                sources=False,
+                articles=articles.get(c.id, 0),
+            )
             for c in shown
         ],
-        "market": [rule_json(c) for c in market],
+        "market": [rule_json(c, sources=False, articles=articles.get(c.id, 0)) for c in market],
         "states": [
             {"state": code, "name": state_name(code) or code, "rules": n}
             for code, n in sorted(by_state.items())

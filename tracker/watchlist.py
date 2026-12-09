@@ -346,8 +346,31 @@ def _name_matches(project_key: str, name: str) -> bool:
     return bool(name) and (project_key in name or name in project_key)
 
 
+@dataclass(frozen=True)
+class Indexed:
+    """What matching reads off a campus: its id and name. The keys sit beside it."""
+
+    id: int
+    name: str | None
+
+
+def project_index(projects) -> list[tuple[Indexed, list[tuple[str, str]]]]:
+    """Every campus with the company keys it answers to, ready to match against.
+
+    Independent of whose list it is matched to, so the console computes it once per
+    database version and shares it (`Handler._watched`): building it means loading
+    every campus with its tranches and parties, about half a second on a copy of
+    production, which every Updates, Monitor and Projects page used to pay.
+    """
+    return [(Indexed(p.id, p.name), _project_keys(p)) for p in projects]
+
+
 def resolve(
-    watches: list[Watch], projects, *, owners: dict[int, str] | None = None
+    watches: list[Watch],
+    projects=(),
+    *,
+    owners: dict[int, str] | None = None,
+    index: list[tuple[Indexed, list[tuple[str, str]]]] | None = None,
 ) -> list[Entity]:
     """Pair every watch with the projects it covers, in list order.
 
@@ -359,8 +382,10 @@ def resolve(
     rather than read off `watch.account` so this function still needs no database
     and no relationship loading, which is what keeps it testable with plain
     objects.
+
+    `index` is `project_index` already built, in place of `projects`.
     """
-    indexed = [(p, _project_keys(p)) for p in projects]
+    indexed = index if index is not None else project_index(projects)
     out: list[Entity] = []
     for watch in watches:
         matches: dict[int, str] = {}
@@ -393,7 +418,30 @@ def resolve(
     return out
 
 
-def watched(session: Session, *, account_id: int | None = None) -> list[Entity]:
+def load_index(session: Session) -> list[tuple[Indexed, list[tuple[str, str]]]]:
+    """`project_index` over every campus, loaded with what the keys need."""
+    from sqlalchemy.orm import selectinload
+
+    # `parties` too: `_project_keys` reads them to drop a tenant whose role has
+    # ended, and left to lazy-load that was one query per campus — 1,647 of them.
+    rows = session.scalars(
+        select(Project)
+        .options(
+            selectinload(Project.blocks),
+            selectinload(Project.nesting),
+            selectinload(Project.parties),
+        )
+        .order_by(Project.id.asc())
+    ).all()
+    return project_index(rows)
+
+
+def watched(
+    session: Session,
+    *,
+    account_id: int | None = None,
+    index: list[tuple[Indexed, list[tuple[str, str]]]] | None = None,
+) -> list[Entity]:
     """Watches, resolved against the whole database.
 
     `account_id=None` is every account's entries — the CLI's view. A console
@@ -401,17 +449,18 @@ def watched(session: Session, *, account_id: int | None = None) -> list[Entity]:
 
     Loads projects with the blocks the customer match needs, and nothing else:
     the caller that wants events and risks (`feed.digest`) fetches those itself
-    with its own loader options.
+    with its own loader options. `index` is `load_index` already built — the
+    console passes the one it shares across requests.
     """
-    from sqlalchemy.orm import selectinload
-
     from tracker.models import Account
 
-    rows = session.scalars(
-        select(Project)
-        .options(selectinload(Project.blocks), selectinload(Project.nesting))
-        .order_by(Project.id.asc())
-    ).all()
+    listed = entries(session, account_id=account_id)
+    # Nothing to match, so nothing to load: an empty list cost the console 0.7s a
+    # page, matching no entries against every campus.
+    if not listed:
+        return []
+    if index is None:
+        index = load_index(session)
     # Only when it can be needed. One account's own list has one owner and the
     # page does not show it, so the whole-database path is the only one that pays.
     owners = (
@@ -419,7 +468,7 @@ def watched(session: Session, *, account_id: int | None = None) -> list[Entity]:
         if account_id is not None
         else dict(session.execute(select(Account.id, Account.email)).all())
     )
-    return resolve(entries(session, account_id=account_id), list(rows), owners=owners)
+    return resolve(listed, owners=owners, index=index)
 
 
 __all__ = [
@@ -429,11 +478,14 @@ __all__ = [
     "VIA_OPERATOR",
     "VIA_PROJECT",
     "Entity",
+    "Indexed",
     "WatchError",
     "add",
     "add_project",
     "entries",
+    "load_index",
     "parse",
+    "project_index",
     "remove",
     "remove_project",
     "repoint",

@@ -333,6 +333,10 @@ def test_one_rule_lists_every_project_it_reaches_with_fit_and_why(open_console):
     }
     assert all(p["fit"] == "likely" and p["why"] for p in body["projects"])
     assert body["projects"][0]["company"] == "Acme"
+    # The list says how many articles; the rule itself carries them.
+    [listed] = [r for r in listing["rules"] if r["id"] == ercot]
+    assert "sources" not in listed
+    assert listed["articles"] == len(body["rule"]["sources"]) >= 1
 
     assert request(address, "/api/rule?id=99999")[0] == 404
     assert request(address, "/api/rule?id=nope")[0] == 400
