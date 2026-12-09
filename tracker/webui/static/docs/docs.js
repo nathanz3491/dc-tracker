@@ -156,8 +156,11 @@
     langBtn.setAttribute("aria-label", other === "zh" ? "阅读中文版" : "Read in English");
     $("search").placeholder = t.search;
     $("search").setAttribute("aria-label", t.search);
-    $("brand").href = `${BASE}${lang}/${pages[0].slug}`;
-    $("brand").querySelector(".brand-docs").textContent = t.docs;
+    // Two lockups: the sidebar's, and the bar's on a phone, where the sidebar is a drawer.
+    for (const brand of document.querySelectorAll(".brand")) {
+      brand.href = `${BASE}${lang}/${pages[0].slug}`;
+      brand.querySelector(".brand-docs").textContent = t.docs;
+    }
     document.querySelector(".skip").textContent = t.skip;
     const consoleLink = $("console-link");
     consoleLink.textContent = t.console;
@@ -180,7 +183,7 @@
       }).join("");
       return `<section class="nav-section"><h2>${MD.escape(s.title[lang])}</h2><ul>${items}</ul></section>`;
     }).join("");
-    $("sidebar").innerHTML = html;
+    $("side-nav").innerHTML = html;
   }
 
   function openDrawer(open) {

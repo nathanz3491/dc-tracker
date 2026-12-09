@@ -53,6 +53,13 @@ initial build of the v1 PRD.
   bundle, because `meridian add` emits TSX for a React 19 + Tailwind build this
   console deliberately does not have.
 
+- **The reader docs take the console's new frame.** Their contents are a
+  full-height sidebar with the wordmark at its head and "Open the console" at its
+  foot; search, language and theme sit in a slim bar above the page; page titles and
+  headings are in the UI face rather than the serif; the page sits one step darker
+  than the sidebar, as the console's does; the current page is marked with the same
+  honey bar. On a phone the sidebar is still a drawer behind the menu button.
+
 - **Every page downloads about 830 KB less.** All of Lucide (546 KB, 1,864 icons) was
   loaded for the 88 the console names; `vendor/lucide-icons.js` is that subset, made
   by `scripts/subset_icons.py` — run it after naming a new icon, which otherwise
