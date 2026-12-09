@@ -163,9 +163,9 @@ document.documentElement.classList.add("js");
 
   // ---- the pages ---------------------------------------------------------------
 
-  /** The front page: Fig. 1 draws itself once, the first time it is mostly in view. */
+  /** The front page: the specimen traces itself once, the first time it is mostly in view. */
   const home = () => {
-    const plate = document.querySelector(".plate");
+    const plate = document.querySelector(".spec");
     if (!plate) return;
     const draw = () => plate.classList.add("is-drawn");
     if (!("IntersectionObserver" in window)) {

@@ -6,17 +6,25 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#faf6ef" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b1410" media="(prefers-color-scheme: dark)">
-<meta name="description" content="A private console tracking US data-center construction: capacity planned and built, the money behind it, what could hold it up, and where each figure came from.">
+<meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#251c16" media="(prefers-color-scheme: dark)">
+<meta name="description" content="A private console tracking US data-center construction: capacity planned and running, who is paying, what stands in the way, and the article sentence behind every figure.">
 <meta name="websitelaunches-verification" content="741b6e2aa4d456195acef8efcfaaab81">
 <title>dc-tracker — US data-center construction</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23a05e1c'><path d='M2 2h6v3H5v14h3v3H2zM22 2h-6v3h3v14h-3v3h6z'/><path d='M5 10h8v4H5z'/></svg>">
-<link rel="preload" href="/static/vendor/fonts/jizBRFtNs2ka5fXjeivQ4LroWlx-6zUTjg.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/vendor/fonts/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/public/site.css">
 <script src="/static/public/site.js"></script>
 </head>
 <body data-page="home">
+
+<!-- One hatch for every drawing on the page: an SVG pattern is found by id across the
+     document, so the small drawings below share this definition. -->
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6"/></pattern>
+  </defs>
+</svg>
 
 <header class="bar">
   <div class="wrap">
@@ -34,104 +42,111 @@
     <div class="wrap">
       <div class="hero-text">
         <p class="eyebrow">US data-center construction</p>
-        <h1 id="hero-h">Who is building what, where — and who said so.</h1>
-        <p class="lede">dc-tracker follows data-center campuses across the US: capacity planned and built, the money behind it, and what could hold it up. Every figure shows where it came from, down to the sentence where there is one.</p>
+        <h1 id="hero-h">Every megawatt, traced to the sentence that reported it.</h1>
+        <p class="lede">dc-tracker follows data-center campuses across the US: capacity planned and running, who is paying for it, and what stands in the way. Each figure links to the sentence of the article it came from.</p>
         <div class="cta">
           <a class="btn btn--primary" href="/register">Create an account<span class="arrow" aria-hidden="true">→</span></a>
-          <a class="btn btn--secondary" href="/signin">Sign in</a>
+          <a class="cta-link" href="/signin">Sign in</a>
+          <a class="cta-link cta-link--quiet" href="/help">Read the documentation</a>
         </div>
-        <p class="note">We'll email you a link to confirm your address before your first sign-in.</p>
+        <p class="note">Confirm your email and you're in.</p>
       </div>
 
-      <figure class="fig">
-        <div class="plate">
-          <div class="plate-area">
-            <!-- An invented campus, drawn the way a site plan is. It draws itself once:
-                 the land, then what is built, then what is only planned, the power last. -->
-            <svg class="plan" viewBox="70 30 840 570" role="img" aria-labelledby="plan-t plan-d">
-              <title id="plan-t">Illustrative site plan</title>
-              <desc id="plan-d">An invented data-center campus: four built data halls, two planned ones, generators, a stormwater pond, and a substation fed by a transmission line. Not a real campus.</desc>
-              <defs>
-                <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7"/></pattern>
-              </defs>
-
-              <polygon class="l prop fade" style="animation-delay:0ms" points="90,128 606,74 792,206 770,524 302,566 118,474"/>
-              <polygon class="f dash fade" style="animation-delay:150ms" points="132,158 590,112 746,226 728,494 314,530 158,448"/>
-              <text class="fade" style="animation-delay:300ms" x="104" y="112">Property line</text>
-
-              <path class="road-edge draw" pathLength="1" style="animation-delay:250ms" d="M 402 700 L 402 640 C 402 560 408 520 440 500 L 642 494"/>
-              <path class="road-bed draw" pathLength="1" style="animation-delay:250ms" d="M 402 700 L 402 640 C 402 560 408 520 440 500 L 642 494"/>
-              <line class="l fade" style="animation-delay:1000ms" x1="641.7" y1="484" x2="642.3" y2="504"/>
-
-              <rect class="hatch fade" fill="url(#hatch)" style="animation-delay:1050ms" x="198" y="176" width="136" height="96"/>
-              <rect class="hatch fade" fill="url(#hatch)" style="animation-delay:1160ms" x="352" y="176" width="136" height="96"/>
-              <rect class="hatch fade" fill="url(#hatch)" style="animation-delay:1270ms" x="198" y="292" width="136" height="96"/>
-              <rect class="hatch fade" fill="url(#hatch)" style="animation-delay:1380ms" x="352" y="292" width="136" height="96"/>
-              <rect class="l draw" pathLength="1" style="animation-delay:450ms" x="198" y="176" width="136" height="96"/>
-              <rect class="l draw" pathLength="1" style="animation-delay:560ms" x="352" y="176" width="136" height="96"/>
-              <rect class="l draw" pathLength="1" style="animation-delay:670ms" x="198" y="292" width="136" height="96"/>
-              <rect class="l draw" pathLength="1" style="animation-delay:780ms" x="352" y="292" width="136" height="96"/>
-              <text class="fade" style="animation-delay:900ms" x="198" y="164">Phase 1</text>
-
-              <rect class="l dash fade" style="animation-delay:950ms" x="506" y="176" width="136" height="96"/>
-              <rect class="l dash fade" style="animation-delay:1050ms" x="506" y="292" width="136" height="96"/>
-              <text class="fade" style="animation-delay:1150ms" x="506" y="164">Phase 2 — future</text>
-
-              <g class="fade" style="animation-delay:1000ms">
-                <rect class="f" x="200" y="410" width="22" height="14"/><rect class="f" x="230" y="410" width="22" height="14"/>
-                <rect class="f" x="260" y="410" width="22" height="14"/><rect class="f" x="290" y="410" width="22" height="14"/>
-                <rect class="f" x="320" y="410" width="22" height="14"/><rect class="f" x="350" y="410" width="22" height="14"/>
-                <rect class="f" x="380" y="410" width="22" height="14"/><rect class="f" x="410" y="410" width="22" height="14"/>
-              </g>
-
-              <path class="f dash fade" style="animation-delay:1100ms" d="M 530 428 q 30 -26 80 -14 q 44 12 26 36 q -30 22 -82 10 q -40 -10 -24 -32 z"/>
-
-              <line class="l power draw" pathLength="1" style="animation-delay:1200ms" x1="1000" y1="-40" x2="706" y2="140"/>
-              <g class="fade" style="animation-delay:1700ms">
-                <line class="l power" x1="851" y1="37" x2="861" y2="53"/>
-                <line class="l power" x1="806" y1="65" x2="816" y2="81"/>
-                <line class="l power" x1="761" y1="92" x2="771" y2="108"/>
-              </g>
-              <rect class="l power draw" pathLength="1" style="animation-delay:1500ms" x="648" y="134" width="62" height="46"/>
-              <line class="l power draw" pathLength="1" style="animation-delay:1750ms" x1="648" y1="134" x2="710" y2="180"/>
-              <line class="l power draw" pathLength="1" style="animation-delay:1750ms" x1="710" y1="134" x2="648" y2="180"/>
-              <text class="amber fade" style="animation-delay:1900ms" x="646" y="198">Substation</text>
-
-              <g class="fade" style="animation-delay:600ms" transform="translate(836 560)">
-                <circle class="f" r="20"/>
-                <path class="l" d="M 0 -15 L 7 9 L 0 4 L -7 9 Z"/>
-                <text x="-4" y="-26" style="letter-spacing:0">N</text>
-              </g>
+      <!-- A specimen of the console: one campus's figures, one of them traced to its
+           sentence. Built from HTML so it stays legible at any width; the bar, the
+           leader and the highlight are the only drawn parts. Everything in it is
+           invented, and says so in the drawing as well as the caption. -->
+      <figure class="spec" aria-labelledby="spec-cap">
+        <div class="spec-sheet">
+          <p class="spec-tag">Illustrative · not a real campus</p>
+          <dl class="spec-figs">
+            <div><dt>Planned</dt><dd>480 MW</dd></div>
+            <div><dt>Running</dt><dd>120 MW</dd></div>
+            <div><dt>Committed</dt><dd>$2.1B</dd></div>
+            <div><dt>Obstacles</dt><dd>2</dd></div>
+          </dl>
+          <div class="spec-row">
+            <div class="spec-name"><b>Example Campus</b><span>Anytown, ST</span></div>
+            <svg class="spec-bar" viewBox="0 0 160 10" width="160" height="10" aria-hidden="true">
+              <rect class="hatched" x="0.5" y="0.5" width="40" height="9" fill="url(#hatch)"/>
+              <rect class="dashed" x="40.5" y="0.5" width="119" height="9"/>
             </svg>
+            <span class="spec-val">120 MW</span>
           </div>
-          <div class="strip">
-            <div class="legend" aria-hidden="true">
-              <span><svg width="26" height="16"><rect class="sw" fill="url(#hatch)" x="1" y="1" width="24" height="14"/></svg>Built</span>
-              <span><svg width="26" height="16"><rect class="sw dash" x="1" y="1" width="24" height="14"/></svg>Planned</span>
-              <span><svg width="26" height="16"><line class="sw power" x1="1" y1="8" x2="25" y2="8"/></svg>Power</span>
-            </div>
-            <div><span class="label">Not to scale</span></div>
-          </div>
+          <div class="spec-trace" aria-hidden="true"><span class="spec-lead"></span></div>
+          <blockquote class="spec-quote">
+            <p class="spec-label">Source sentence</p>
+            <p class="spec-said">“…the first building, <mark>120 megawatts</mark>, was energised in March, the company said.”</p>
+            <p class="spec-cite">Example Gazette · 14 Mar · sample</p>
+          </blockquote>
         </div>
-        <figcaption><span class="label">Fig. 1</span><span>An invented campus. On real ones, the console keeps the same three things apart: what is built, what is only planned, and whether the grid has reached it.</span></figcaption>
+        <figcaption id="spec-cap">An invented campus, drawn the way the console shows a real one: running and planned capacity kept apart, and any figure a tap away from the sentence that reported it.</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="contents" aria-labelledby="contents-h">
+  <section class="tenets" aria-labelledby="tenets-h">
     <div class="wrap">
-      <div class="contents-head">
-        <p class="eyebrow">Contents</p>
-        <h2 id="contents-h">What's in the console</h2>
+      <h2 id="tenets-h" class="sr-only">What the console keeps apart</h2>
+      <ul class="tenet-grid">
+        <li>
+          <svg class="glyph" viewBox="0 0 96 64" width="96" height="64" aria-hidden="true">
+            <rect class="g-solid" x="10.5" y="14.5" width="32" height="34" fill="url(#hatch)"/>
+            <rect class="g-dash" x="53.5" y="14.5" width="32" height="34"/>
+            <line class="g-ground" x1="4" y1="54.5" x2="92" y2="54.5"/>
+          </svg>
+          <h3>Planned is not running.</h3>
+          <p>Capacity a source says is planned and capacity it says is switched on are two figures, never one.</p>
+        </li>
+        <li>
+          <svg class="glyph" viewBox="0 0 96 64" width="96" height="64" aria-hidden="true">
+            <rect class="g-solid" x="8.5" y="16.5" width="44" height="12" fill="url(#hatch)"/>
+            <rect class="g-dash" x="8.5" y="36.5" width="80" height="12"/>
+          </svg>
+          <h3>Announced is not paid.</h3>
+          <p>A company-wide pledge is not money for one site. Only spend a source ties to a campus is counted.</p>
+        </li>
+        <li>
+          <svg class="glyph" viewBox="0 0 96 64" width="96" height="64" aria-hidden="true">
+            <rect class="g-solid" x="6.5" y="21.5" width="28" height="20"/>
+            <line class="g-solid" x1="12" y1="31.5" x2="28" y2="31.5"/>
+            <line class="g-lead" x1="35" y1="31.5" x2="50" y2="31.5"/>
+            <circle class="g-dot" cx="35" cy="31.5" r="2"/>
+            <rect class="g-tint" x="52" y="27" width="38" height="9" rx="1.5"/>
+            <line class="g-text" x1="54" y1="22.5" x2="88" y2="22.5"/>
+            <line class="g-text" x1="54" y1="31.5" x2="84" y2="31.5"/>
+            <line class="g-text" x1="54" y1="40.5" x2="76" y2="40.5"/>
+          </svg>
+          <h3>Reported is not sourced.</h3>
+          <p>Every figure carries the sentence it came from, and one nobody quoted is marked as such.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="inside" aria-labelledby="inside-h">
+    <div class="wrap">
+      <h2 id="inside-h">What's in the console</h2>
+      <ul class="inside-grid">
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="10" y="6" rx="1"/></svg><h3>Updates</h3><p>What was reported lately on what you follow, good news and bad. One email a day.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg><h3>Monitor</h3><p>Pick an operator, a tenant or a campus; see each obstacle on it and what would clear it.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"/></svg><h3>Projects</h3><p>Megawatts planned and running, kept apart, with the sentence behind each figure.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg><h3>Rules</h3><p>Moratoria, zoning and grid rules for a place, and which campuses each one reaches.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg><h3>Sources</h3><p>The articles behind the figures, by publisher, each in a clean reader view.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg><h3>Map</h3><p>Roughly where each campus is. A hollow ring means nobody has said how big.</p></li>
+        <li><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg><h3>Capex</h3><p>The same campuses, grouped by the company buying the capacity.</p></li>
+        <li class="inside-docs"><a href="/help"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><h3>Documentation</h3><p>How to read every page and figure, in English and 中文.</p></a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="closing-h">
+    <div class="wrap">
+      <h2 id="closing-h">Read the figures with their sources.</h2>
+      <div class="cta">
+        <a class="btn btn--primary" href="/register">Create an account<span class="arrow" aria-hidden="true">→</span></a>
+        <a class="cta-link" href="/signin">Sign in</a>
       </div>
-      <ol class="toc">
-        <li><span class="num" aria-hidden="true">01</span><h3>Updates</h3><p>What was reported in the last two months on what you follow, good news and bad. One email a day.</p></li>
-        <li><span class="num" aria-hidden="true">02</span><h3>Monitor</h3><p>Choose an operator, a tenant or a campus to follow, then see every recent obstacle on it — permits, grid capacity, water, local opposition — and the milestone that would clear it.</p></li>
-        <li><span class="num" aria-hidden="true">03</span><h3>Projects</h3><p>Megawatts planned and running as separate figures, five tracks from site control to customer &amp; finance, and the sentence behind any figure, a hover or tap away.</p></li>
-        <li><span class="num" aria-hidden="true">04</span><h3>Sources</h3><p>The articles behind the figures, grouped by publisher, each one readable in a clean reader view.</p></li>
-        <li><span class="num" aria-hidden="true">05</span><h3>Map</h3><p>Roughly where each campus is: its dot sits on the town, not the site. A hollow ring means nobody has said how big it is.</p></li>
-        <li><span class="num" aria-hidden="true">06</span><h3>Capex</h3><p>Who is actually paying: the same projects, grouped by the company buying the capacity rather than by where they are.</p></li>
-      </ol>
     </div>
   </section>
 </main>

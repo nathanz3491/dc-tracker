@@ -53,6 +53,26 @@ initial build of the v1 PRD.
   bundle, because `meridian add` emits TSX for a React 19 + Tailwind build this
   console deliberately does not have.
 
+- **The front page is redesigned in the console's style.** It now shows the one
+  thing the product claims: a specimen of the console — an invented campus's
+  figures, one of them traced by a honey leader to the sentence it came from —
+  under the headline "Every megawatt, traced to the sentence that reported it."
+  Below it, three small drawings for the distinctions the console keeps (planned is
+  not running, announced is not paid, reported is not sourced), a ruled grid of the
+  seven pages plus the docs, and a closing call to sign up. The site-plan drawing
+  and the numbered contents list are gone; the serif is kept for the wordmark only.
+  Every figure in the drawing is labelled as invented. The sign-in and sign-up
+  cards lose their shadow and serif heading to match. Direction from a design
+  review.
+
+- **Morning email subjects fit an inbox list.** A subject read "2 updates — xAI:
+  community opposition — obstacle (+1 more needing attention)", and an inbox showed
+  "2 updates — xAI: community …" — the count and the company, and nothing of what
+  happened. Subjects now lead with the news and stay under 60 characters:
+  "Obstacle: xAI — community opposition (+1)", "No news today — 3 projects still
+  blocked", "Texas: pause on new data center permits — lifted". The count was
+  already in the preview line under the subject.
+
 - **The reader docs take the console's new frame.** Their contents are a
   full-height sidebar with the wordmark at its head and "Open the console" at its
   foot; search, language and theme sit in a slim bar above the page; page titles and

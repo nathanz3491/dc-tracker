@@ -22,7 +22,8 @@
    8. No card entrance animation. Each page is its own load, and a card that rose every
       time would look like the layout moving, which is the thing being fixed.
 
-   COLOUR: amber means two things only, something you can do and power on the drawing.
+   COLOUR: amber means two things only, something you can do and where a figure came
+   from (the front page's specimen).
 */
 
 @font-face {
@@ -51,6 +52,7 @@
 
 :root {
   --paper: #faf6ef;
+  --page: #f6f1e6;
   --plate: #f5efe4;
   --surface: #fffdf8;
   --ink: #2e2620;
@@ -84,6 +86,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #1b1410;
+    --page: #251c16;
     --plate: #1f1712;
     --surface: #251b14;
     --ink: #f3eadb;
@@ -134,7 +137,7 @@ body {
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100svh;
-  background: var(--paper);
+  background: var(--page);
   color: var(--ink);
   font: 400 15px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -253,170 +256,150 @@ h1[tabindex="-1"]:focus { outline: none; }
 }
 .btn:hover:not(:disabled) .arrow { transform: translateX(3px); }
 
-/* ---- landing: hero ----------------------------------------------------------- */
+/* ---- landing ------------------------------------------------------------------
+   Redesigned 2026-12-09 to match the console's frame: the page shows one figure
+   traced to its sentence, because that is the only thing the product claims, then
+   the three distinctions the console keeps, then its pages. Ruled surfaces, no
+   resting shadows, the UI face for headings, the mono face for figures, and honey
+   only for the one action and for provenance. Nothing in the drawings is real. */
 
-.hero { padding: 56px 0 88px; }
-.hero .wrap,
-.contents .wrap {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  column-gap: 24px;
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-.hero .wrap { align-items: center; }
-.hero-text { grid-column: 1 / span 5; }
-.fig { grid-column: 6 / span 7; }
+.defs { position: absolute; }
+#hatch line { stroke: var(--line); stroke-width: 1; }
 
+main > section + section { border-top: 1px solid var(--rule); }
+
+/* -- hero -- */
+.hero { padding: 72px 0 80px; }
+.hero .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 56px;
+  align-items: center;
+}
 .hero h1 {
-  margin-top: 20px;
-  font: 400 clamp(40px, 4.4vw, 58px)/1.02 var(--serif);
-  letter-spacing: -.02em;
+  margin-top: 14px;
+  font: 600 clamp(32px, 4.2vw, 50px)/1.08 var(--sans);
+  letter-spacing: -.025em;
   text-wrap: balance;
 }
-.hero .lede {
-  margin-top: 24px;
-  max-width: 44ch;
-  font-size: 17px;
-  line-height: 1.6;
-  color: var(--muted);
-  text-wrap: pretty;
-}
-.cta {
-  margin-top: 32px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.note {
-  margin-top: 16px;
-  max-width: 44ch;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--muted);
-  text-wrap: pretty;
-}
+.lede { margin-top: 20px; max-width: 46ch; font-size: 18px; line-height: 1.55; color: var(--muted); }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 32px; }
+.cta-link { color: var(--ink); font-weight: 600; font-size: 15px; text-decoration: none; }
+.cta-link:hover { color: var(--ink); text-decoration: underline; }
+.cta-link--quiet { color: var(--muted); font-weight: 500; }
+.note { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
 
-/* ---- landing: Fig. 1 --------------------------------------------------------- */
-
-/* A drawing's border is two lines, a heavy one and a light one just inside it. */
-.plate {
-  padding: 6px;
-  border: 1px solid var(--rule-strong);
-  background: var(--paper);
-  box-shadow: inset 0 0 0 5px var(--paper), inset 0 0 0 6px var(--rule);
-}
-/* The power line and the road come in from off the sheet: the drawing runs on into
-   the padding and is cut at the frame, not at its own box. */
-.plate-area {
-  padding: 20px;
-  overflow: hidden;
-  background-color: var(--plate);
-  background-image:
-    linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-.plan { display: block; width: 100%; height: auto; overflow: visible; }
-
-/* The title-block strip on the plate's bottom edge. The legend lives here, outside
-   the drawing, so it can never collide with the power line. */
-.strip {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  border-top: 1px solid var(--rule-strong);
+/* -- the specimen -- */
+.spec { margin: 0; }
+.spec-sheet {
+  position: relative;
+  padding: 22px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
   background: var(--surface);
 }
-.strip > div {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 12px 16px;
+.spec-tag {
+  position: absolute; top: -9px; right: 16px; padding: 0 8px;
+  background: var(--page); font: 500 10.5px/18px var(--mono); letter-spacing: .08em;
+  text-transform: uppercase; color: var(--muted);
 }
-.strip > div + div { border-left: 1px solid var(--rule-strong); }
-.legend {
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  font: 400 13px/1 var(--sans);
-  color: var(--ink);
+.spec-figs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden;
 }
-.legend span { display: inline-flex; align-items: center; gap: 8px; }
-.legend svg { display: block; flex: none; }
-/* No `fill` here: the Built swatch takes its hatch from its SVG fill attribute, and
-   any CSS fill would override that attribute. */
-.sw { stroke: var(--line); stroke-width: 1.1; }
-.sw.dash { fill: none; stroke-dasharray: 4 3; }
-.sw.power { stroke: var(--amber); stroke-width: 1.8; }
+.spec-figs > div { padding: 12px 14px; box-shadow: -1px 0 0 var(--rule), 0 -1px 0 var(--rule); }
+.spec-figs dt { font: 500 12px/16px var(--sans); color: var(--muted); }
+.spec-figs dd {
+  margin: 4px 0 0; font: 600 22px/28px var(--mono); letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.spec-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px;
+  margin-top: 18px; padding: 12px 4px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+}
+.spec-name { display: grid; gap: 2px; min-width: 0; }
+.spec-name b { font-weight: 600; font-size: 14.5px; }
+.spec-name span { font-size: 12.5px; color: var(--muted); }
+.spec-bar { display: block; overflow: visible; }
+.spec-bar rect { stroke: var(--line); stroke-width: 1; }
+.spec-bar .dashed { fill: none; stroke-dasharray: 3 3; }
+.spec-val {
+  font: 600 15px/20px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
+  border-bottom: 1.5px dotted var(--amber); padding-bottom: 1px;
+}
+/* The leader: from under the figure down to the sentence it came from. It sits
+   under the value, which the row keeps at its right edge at every width. */
+.spec-trace { position: relative; height: 34px; }
+.spec-lead {
+  position: absolute; right: 34px; top: -14px; bottom: 0; width: 2px; background: var(--amber);
+  transform-origin: top;
+}
+.spec-lead::before, .spec-lead::after {
+  content: ""; position: absolute; left: -2.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber);
+}
+.spec-lead::before { top: -3px; }
+.spec-lead::after { bottom: -3px; }
+.spec-quote {
+  margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-left: 2px solid var(--amber);
+  border-radius: 8px; background: var(--page);
+}
+.spec-label { font: 500 10.5px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.spec-said { margin-top: 6px; font-size: 15.5px; line-height: 1.55; }
+.spec-said mark {
+  color: inherit; font-weight: 600; border-radius: 3px; padding: 0 2px;
+  background: color-mix(in oklab, var(--amber) 20%, transparent);
+}
+.spec-cite { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.spec figcaption { margin-top: 14px; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 62ch; }
 
-.fig figcaption {
-  margin-top: 14px;
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--muted);
+/* -- the three distinctions -- */
+.tenets { padding: 56px 0; }
+.tenet-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0; padding: 0; list-style: none;
+  border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); overflow: hidden;
 }
-.fig figcaption .label { flex: none; color: var(--ink); }
+.tenet-grid li { padding: 24px; box-shadow: -1px 0 0 var(--rule), 0 -1px 0 var(--rule); }
+.glyph { display: block; margin-bottom: 14px; overflow: visible; }
+.glyph .g-solid { fill-opacity: 1; stroke: var(--line); stroke-width: 1.25; }
+.glyph line.g-solid { stroke-width: 1.25; }
+.glyph rect.g-solid:not([fill]) { fill: none; }
+.glyph .g-dash { fill: none; stroke: var(--line); stroke-width: 1.25; stroke-dasharray: 4 3; }
+.glyph .g-ground { stroke: var(--line-faint); stroke-width: 1; }
+.glyph .g-lead { stroke: var(--amber); stroke-width: 1.5; }
+.glyph .g-dot { fill: var(--amber); }
+.glyph .g-tint { fill: color-mix(in oklab, var(--amber) 22%, transparent); }
+.glyph .g-text { stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
+.tenet-grid h3 { font: 600 16px/1.35 var(--sans); }
+.tenet-grid p { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--muted); }
 
-/* The drawing. The hatch is set by the SVG fill attribute, never from CSS. */
-.plan .l { fill: none; stroke: var(--line); stroke-width: 1.1; vector-effect: non-scaling-stroke; }
-.plan .f { fill: none; stroke: var(--line-faint); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.plan .prop { stroke-dasharray: 18 5 3 5; }
-.plan .dash { stroke-dasharray: 5 4; }
-.plan .power { stroke: var(--amber); stroke-width: 1.6; }
-.plan .hatch { stroke: none; }
-.plan .road-edge { fill: none; stroke: var(--line); stroke-width: 20; stroke-linecap: butt; }
-.plan .road-bed { fill: none; stroke: var(--plate); stroke-width: 18; stroke-linecap: butt; }
-#hatch line { stroke: var(--line-faint); stroke-width: 1; }
-/* Each label carries a halo in the plate's colour, so a line behind it is masked. */
-.plan text {
-  font: 500 13px var(--mono);
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  fill: var(--muted);
-  paint-order: stroke fill;
-  stroke: var(--plate);
-  stroke-width: 3px;
-  stroke-linejoin: round;
+/* -- what's inside -- */
+.inside { padding: 64px 0 72px; }
+.inside h2, .closing h2 { font: 600 22px/1.3 var(--sans); letter-spacing: -.01em; }
+.inside-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 24px 0 0; padding: 0; list-style: none;
+  border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); overflow: hidden;
 }
-.plan text.amber { fill: var(--amber); }
+.inside-grid > li { box-shadow: -1px 0 0 var(--rule), 0 -1px 0 var(--rule); }
+.inside-grid > li, .inside-docs a { display: grid; align-content: start; gap: 8px; padding: 20px; }
+.inside-docs { padding: 0 !important; }
+.inside-docs a { height: 100%; color: inherit; text-decoration: none; transition: background-color 150ms; }
+.inside-docs a:hover { background: var(--plate); color: inherit; }
+.inside-docs h3 { color: var(--amber); }
+.ico { color: var(--muted); }
+.inside-docs .ico { color: var(--amber); }
+.inside-grid h3 { font: 600 15px/1.35 var(--sans); }
+.inside-grid p { font-size: 14px; line-height: 1.55; color: var(--muted); }
 
-/* ---- landing: contents ------------------------------------------------------- */
-
-.contents {
-  padding: 64px 0 88px;
-  border-top: 1px solid var(--rule-strong);
-}
-.contents-head { grid-column: 1 / span 4; }
-.contents h2 {
-  margin-top: 12px;
-  font: 400 clamp(28px, 3vw, 36px)/1.1 var(--serif);
-  letter-spacing: -.015em;
-  text-wrap: balance;
-}
-.toc {
-  grid-column: 5 / span 8;
-  border-bottom: 1px solid var(--rule-strong);
-}
-.toc li {
-  display: grid;
-  grid-template-columns: 40px 140px minmax(0, 1fr);
-  column-gap: 24px;
-  align-items: baseline;
-  padding: 16px 0;
-  border-top: 1px solid var(--rule);
-}
-.toc .num {
-  font: 500 12px/1 var(--mono);
-  letter-spacing: .12em;
-  color: var(--muted);
-}
-.toc h3 { font: 400 22px/1.25 var(--serif); }
-.toc p {
-  font-size: 15px;
-  line-height: 1.5;
-  color: var(--muted);
-  text-wrap: pretty;
-}
+/* -- closing -- */
+.closing { padding: 48px 0 56px; }
+.closing .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px 32px; }
+.closing .cta { margin-top: 0; }
 
 /* ---- footer ------------------------------------------------------------------ */
 
@@ -448,17 +431,19 @@ h1[tabindex="-1"]:focus { outline: none; }
   width: 440px;
   max-width: 100%;
   margin: 0 auto;
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 5px var(--surface), inset 0 0 0 6px var(--rule), var(--shadow);
+  /* Ruled, not floated: the console's surfaces have no resting shadow either. */
 }
 
 /* The fixed head, 157px: 36 + eyebrow 16 + 12 + heading 38 + 10 + lede 45. */
 .card-head { padding: 36px 36px 0; }
 .card-head h1 {
   margin-top: 12px;
-  font: 400 36px/38px var(--serif);
-  letter-spacing: -.015em;
+  /* The UI face, as the console's headings are; the line stays 38px (balance rule 3). */
+  font: 600 28px/38px var(--sans);
+  letter-spacing: -.02em;
 }
 .card-head .lede {
   margin-top: 10px;
@@ -594,37 +579,31 @@ form[hidden] ~ .msg { margin-top: 0; }
 
 /* ---- tablet: one column ------------------------------------------------------ */
 
-/* 1100 rather than 1024: between the two, two columns squeeze the figure until its
-   labels fall to about 7.5px, smaller than at any width on either side. */
-@media (max-width: 1099.98px) {
-  .hero .wrap,
-  .contents .wrap { display: block; }
-  .fig { margin-top: 48px; max-width: 760px; }
-  .toc { margin-top: 32px; }
+@media (max-width: 1023.98px) {
+  .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 44px; }
+  .hero { padding: 48px 0 56px; }
+  .inside-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* ---- phone ------------------------------------------------------------------- */
 
 @media (max-width: 639.98px) {
   .bar .wrap { height: 56px; }
-  .hero { padding: 32px 0 56px; }
-  .hero .lede { font-size: 16px; }
-  .fig { margin-top: 36px; }
-  .plate-area { padding: 10px; }
-  /* At this width the labels would render under 5px; the strip's legend carries them.
-     `visibility`, not `display: none`: taking them out of the layout restarts their
-     fade whenever a rotation crosses this width, and the drawing never replays. */
-  .plan text { visibility: hidden; }
-  .strip { grid-template-columns: minmax(0, 1fr); }
-  .strip > div + div { border-left: 0; border-top: 1px solid var(--rule-strong); }
-
-  .contents { padding: 48px 0 56px; }
-  .toc li {
-    grid-template-columns: 32px minmax(0, 1fr);
-    column-gap: 12px;
-    row-gap: 4px;
-  }
-  .toc li p { grid-column: 2; }
+  .hero { padding: 32px 0 44px; }
+  .lede { font-size: 16px; }
+  .spec-sheet { padding: 16px 14px; }
+  .spec-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spec-figs dd { font-size: 19px; line-height: 24px; }
+  /* The value moves down beside the bar, so the leader still starts at its underline. */
+  .spec-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; align-items: end; }
+  .spec-name { grid-column: 1 / -1; }
+  .spec-bar { grid-row: 2; grid-column: 1; justify-self: start; }
+  .spec-val { grid-row: 2; grid-column: 2; }
+  .tenets { padding: 40px 0; }
+  .tenet-grid, .inside-grid { grid-template-columns: minmax(0, 1fr); }
+  .tenet-grid li { padding: 20px; }
+  .inside { padding: 44px 0 48px; }
+  .closing { padding: 40px 0 44px; }
 
   .foot-site .wrap {
     flex-direction: column;
@@ -638,31 +617,26 @@ form[hidden] ~ .msg { margin-top: 0; }
 
 @media (max-width: 479.98px) {
   .bar .btn { display: none; }
-  .cta { flex-direction: column; }
+  .cta { flex-direction: column; align-items: stretch; text-align: center; }
   .cta .btn { width: 100%; }
+  .cta-link { display: inline-flex; justify-content: center; min-height: 44px; align-items: center; }
 
   .card-head { padding: 28px 20px 0; }
-  .card-head h1 { font-size: 32px; line-height: 34px; }
+  .card-head h1 { font-size: 24px; line-height: 34px; }
   .card-body { padding: 20px 20px 24px; }
   .card-foot { padding: 14px 14px 16px; }
-  .card { box-shadow: inset 0 0 0 5px var(--surface), inset 0 0 0 6px var(--rule); }
 }
 
-/* ---- motion: the drawing draws itself once ----------------------------------- */
+/* ---- motion: the specimen traces itself once ---------------------------------- */
 
-/* The hidden starting state exists only when the script has run (.js) and motion is
-   welcome, so the plate is either drawn or drawing: never stuck blank. */
+/* One motion on the page: the leader draws down from the figure to its sentence,
+   then the words it came from light up. The hidden start exists only when the
+   script ran (.js) and motion is welcome, so the drawing is never stuck half-done. */
 @media (prefers-reduced-motion: no-preference) {
-  .js .plate:not(.is-drawn) .draw { stroke-dasharray: 1; stroke-dashoffset: 1; }
-  .js .plate:not(.is-drawn) .fade { opacity: 0; }
-  .js .plate.is-drawn .draw {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: draw 900ms cubic-bezier(.4, .1, .2, 1) forwards;
-  }
-  .js .plate.is-drawn .fade { opacity: 0; animation: fade 700ms ease-out forwards; }
-  .js .plate.is-drawn .hatch.fade { animation-duration: 400ms; }
-  .js .plate.is-drawn .power.draw { animation-duration: 1100ms; }
+  .js .spec:not(.is-drawn) .spec-lead { transform: scaleY(0); }
+  .js .spec:not(.is-drawn) .spec-said mark { background-color: transparent; }
+  .js .spec.is-drawn .spec-lead { animation: lead 600ms cubic-bezier(.4, .1, .2, 1) 400ms backwards; }
+  .js .spec.is-drawn .spec-said mark { animation: mark-in 400ms ease-out 1000ms backwards; }
 
   .msg.is-new { animation: msg-in 160ms ease-out; }
   .result.is-new { animation: result-in 220ms ease-out; }
@@ -673,7 +647,7 @@ form[hidden] ~ .msg { margin-top: 0; }
   .btn:hover:not(:disabled) .arrow { transform: none; }
 }
 
-@keyframes draw { to { stroke-dashoffset: 0; } }
-@keyframes fade { to { opacity: 1; } }
+@keyframes lead { from { transform: scaleY(0); } }
+@keyframes mark-in { from { background-color: transparent; } }
 @keyframes msg-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes result-in { from { opacity: .35; } to { opacity: 1; } }
