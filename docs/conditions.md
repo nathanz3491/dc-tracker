@@ -50,6 +50,15 @@ should reach every project in that place and stage, the day it is reported.
    which the pass, grouped by need, had never compared. The code's title test above
    stays inside one need, because across needs its low bar would merge different
    rules (New Castle County's zoning ordinance and its PSC capacity certificate).
+   Longer lists made the model lump rules by topic: the first dry run over every
+   place, 2026-12-10, proposed 276 merges, and about 85 were wrong (a moratorium
+   with the ban adopted after it, different bills, one governor-elect's four
+   different pledges as one). So the model now reasons and gives a reason for each
+   group, and three checks in code refuse a merge whatever the reason says: titles
+   naming different bill or order numbers ("HB 1265" and "SB 300"; "House Bill 1063"
+   and "HB 1063" are one), a moratorium or pause with a ban, ordinance, law, tax,
+   tariff or grid rule, and a rule that restricts with one that eases. A refused
+   member stays a rule of its own, and the rest of its group still merges.
    A town written "City of Northville" is Northville, and "Delhi Charter Township"
    is Delhi Township. "Town of" and "Village of" are left alone, because the Town of
    Beloit and the City of Beloit are two governments.

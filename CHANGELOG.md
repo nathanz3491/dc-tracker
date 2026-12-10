@@ -40,6 +40,16 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The pass that merges copies of a rule no longer merges different rules.**
+  Run over every place for the first time, it proposed 276 merges, and about 85
+  were wrong: a town's moratorium with the ban it adopted after, different bills
+  on one topic, one governor-elect's four different pledges as one, a tax break
+  with the proposal to end it. The model now reasons and says why it groups
+  lines. Code refuses three kinds of merge whatever the model says: titles naming
+  different bill or order numbers, a pause with a lasting rule, and a rule that
+  restricts with one that eases. `tracker conditions fold --dry-run` prints each
+  group's reason and each pair the checks kept apart.
+
 - **The console has a new frame, and reads as an instrument rather than a magazine.**
   The top bar of seven tabs, counts and account controls needed 1,535px and wrapped
   below that; the pages are now a sidebar (an icon rail from 768 to 1,023px, and on a

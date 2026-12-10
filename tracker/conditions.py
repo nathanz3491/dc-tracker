@@ -935,24 +935,96 @@ def attach(
 
 # --- folding readings of one rule ----------------------------------------------
 
-FOLD_SYSTEM: Final = """You tidy a list of rules about data centers that all apply to one
-place. Several lines may be readings of ONE rule from different articles: the same
-bill, order, ordinance, ballot measure or tariff, or the same person's pledge —
-including a pledge and the order that later carried it out, or a proposal and its
-passing. Group those together. Different measures stay apart: two different bills, a
-tax change and a zoning change, two different people's pledges.
+FOLD_SYSTEM: Final = """You find duplicates in a list of rules about data centers that
+all apply to one place. Different articles were read separately, so ONE measure may
+appear on several lines. Group lines only when they are the same single measure: the
+same bill, the same executive order, the same ordinance, the same ballot question, the
+same tariff filing, or one person's one promise. A proposal and its passing count as
+the same measure, and so do a pledge and the order that carried out that pledge.
 
-The need — what the rule bears on: permitting, community opposition, water, grid
-capacity, financing — was labelled by different readers, and they disagree: one
-county's moratorium may be "permitting" on one line and "community_opposition" on
-another. A different need alone does not make two rules.
+Most lines are NOT duplicates. Same place and same topic are not enough. Keep apart:
+- a temporary moratorium or pause and the permanent ban, ordinance or zoning rule
+  adopted after it (a town's moratorium, then its ban: two rules);
+- different bills, even on one topic: HB 1265 and another member's moratorium bill,
+  H.5286 and H.5526, a House bill and a Senate bill unless the line says they are
+  companions;
+- one person's different promises: a governor-elect's pledge to pause approvals and
+  her pledge to end a tax exemption are two rules;
+- measures that pull opposite ways: a tax break and the proposal to end it;
+- a utility's tariff, a regulator's rule and a legislature's bill about the same
+  costs; an executive order and a bill;
+- an umbrella line ("local ballot measures", "data center regulation bills") and a
+  specific measure, unless the line names that measure.
+
+The need (permitting, community opposition, water, grid capacity, financing) was
+labelled by different readers, who disagree: one moratorium may be "permitting" on one
+line and "community_opposition" on another. A different need alone does not make two
+rules, and the same need does not make one.
 
 Each line: its number, [kind, need, status, first..last reported], the title, then
 the summary.
 
-Answer with JSON only, listing only groups of two or more:
-{"same": [[1, 4], [2, 3, 5]]}
-{"same": []} when every line is its own rule."""
+Answer with JSON only, listing only groups of two or more, each with one short reason
+naming the single measure they share:
+{"same": [{"lines": [1, 4], "why": "both are the county's 18-month moratorium adopted in May"}]}
+{"same": []} when every line is its own rule. When unsure, keep lines apart."""
+
+#: Room for the fold's reasoning and its answer. The longest list, the national
+#: rules, is about 40 lines.
+FOLD_TOKENS: Final = 16_384
+
+#: Kinds that last only until a set date, and kinds that last until repealed. A town's
+#: moratorium and the ban it adopts after are two rules: the 2026-12-10 dry run merged
+#: the moratorium and then the ban in Trumbull, West Haven, New Haven and Morris, CT,
+#: and Box Elder and Iron County, UT. `ballot_measure`, `pledge` and `other` can be
+#: either, so they are left to the model.
+_TEMPORARY: Final = frozenset({"moratorium", "permit_pause"})
+_LASTING: Final = frozenset(
+    {"ban", "zoning", "law", "executive_order", "tax", "tariff", "grid_rule"}
+)
+
+#: How a title names a bill, order or ballot question, folded to one spelling. The
+#: dry run merged New Hampshire HB 1265 with two other members' bills, South Carolina
+#: H.5286 with H.5526, Iowa HF 2690 with HF 2447.
+_MEASURE_WORDS: Final = (
+    (re.compile(r"\bhouse\s+bill\b", re.I), "HB"),
+    (re.compile(r"\bsenate\s+bill\b", re.I), "SB"),
+    (re.compile(r"\bhouse\s+file\b", re.I), "HF"),
+    (re.compile(r"\bsenate\s+file\b", re.I), "SF"),
+    (re.compile(r"\bassembly\s+bill\b", re.I), "AB"),
+    (re.compile(r"\bexecutive\s+order\b", re.I), "EO"),
+    (re.compile(r"\bproposition\b", re.I), "PROP"),
+    (re.compile(r"\bissue\b", re.I), "ISSUE"),
+)
+_MEASURE_ID: Final = re.compile(
+    r"\b(HB|SB|HF|SF|LB|AB|HR|EO|SJR|HJR|LD|PGRR|PROP|ISSUE)\s?(\d+(?:-\d+)?)\b"
+    r"|\b([HSA])(\d{3,5})\b"
+)
+
+
+def measure_ids(title: str) -> set[str]:
+    """The bill, order or ballot numbers a title names: "H.B. 1063" and "House Bill
+    1063" are both `HB1063`; "HB 26-1030" (session year first) is `HB1030`."""
+    text = title.replace(".", "")
+    for pattern, short in _MEASURE_WORDS:
+        text = pattern.sub(short, text)
+    found: set[str] = set()
+    for prefix, number, letter, digits in _MEASURE_ID.findall(text.upper()):
+        last = (number or digits).rsplit("-", 1)[-1]
+        found.add(f"{prefix or letter}{int(last)}")
+    return found
+
+
+def kept_apart(a: Condition, b: Condition) -> str:
+    """Why `a` and `b` can never be one rule, whatever the model says; "" if they can."""
+    if a.effect != b.effect:
+        return "one restricts and the other eases"
+    if {a.kind, b.kind} & _TEMPORARY and {a.kind, b.kind} & _LASTING:
+        return f"a {a.kind if a.kind in _TEMPORARY else b.kind} and a lasting rule"
+    left, right = measure_ids(a.title), measure_ids(b.title)
+    if left and right and not left & right:
+        return f"different measures ({', '.join(sorted(left))} / {', '.join(sorted(right))})"
+    return ""
 
 
 @dataclass
@@ -964,9 +1036,13 @@ class Folded:
     #: Rules found to be one, and conditions merged into another.
     groups: int = 0
     merged: int = 0
-    #: Each merge as `(kept, [merged into it])`, every entry `(id, title)` — what a
-    #: dry run would have done, for a person to read before the real one.
-    merges: list[tuple[tuple[int, str], list[tuple[int, str]]]] = field(default_factory=list)
+    #: Each merge as `(kept, [merged into it], why)`, every rule `(id, title)` and
+    #: `why` the model's reason — what a dry run would have done, for a person to
+    #: read before the real one.
+    merges: list[tuple[tuple[int, str], list[tuple[int, str]], str]] = field(default_factory=list)
+    #: Rules the model grouped and :func:`kept_apart` refused, as `(kept id, other
+    #: id, why)`.
+    refused: list[tuple[int, int, str]] = field(default_factory=list)
     #: Why the pass stopped early, or "".
     ceiling: str = ""
 
@@ -1001,8 +1077,7 @@ def fold(
     and the election-week replay still filed Texas's governor-elect's moratorium
     four times and Georgia's five: each project in those states carried one rule
     four or five times. So each place holding more than one rule is put to a model,
-    without reasoning — a short list to sort, not an article to read — and every
-    group it names is merged into its oldest condition.
+    and every group it names is merged into its oldest condition.
 
     The groups are by place, not place and need. Grouped by need too, 2026-12-09
     held about 150 pairs the pass had never compared: one county moratorium labelled
@@ -1010,6 +1085,14 @@ def fold(
     title test in :func:`attach` stays inside one need — across needs its low bar
     merges New Castle County's zoning ordinance with its PSC capacity certificate —
     so telling those apart is left to this model.
+
+    Longer lists made the model lump rules by topic: the first dry run over every
+    place, 2026-12-10, proposed 276 merges and about 85 were wrong — a moratorium
+    with the ban after it, different bills, one governor-elect's four different
+    pledges as one. So the model now reasons and says why for each group, and
+    :func:`kept_apart` refuses what a reason cannot excuse: different bill numbers,
+    a pause with a lasting rule, a rule that restricts with one that eases. A
+    member refused is left alone, and the rest of its group still merges.
 
     `keys` are match keys; their places are sorted. Places are worked out from each
     condition's fields, not its stored key, so a dry run before :func:`rekey` sees
@@ -1019,7 +1102,20 @@ def fold(
     from tracker.llm import LLMError, parse_json_object, spend_stage, without_thinking
     from tracker.spend import ceiling_reached
 
-    quick = without_thinking(extractor) or extractor
+    quick = without_thinking(extractor)
+
+    def ask(user: str) -> Any:
+        with spend_stage("conditions fold"):
+            reply = extractor.complete(system=FOLD_SYSTEM, user=user, max_tokens=FOLD_TOKENS)
+            try:
+                return parse_json_object(reply.text)
+            except ValueError:
+                if quick is None:
+                    raise
+            # The answer was lost inside the reasoning: ask again with reasoning off.
+            reply = quick.complete(system=FOLD_SYSTEM, user=user, max_tokens=4096)
+        return parse_json_object(reply.text)
+
     wanted = None if keys is None else {place_of(k) for k in keys}
     if wanted is not None and not wanted:
         return Folded()
@@ -1042,11 +1138,7 @@ def fold(
             for n, c in enumerate(rows, 1)
         )
         try:
-            with spend_stage("conditions fold"):
-                reply = quick.complete(
-                    system=FOLD_SYSTEM, user=f"Place: {place}\n\n{lines}", max_tokens=4096
-                )
-            payload = parse_json_object(reply.text)
+            payload = ask(f"Place: {place}\n\n{lines}")
         except (LLMError, ValueError) as exc:
             log.warning("conditions fold: %s kept apart, no usable answer: %s", place, exc)
             continue
@@ -1054,6 +1146,11 @@ def fold(
         groups = payload.get("same") if isinstance(payload, dict) else None
         gone: set[int] = set()
         for group in groups if isinstance(groups, list) else []:
+            # {"lines": [1, 4], "why": "..."}; a bare [1, 4] is still read.
+            reason = ""
+            if isinstance(group, dict):
+                reason = _text(group.get("why"), 300)
+                group = group.get("lines")
             if not isinstance(group, list):
                 continue
             numbers = {int(n) for n in group if str(n).strip().isdigit()}
@@ -1067,8 +1164,19 @@ def fold(
             )
             if len(members) < 2:
                 continue
-            keeper, *rest = members
-            out.merges.append(((keeper.id, keeper.title), [(o.id, o.title) for o in rest]))
+            keeper, *candidates = members
+            rest: list[Condition] = []
+            for other in candidates:
+                refusal = next(
+                    (r for r in (kept_apart(k, other) for k in (keeper, *rest)) if r), ""
+                )
+                if refusal:
+                    out.refused.append((keeper.id, other.id, refusal))
+                else:
+                    rest.append(other)
+            if not rest:
+                continue
+            out.merges.append(((keeper.id, keeper.title), [(o.id, o.title) for o in rest], reason))
             for other in rest:
                 gone.add(other.id)
                 if not dry_run:

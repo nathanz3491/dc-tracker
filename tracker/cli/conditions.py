@@ -335,8 +335,13 @@ def conditions_fold(
                     {
                         "kept": {"id": k[0], "title": k[1]},
                         "merged": [{"id": i, "title": t} for i, t in rest],
+                        "why": why,
                     }
-                    for k, rest in folded.merges
+                    for k, rest, why in folded.merges
+                ],
+                "refused": [
+                    {"kept": kept, "other": other, "why": why}
+                    for kept, other, why in folded.refused
                 ],
                 "exposures": None
                 if matched is None
@@ -345,13 +350,18 @@ def conditions_fold(
         )
         return
     if dry_run:
-        for (kid, ktitle), rest in folded.merges:
+        for (kid, ktitle), rest, why in folded.merges:
             console.print(f"  [bold]#{kid}[/bold] {escape(ktitle)}")
             for oid, otitle in rest:
                 console.print(f"      [dim]← #{oid}[/dim] {escape(otitle)}")
+            if why:
+                console.print(f"      [dim]because {escape(why)}[/dim]")
+        for kept, other, why in folded.refused:
+            console.print(f"  [yellow]kept apart[/yellow] #{kept} and #{other} [dim]— {why}[/dim]")
         console.print(
             f"[dim]Dry run: nothing written.[/dim] {folded.asked} place(s) asked; "
-            f"{folded.merged} rule(s) would merge into {folded.groups}."
+            f"{folded.merged} rule(s) would merge into {folded.groups}; "
+            f"{len(folded.refused)} kept apart by the code's checks."
         )
     elif matched is not None:
         console.print(

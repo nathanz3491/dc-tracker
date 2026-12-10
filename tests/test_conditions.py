@@ -474,8 +474,72 @@ def test_a_dry_fold_lists_its_merges_and_changes_nothing(session):
     got = conditions.fold(session, _Grouper([[1, 2]]), commit=False, dry_run=True)
 
     assert got.merged == 1
-    assert got.merges == [((held[0], SOCORRO["title"]), [(held[1], SOCORRO["title"])])]
+    assert got.merges == [((held[0], SOCORRO["title"]), [(held[1], SOCORRO["title"])], "")]
     assert [c.id for c in session.scalars(select(Condition).order_by(Condition.id))] == held
+
+
+def test_bill_numbers_are_read_in_every_spelling():
+    ids = conditions.measure_ids
+    assert ids("Georgia House Bill 1063 minimum billing") == ids("Georgia HB 1063") == {"HB1063"}
+    assert ids("South Carolina H.5286 moratorium") == {"H5286"}
+    assert ids("Colorado HB 26-1030 tax exemption") == ids("Colorado HB1030 bill") == {"HB1030"}
+    assert ids("Virginia HB153/SB94 noise assessment") == {"HB153", "SB94"}
+    assert ids("Kentucky Executive Order 2026-494") == {"EO494"}
+    assert ids("Socorro County, NM one-year data center moratorium") == set()
+
+
+def _held(session, **kw) -> Condition:
+    condition, _ = conditions.attach(
+        session, _one(**kw), {"rule": "a"},
+        _page(url=f"https://news.example/{kw['title']}"), now=NOW,
+    )  # fmt: skip
+    return condition
+
+
+def test_what_no_reason_can_merge_is_kept_apart(session):
+    """The first dry run over every place, 2026-12-10, merged each of these."""
+    town = {"scope": "place", "state": "CT", "place": "Trumbull", "status": "in_force"}
+    pause = _held(session, title="Trumbull, CT two-year moratorium", kind="moratorium", **town)
+    ban = _held(session, title="Trumbull, CT ban on data centers", kind="ban", **town)
+    assert "lasting" in conditions.kept_apart(pause, ban)
+
+    state = {"scope": "state", "state": "NH", "status": "proposed", "kind": "law"}
+    hb = _held(session, title="New Hampshire HB 1265 one-year moratorium", **state)
+    sb = _held(session, title="New Hampshire SB 300 moratorium through 2027", **state)
+    assert "different measures" in conditions.kept_apart(hb, sb)
+
+    pa = {"scope": "state", "state": "PA", "status": "proposed", "kind": "tax"}
+    end = _held(session, title="Pennsylvania end to the data center tax break", **pa)
+    keep = _held(session, title="Pennsylvania 100 percent tax exemption", effect="eases", **pa)
+    assert "eases" in conditions.kept_apart(end, keep)
+
+    # One bill under two spellings, and one moratorium under two needs, still merge.
+    ga = {"scope": "state", "state": "GA", "status": "proposed", "kind": "law"}
+    one = _held(session, title="Georgia HB 1063 ratepayer protection", **ga)
+    two = _held(session, title="Georgia House Bill 1063 minimum billing", channel="financing", **ga)
+    assert conditions.kept_apart(one, two) == ""
+
+
+def test_the_fold_reads_reasons_and_the_checks_overrule_it(session):
+    town = {"scope": "place", "state": "CT", "place": "Trumbull", "status": "in_force"}
+    pause = _held(session, title="Trumbull, CT two-year moratorium", kind="moratorium", **town)
+    again = _held(session, title="Trumbull, CT 24-month pause", kind="moratorium",
+                  channel="community_opposition", **town)  # fmt: skip
+    ban = _held(session, title="Trumbull, CT ban on data centers", kind="ban", **town)
+    held = {c.id: c for c in (pause, again, ban)}
+    rows = sorted(held)
+
+    got = conditions.fold(
+        session,
+        _Grouper([{"lines": [1, 2, 3], "why": "all the town's data center pause"}]),
+        commit=False,
+    )
+
+    assert got.merges == [
+        ((pause.id, pause.title), [(again.id, again.title)], "all the town's data center pause")
+    ]
+    assert [(k, o) for k, o, _ in got.refused] == [(pause.id, ban.id)]
+    assert sorted(c.id for c in session.scalars(select(Condition))) == [rows[0], rows[2]]
 
 
 def test_a_town_spelled_city_of_is_the_town_and_a_town_of_is_not():
