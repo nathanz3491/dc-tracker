@@ -253,6 +253,48 @@ def listing(session: Session, *, state: str | None = None, cleared: bool = False
     }
 
 
+#: Rules sent at a time. The whole list was 2,042 rules and 1.9 MB on production
+#: (2026-12-14), drawn as one page of cards; thirty is about 26 KB, and the page asks
+#: for the next thirty as the reader scrolls to the end of the last.
+PAGE = 30
+#: The most one request may ask for, so `limit` cannot bring the whole list back.
+PAGE_MOST = 100
+#: The two lists a page can come from: rules for a place, and the market.
+SECTIONS = ("rules", "market")
+
+
+def page(
+    listed: dict[str, Any], *, section: str | None = None, offset: int = 0, limit: int = PAGE
+) -> dict[str, Any]:
+    """One page of a :func:`listing`: its opening, or the next part of one list.
+
+    With no `section` it is the view's opening — the counts, the states to filter
+    by, and the first `limit` of both the rules and the market. With one, it is that
+    list from `offset`, and nothing else: the counts and states are already on the
+    page, and a list being scrolled through does not change them.
+
+    `totals` says how long each list is, so the page knows when it has them all.
+    Paging is over the whole list, held whole in the console's cache, so a page
+    never reads the database (:func:`listing` is what does).
+    """
+    totals = {key: len(listed[key]) for key in SECTIONS}
+    shape = {
+        "state": listed["state"],
+        "cleared": listed["cleared"],
+        "offset": offset,
+        "limit": limit,
+        "totals": totals,
+    }
+    if section is None:
+        return {
+            **listed,
+            **shape,
+            "offset": 0,
+            **{key: listed[key][:limit] for key in SECTIONS},
+        }
+    return {**shape, "section": section, section: listed[section][offset : offset + limit]}
+
+
 def one(session: Session, condition_id: int) -> dict[str, Any] | None:
     """One rule, its articles, and every project it reaches with the fit and why.
 

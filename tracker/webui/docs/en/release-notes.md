@@ -2,6 +2,12 @@
 
 Changes a reader of the console will notice, newest first. The console's version number is at the foot of the list of pages.
 
+## 14 December 2026
+
+### The Rules page opens faster
+
+- **[Rules](rules) shows 30 rules at a time.** The next 30 appear as you scroll to the end of the list, or when you press *show the next 30*. It used to draw all two thousand rules at once, which made it slow to open and slow to scroll. The figures at the top and the state filter still count every rule.
+
 ## 9 December 2026
 
 ### A new layout for the console

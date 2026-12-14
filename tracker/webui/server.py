@@ -2948,8 +2948,11 @@ class Handler(BaseHTTPRequestHandler):
             "the nationwide and whole-industry ones apart as market context",
             "reads": "conditions.listing, reach_counts and market",
             "note": "?state=TX (that state's rules and its grid region's), ?cleared=1 "
-            "(adds lifted and voted-down rules). The same for every reader; cached "
-            "until the database changes.",
+            "(adds lifted and voted-down rules). Thirty at a time: the opening has the "
+            "counts, the states and the first 30 of `rules` and `market`; "
+            "?section=rules|market&offset=30 is the next 30 of one, ?limit= up to 100. "
+            "`totals` gives each list's length. The same for every reader; cached until "
+            "the database changes.",
         },
         "GET /api/rule": {
             "answers": "one rule, its articles with their verified sentences, and every "
@@ -3814,14 +3817,30 @@ class Handler(BaseHTTPRequestHandler):
         mostly in (`webui/rules.listing`); `?cleared=1` adds lifted and voted-down
         rules. An unknown state is a 400 rather than an empty page, because "no
         rules" and "your filter was not understood" look the same.
+
+        Sent a page at a time (`webui/rules.page`): the opening carries the first
+        thirty of each list, and `?section=rules&offset=30` the next thirty of one.
+        The whole list stays in the cache, so the next part costs no query.
         """
+        from tracker.webui import rules
 
         state = (query.get("state") or [""])[0].strip().upper() or None
         if state is not None and not re.fullmatch(r"[A-Z]{2}", state):
             return self._error(400, f"state must be a two-letter code, not {state!r}")
         cleared = (query.get("cleared") or [""])[0] in {"1", "true", "yes"}
+        section = (query.get("section") or [""])[0] or None
+        if section is not None and section not in rules.SECTIONS:
+            return self._error(400, f"section must be rules or market, not {section!r}")
+        try:
+            offset = int((query.get("offset") or ["0"])[0] or 0)
+            limit = int((query.get("limit") or [str(rules.PAGE)])[0] or rules.PAGE)
+        except ValueError:
+            return self._error(400, "offset and limit must be whole numbers")
+        if offset < 0 or not 1 <= limit <= rules.PAGE_MOST:
+            return self._error(400, f"offset must be 0 or more and limit 1 to {rules.PAGE_MOST}")
 
-        self._json(self._rules_shared(state, cleared))
+        listed = self._rules_shared(state, cleared)
+        self._json(rules.page(listed, section=section, offset=offset, limit=limit))
 
     def _rules_shared(self, state: str | None = None, cleared: bool = False) -> dict[str, Any]:
         """The Rules view for one filter, the same for every reader, cached."""

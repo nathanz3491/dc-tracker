@@ -40,6 +40,12 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The Rules page opens with 30 rules and reads the next 30 as you scroll.** It
+  drew every rule at once — 2,042 cards and a 1.9 MB download on production — so
+  it was slow to open and slow to scroll. Thirty is about 26 KB. The counts and
+  the state filter still cover every rule; the Market list below gets the same
+  30 at a time, behind a button. `/api/rules` now answers a page at a time
+  (`?section=rules|market&offset=`, `totals` for each list's length).
 - **The pass that merges copies of a rule no longer merges different rules.**
   Run over every place for the first time, it proposed 276 merges, and about 85
   were wrong: a town's moratorium with the ban it adopted after, different bills

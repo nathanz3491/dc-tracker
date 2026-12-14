@@ -6,7 +6,9 @@
  * three take their parts from here:
  *   - the Rules view (`RulesView`): every rule held, filterable by state, each with
  *     how many projects it reaches and, opened, which ones and why; then the market —
- *     nationwide and whole-industry rules, which reach no project;
+ *     nationwide and whole-industry rules, which reach no project. Both lists come
+ *     thirty at a time (`MoreBelow`): two thousand rules drawn at once was a 1.9 MB
+ *     page of cards;
  *   - a project's page, its "Exposed to" section (`ExposureList`);
  *   - Monitor, its "Rules for their places" section (`RuleStatus`, `RuleFit`).
  *
@@ -26,7 +28,7 @@
 import { PageHead as Heading } from "/static/ui.js";
 
 const html = htm.bind(React.createElement);
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 const NS = window.MeridianDesignSystem_6e9015 || {};
 const { Alert, EmptyState, Select, Skeleton, Switch } = NS;
 
@@ -279,12 +281,59 @@ function RuleCard({ rule, api, onOpen }) {
 }
 
 
+/* The end of a list that has more: a button for the next part, and — for the rules,
+   which is the list a reader scrolls — the same asked for on its own once the end
+   comes within a screen of view. The button stays for a keyboard, and for a list
+   that is not scrolled (the market, below the rules). */
+function MoreBelow({ shown, total, busy, failed, onMore, auto }) {
+  const ref = useRef(null);
+  const left = total - shown;
+  useEffect(() => {
+    if (!auto || left <= 0 || busy || failed || !ref.current || !window.IntersectionObserver) return undefined;
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) onMore();
+    }, { rootMargin: "600px 0px" });
+    seen.observe(ref.current);
+    return () => seen.disconnect();
+  }, [auto, left, busy, failed, shown]);
+  if (left <= 0) return null;
+  return html`
+    <div ref=${ref} style=${{ display: "grid", gap: 8, justifyItems: "start" }}>
+      ${busy && html`<${Skeleton} style=${{ height: 120, width: "100%" }} />`}
+      ${failed && html`<div class="dc-wf-meta" style=${{ color: "var(--danger)" }}>${failed}</div>`}
+      <button type="button" class="dc-linkish" disabled=${busy} onClick=${onMore}>
+        ${busy ? "reading the next ones…"
+          : `${failed ? "try again: " : ""}show the next ${Math.min(PAGE, left)} (${shown} of ${total} shown)`}</button>
+    </div>`;
+}
+
+/* As many as `/api/rules` sends at a time (`webui/rules.PAGE`). */
+const PAGE = 30;
+
 export function RulesView({ api, onOpen }) {
   const [payload, setPayload] = useState(null);
   const [failed, setFailed] = useState(null);
   const [state, setState] = useState("");
   const [cleared, setCleared] = useState(false);
   const [loading, setLoading] = useState(true);
+  /* The rules and the market read so far, each grown thirty at a time; and per list
+     whether its next part is being read, or failed to be. */
+  const [lists, setLists] = useState({ rules: [], market: [] });
+  const [busy, setBusy] = useState({});
+  const [partFailed, setPartFailed] = useState({});
+  /* Which filter the lists on screen belong to. A part asked for under one filter
+     that arrives after the reader changed it must not be added to the other's list. */
+  const filterKey = `${state}|${cleared}`;
+  const current = useRef(filterKey);
+  current.current = filterKey;
+
+  const query = (extra) => {
+    const params = new URLSearchParams();
+    if (state) params.set("state", state);
+    if (cleared) params.set("cleared", "1");
+    for (const [k, v] of Object.entries(extra || {})) params.set(k, String(v));
+    return `/api/rules${params.toString() ? `?${params}` : ""}`;
+  };
 
   /* The filter is the server's (`?state=`), not done here: a state takes in the
      rules of the grid region it is mostly in, which is the match's own inference
@@ -292,19 +341,46 @@ export function RulesView({ api, onOpen }) {
      while the next is fetched. */
   useEffect(() => {
     let cancelled = false;
-    const params = new URLSearchParams();
-    if (state) params.set("state", state);
-    if (cleared) params.set("cleared", "1");
     setLoading(true);
-    api(`/api/rules${params.toString() ? `?${params}` : ""}`)
-      .then((body) => { if (!cancelled) { setPayload(body); setFailed(null); setLoading(false); } })
+    api(query())
+      .then((body) => {
+        if (cancelled) return;
+        setPayload(body);
+        setLists({ rules: body.rules || [], market: body.market || [] });
+        setBusy({});
+        setPartFailed({});
+        setFailed(null);
+        setLoading(false);
+      })
       .catch((err) => { if (!cancelled) { setFailed(err.message || "could not read the rules"); setLoading(false); } });
     return () => { cancelled = true; };
   }, [state, cleared]);
 
+  const more = (section) => {
+    if (busy[section] || loading) return;
+    const asked = filterKey;
+    setBusy((b) => ({ ...b, [section]: true }));
+    setPartFailed((f) => ({ ...f, [section]: null }));
+    api(query({ section, offset: lists[section].length }))
+      .then((body) => {
+        if (current.current !== asked) return;
+        setLists((held) => {
+          // Keyed by id, so a part that somehow arrived twice is not drawn twice.
+          const have = new Set(held[section].map((r) => r.id));
+          return { ...held, [section]: [...held[section], ...(body[section] || []).filter((r) => !have.has(r.id))] };
+        });
+        setBusy((b) => ({ ...b, [section]: false }));
+      })
+      .catch((err) => {
+        if (current.current !== asked) return;
+        setPartFailed((f) => ({ ...f, [section]: err.message || "could not read the next ones" }));
+        setBusy((b) => ({ ...b, [section]: false }));
+      });
+  };
+
   const counts = payload?.counts;
-  const rules = payload?.rules || [];
-  const market = payload?.market || [];
+  const totals = payload?.totals || { rules: 0, market: 0 };
+  const { rules, market } = lists;
   const tile = (label, value, hint, color) => html`
     <div class="dc-tile">
       <span class="dc-tile-label">${label}</span>
@@ -362,6 +438,8 @@ export function RulesView({ api, onOpen }) {
         <div style=${{ display: "grid", gap: 14 }}>
           ${rules.map((r) => html`<${RuleCard} key=${r.id} rule=${r} api=${api} onOpen=${onOpen} />`)}
         </div>
+        <${MoreBelow} shown=${rules.length} total=${totals.rules} busy=${!!busy.rules}
+                      failed=${partFailed.rules} onMore=${() => more("rules")} auto=${true} />
 
         <section class="dc-band" style=${{ display: "grid", gap: 12 }} aria-label="Market">
           <h2 class="dc-wf-h2">Market</h2>
@@ -374,6 +452,8 @@ export function RulesView({ api, onOpen }) {
           <div style=${{ display: "grid", gap: 14 }}>
             ${market.map((r) => html`<${RuleCard} key=${r.id} rule=${r} api=${api} onOpen=${onOpen} />`)}
           </div>
+          <${MoreBelow} shown=${market.length} total=${totals.market} busy=${!!busy.market}
+                        failed=${partFailed.market} onMore=${() => more("market")} auto=${false} />
         </section>
       `}
     </div>`;

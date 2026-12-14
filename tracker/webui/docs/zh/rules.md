@@ -25,7 +25,7 @@
 
 ## 规则出现在哪里
 
-- **Rules**（规则）页面 —— 按州查看所有规则；勾选 *Include lifted and voted down* 可加上已失效的规则。
+- **Rules**（规则）页面 —— 按州查看所有规则；勾选 *Include lifted and voted down* 可加上已失效的规则。页面每次显示 30 条，滚动到底部时自动加载下 30 条；顶部的数字统计的是全部规则。
 - [项目详情页](project-page) —— **Exposed to**（受其限制）列出限制该项目的规则，**Helped by**（受其利好）列出放宽的规则。
 - [Monitor](monitor)（关注）页面 —— **Rules for their places**（所在地的规则）列出影响你所关注项目的规则。
 - 每日邮件 —— 影响你项目的规则状态有变化时，会附上一张卡片。

@@ -306,6 +306,31 @@ def test_the_rules_route_lists_rules_and_the_market_apart(open_console):
     assert voted["status_label"] == "voted down" and voted["projects"] == 0
 
 
+def test_the_rules_route_sends_a_page_at_a_time(open_console):
+    address, _ids = open_console
+    _status, whole = request(address, "/api/rules")
+    assert whole["totals"] == {"rules": 4, "market": 1}
+    assert whole["offset"] == 0 and whole["limit"] == 30
+
+    _status, opening = request(address, "/api/rules?limit=2")
+    assert len(opening["rules"]) == 2
+    # The counts and the states are every rule's, not the page's.
+    assert opening["counts"] == whole["counts"] and opening["states"] == whole["states"]
+    assert opening["totals"] == {"rules": 4, "market": 1}
+
+    _status, rest = request(address, "/api/rules?section=rules&offset=2&limit=2")
+    assert rest["section"] == "rules" and rest["offset"] == 2
+    assert "counts" not in rest and "market" not in rest
+    paged = [r["id"] for r in opening["rules"] + rest["rules"]]
+    assert paged == [r["id"] for r in whole["rules"]], "the pages are the list, in order"
+
+    _status, past = request(address, "/api/rules?section=market&offset=5")
+    assert past["market"] == []
+
+    for bad in ("section=laws", "offset=-1", "limit=0", "limit=101", "offset=x"):
+        assert request(address, f"/api/rules?{bad}")[0] == 400, bad
+
+
 def test_a_states_filter_takes_in_its_grid_regions_rules(open_console):
     address, _ids = open_console
     _status, texas = request(address, "/api/rules?state=tx")

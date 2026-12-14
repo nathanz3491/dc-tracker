@@ -25,7 +25,7 @@ A **rule** is a policy or law we track that affects many projects at once: a sta
 
 ## Where rules appear
 
-- **Rules** — every rule, by state; *Include lifted and voted down* adds the ones no longer standing.
+- **Rules** — every rule, by state; *Include lifted and voted down* adds the ones no longer standing. The page shows 30 rules at a time and adds the next 30 as you scroll to the end; the figures at the top count every rule.
 - A [project's page](project-page) — **Exposed to** for rules that restrict it, **Helped by** for rules that ease it.
 - [Monitor](monitor) — **Rules for their places**: the rules affecting your projects.
 - The morning email — a card when a rule affecting your projects changes status.
