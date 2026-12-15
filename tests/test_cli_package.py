@@ -105,6 +105,7 @@ COMMANDS = {
     "paths",
     "point",
     "prospect",
+    "provider",
     "queue",
     "queue check",
     "queue prune",

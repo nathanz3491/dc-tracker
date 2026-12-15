@@ -214,7 +214,11 @@ left before Go's month resets:
   on the plan is never squeezed out.
 
 Go's month resets and keeps nothing, so a quiet stretch is spent before it ends, never
-more than ¥45 a night. The ledgers price calls as Go does: $10.04 for a week Go put at
+more than ¥45 a night. On OpenKodo (`tracker provider openkodo`, see
+`docs/ingesting.md`) the same arithmetic reads OpenKodo's own meter, with the plan's
+month, week and five hours sized from its reply, and the tracker plans to 95% of it,
+since nothing else runs there: about ¥27 a night on its $120 month. Only the calls
+OpenKodo answered count against it. The ledgers price calls as Go does: $10.04 for a week Go put at
 25% of $40, measured 2026-10-31. When Go cannot be read, a night gets a thirtieth of
 the month from the ledgers, ¥20.12, less a seventh of whatever the last 29 days spent
 over their share. The ledgers count the daytime too: a command run by hand and the

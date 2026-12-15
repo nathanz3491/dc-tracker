@@ -72,7 +72,7 @@ class BriefingFailed(RuntimeError):
     """
 
 
-_STATUS = re.compile(r"(OpenCode Go|DeepSeek) returned HTTP (\d{3})")
+_STATUS = re.compile(r"(OpenCode Go|OpenKodo|DeepSeek) returned HTTP (\d{3})")
 #: Statuses that mean the provider is busy or down for now, not that the request
 #: is wrong: the same set the client retries (`llm.RETRYABLE_STATUS`).
 _PASSING = frozenset({408, 425, 429, 500, 502, 503, 504})

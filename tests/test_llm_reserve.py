@@ -275,7 +275,7 @@ def test_with_no_go_key_a_model_call_refuses_rather_than_spend_deepseeks_balance
     extractor = llm.DeepSeekExtractor(settings)
     with respx.mock(assert_all_called=False) as router:
         route = router.post(url__regex=r".*").respond(200, json={})
-        with pytest.raises(llm.LLMUnavailable, match="OpenCode Go only"):
+        with pytest.raises(llm.LLMUnavailable, match="TRACKER_OPENCODE_GO_API_KEY"):
             extractor._route({"model": "deepseek-v4-flash"})
         assert route.call_count == 0
 
@@ -362,3 +362,61 @@ def test_a_stream_refused_for_good_is_not_asked_again(settings, monkeypatch):
         with pytest.raises(llm.LLMError, match="returned HTTP 400"):
             "".join(llm.DeepSeekExtractor(settings).stream(system="s", user="u"))
     assert route.call_count == 1
+
+
+# --- the subscription: OpenCode Go or OpenKodo -------------------------------------
+
+
+def test_openkodo_gets_the_same_request_at_its_own_address_key_and_model():
+    """2026-12-15: OpenKodo names the DeepSeek build in its model id, and has no use
+    for OpenCode's session header."""
+    from tracker import llm
+    from tracker.config import Settings
+
+    settings = Settings(
+        _env_file=None,
+        opencode_go_api_key="g",
+        openkodo_api_key="ok_test",
+        plan_provider="openkodo",
+        reserve_when="always",
+    )
+    url, headers, body = llm.DeepSeekExtractor(settings)._route(
+        {"model": "deepseek-flash", "thinking": {"type": "enabled"}, "reasoning_effort": "high"}
+    )
+    assert url == "https://api.openkodo.ai/v1/chat/completions"
+    assert headers["Authorization"] == "Bearer ok_test"
+    assert "x-opencode-session" not in headers
+    assert body["model"] == "deepseek-v4.1-flash-1214"
+    assert body["reasoning_effort"] == "high", "the request is otherwise untouched"
+
+
+def test_openkodo_without_its_key_refuses_and_names_the_line_to_set():
+    from tracker import llm
+    from tracker.config import Settings
+
+    settings = Settings(
+        _env_file=None,
+        deepseek_api_key="k",
+        opencode_go_api_key="g",
+        plan_provider="openkodo",
+        reserve_when="always",
+    )
+    with pytest.raises(llm.LLMUnavailable, match="TRACKER_OPENKODO_API_KEY"):
+        llm.DeepSeekExtractor(settings)._route({"model": "deepseek-flash"})
+
+
+def test_an_openkodo_refusal_is_named_for_openkodo(monkeypatch):
+    from tracker import llm
+    from tracker.config import get_settings
+
+    monkeypatch.setenv("TRACKER_OPENKODO_API_KEY", "ok_test")
+    monkeypatch.setenv("TRACKER_PLAN_PROVIDER", "openkodo")
+    monkeypatch.setenv("TRACKER_RESERVE_WHEN", "always")
+    get_settings.cache_clear()
+    try:
+        with respx.mock:
+            respx.post("https://api.openkodo.ai/v1/chat/completions").respond(401, json={})
+            with pytest.raises(llm.LLMUnavailable, match="OpenKodo rejected"):
+                llm.DeepSeekExtractor(get_settings()).complete(system="s", user="u")
+    finally:
+        get_settings.cache_clear()

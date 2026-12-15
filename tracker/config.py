@@ -38,6 +38,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #: https://api-docs.deepseek.com/zh-cn/quick_start/pricing
 DEEPSEEK_MODEL: Final = "deepseek-flash"
 
+#: The subscriptions every model call can go to (`Settings.plan_provider`), by the
+#: name a person reads in a log, an error or `tracker provider`.
+PLAN_NAMES: Final = {"opencode": "OpenCode Go", "openkodo": "OpenKodo"}
+
 #: Marker used to locate the project root by walking up from the CWD, so
 #: `tracker list` works from any subdirectory.
 _ROOT_MARKER = "pyproject.toml"
@@ -336,6 +340,23 @@ class Settings(BaseSettings):
     #: reasoning effort, not by model, so one name covers them. The 4.1 flash model
     #: rather than 4: same price, and twice the monthly ceiling on Go.
     opencode_go_model: str = "deepseek-v4.1-flash"
+
+    #: Which subscription the reserve is: `opencode` (OpenCode Go) or `openkodo`
+    #: (OpenKodo's Go plan). `tracker provider` shows and switches it, by rewriting
+    #: this one line of `.env`; `TRACKER_PLAN_PROVIDER=openkodo` in the environment
+    #: switches a single run. Both serve DeepSeek's flash model over the same
+    #: OpenAI-style API at DeepSeek's own prices, so a request differs only in its
+    #: address, key, model id and OpenCode's session header -- and the nightly budget
+    #: in which usage meter it reads (`tracker.spend.read_plan_usage`).
+    #:
+    #: OpenKodo came in on 2026-12-15 because it names the DeepSeek build in its model
+    #: id (`-1214`), so the build cannot change under the tracker unannounced, as it
+    #: did on Go that day.
+    plan_provider: Literal["opencode", "openkodo"] = "opencode"
+    openkodo_api_key: SecretStr | None = None
+    openkodo_base_url: str = "https://api.openkodo.ai/v1"
+    #: Versioned, unlike Go's: moving to a newer DeepSeek build is a change here.
+    openkodo_model: str = "deepseek-v4.1-flash-1214"
 
     #: When a run goes to the reserve.
     #:
@@ -801,9 +822,31 @@ class Settings(BaseSettings):
         return bool(self.deepseek_api_key and self.deepseek_api_key.get_secret_value().strip())
 
     def has_reserve_key(self) -> bool:
-        return bool(
-            self.opencode_go_api_key and self.opencode_go_api_key.get_secret_value().strip()
+        key = self.plan_key()
+        return bool(key and key.get_secret_value().strip())
+
+    def plan_key(self) -> SecretStr | None:
+        """The key of the subscription :data:`plan_provider` names."""
+        return (
+            self.openkodo_api_key if self.plan_provider == "openkodo" else self.opencode_go_api_key
         )
+
+    def plan_base_url(self) -> str:
+        """The OpenAI-style base URL of the subscription in use, without a trailing slash."""
+        url = (
+            self.openkodo_base_url
+            if self.plan_provider == "openkodo"
+            else self.opencode_go_base_url
+        )
+        return url.rstrip("/")
+
+    def plan_model(self) -> str:
+        """The model id every tier asks the subscription in use for."""
+        return self.openkodo_model if self.plan_provider == "openkodo" else self.opencode_go_model
+
+    def plan_name(self) -> str:
+        """The subscription in use, as a person reads it in a log or an error."""
+        return PLAN_NAMES[self.plan_provider]
 
     def llm_workers(self, provider: str | None = None) -> int:
         """Calls to keep in flight for the provider that will actually answer.

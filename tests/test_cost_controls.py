@@ -532,13 +532,13 @@ def test_a_night_is_one_day_until_noon():
 
 
 def test_the_loop_reads_gos_windows_and_falls_back_on_the_ledgers(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(spend, "read_go_usage", lambda: _go())
+    monkeypatch.setattr(spend, "read_plan_usage", lambda: _go())
     assert spend.main(["allowance", str(tmp_path)]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == f"{spend.go_allowance(_go(), [], now=dt.datetime.now(dt.UTC)):.2f}"
     assert "from Go: month 31%, week 25%" in out.err
 
-    monkeypatch.setattr(spend, "read_go_usage", lambda: None)
+    monkeypatch.setattr(spend, "read_plan_usage", lambda: None)
     assert spend.main(["allowance", str(tmp_path)]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == f"{spend.monthly_budget() / 30:.2f}"
@@ -548,6 +548,79 @@ def test_the_loop_reads_gos_windows_and_falls_back_on_the_ledgers(tmp_path, caps
 def test_without_a_go_key_nothing_is_asked():
     keyless = Settings(_env_file=None, opencode_go_api_key=None)
     assert spend.read_go_usage(keyless) is None
+    kodo = Settings(_env_file=None, plan_provider="openkodo", openkodo_api_key=None)
+    assert spend.read_plan_usage(kodo) is None
+
+
+# OpenKodo's meter, as read on 2026-12-15 (one probe call already on it): a $120
+# month, $30 a week, $20 a five hours.
+KODO_REPLY = {
+    "api_version": 1,
+    "plan": "Go",
+    "credits_included_micros": 120_000_000,
+    "credits_per_week_micros": 30_000_000,
+    "credits_per_5h_micros": 20_000_000,
+    "plan_used_pct": 0,
+    "window_7d_used_pct": 0,
+    "window_5h_used_pct": 0,
+    "period_end": "2027-01-14T12:43:09.484065Z",
+    "resets_7d_at": "2026-12-22T12:43:09.484065Z",
+    "resets_5h_at": "2026-12-15T17:43:09.484065Z",
+}
+
+
+def test_openkodos_meter_is_read_with_its_own_plan_sizes():
+    usage = spend.parse_kodo_usage(KODO_REPLY)
+    assert usage.name == "OpenKodo"
+    assert usage.plan_usd == 120
+    assert usage.weekly_share == pytest.approx(0.25)
+    assert usage.rolling_share == pytest.approx(1 / 6)
+    assert usage.weekly.resets_at == dt.datetime(2026, 12, 22, 12, 43, 9, 484065, tzinfo=dt.UTC)
+    for body in ({"credits_included_micros": 0}, {"error": "unauthorized"}, "<html>", None):
+        assert spend.parse_kodo_usage(body) is None
+
+
+def test_openkodos_week_holds_a_night_to_a_seventh_of_its_thirty_dollars():
+    """A fresh plan, on its first night: the tracker has OpenKodo to itself, so 95% of
+    the $120 month over the 31 nights to its reset (¥26.11; ¥26.98 over a whole 30),
+    which is under 95% of the $30 week over the 8 to its own (¥25.30 a night only on
+    the first, short week's arithmetic) -- the smaller wins. Once the week is nearly
+    full, the week decides."""
+    usage = spend.parse_kodo_usage(KODO_REPLY, models=spend.OPENKODO_MODELS)
+    first_night = dt.datetime(2026, 12, 15, 13, 0, tzinfo=dt.UTC)  # 21:00 Beijing
+    tonight = spend.go_allowance(usage, [], now=first_night)
+    month = 0.95 * 120 * spend.CNY_PER_USD / 31
+    week = 0.95 * 30 * spend.CNY_PER_USD / 8
+    assert tonight == pytest.approx(min(month, week), abs=0.05)
+
+    week_full = spend.parse_kodo_usage({**KODO_REPLY, "window_7d_used_pct": 90})
+    held = spend.go_allowance(week_full, [], now=first_night)
+    assert held == pytest.approx((95 - 90) * 0.25 / 8 / 100 * 120 * spend.CNY_PER_USD, abs=0.05)
+
+
+def test_what_was_spent_on_go_is_not_charged_to_openkodos_month():
+    """Switched on 12-15: the nights before ran on Go, and their ledgers are still in
+    the directory the loop reads."""
+    usage = spend.parse_kodo_usage(KODO_REPLY, models=spend.OPENKODO_MODELS)
+    first_night = dt.datetime(2026, 12, 15, 13, 0, tzinfo=dt.UTC)
+    # 13:00 in Beijing on 12-15: the same day, and inside OpenKodo's month.
+    on_go = spend.parse(_night(dt.datetime(2026, 12, 15, 5, 0, tzinfo=dt.UTC), 10.0))
+    assert on_go.model == "deepseek-v4.1-flash"
+    assert spend.go_allowance(usage, [on_go], now=first_night) == spend.go_allowance(
+        usage, [], now=first_night
+    )
+    on_kodo = spend.Call(**{**on_go.__dict__, "model": "deepseek-v4.1-flash-1214"})
+    assert spend.go_allowance(usage, [on_kodo], now=first_night) < spend.go_allowance(
+        usage, [], now=first_night
+    )
+
+
+def test_openkodos_flash_is_priced_like_gos():
+    """Measured 2026-12-15: 6,905 cached + 581 uncached in, 3,636 out, off-peak, and
+    OpenKodo deducted 2,289 micro-dollars -- Go's table to the micro-dollar."""
+    assert spend.PRICES["deepseek-v4.1-flash-1214"] == spend.PRICES["deepseek-v4.1-flash"]
+    usd = (6905 * 0.003 + 581 * 0.15 + 3636 * 0.60) / 1e6
+    assert usd == pytest.approx(0.002289, abs=1e-6)
 
 
 # --- the ceiling a pass asks about mid-run --------------------------------------

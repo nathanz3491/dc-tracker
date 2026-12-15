@@ -12,6 +12,19 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **Model calls can go to OpenKodo instead of OpenCode Go, switched with
+  `tracker provider`.** OpenCode Go moved its DeepSeek flash model to a new build on
+  2026-12-15 without changing its name, so the night's model can change under it
+  unannounced. OpenKodo serves the same model with the build in its name
+  (`deepseek-v4.1-flash-1214`) at the same price, and answered twice as fast on a
+  real article that evening. `tracker provider openkodo` (or `opencode`) rewrites one
+  line of `.env` and refuses a plan with no key; bare `tracker provider` shows which
+  is in use and how full it is. The nightly budget reads OpenKodo's own meter and
+  plan sizes, plans to 95% of its month because nothing else uses that plan (about
+  ¥27 a night), and counts only the calls OpenKodo answered, so the spend on Go
+  before the switch is not charged to it. (`tracker/cli/provider.py`,
+  `Settings.plan_provider`, `tracker.spend.read_plan_usage`, `parse_kodo_usage`)
+
 - **Admins can switch sign-up approval from the admin page.** A switch at the top
   of Accounts does what `tracker users approval on|off` does, so changing it no
   longer needs a terminal on the host. Switching off with people waiting asks

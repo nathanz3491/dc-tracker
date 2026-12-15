@@ -54,6 +54,12 @@ cannot be read it falls back on :func:`allowance`, over every ledger in its dire
 so a dear night is paid back by the next ones. The ledgers price calls the way Go
 does: on 2026-10-31 they held $10.04 for the week Go reported at 25% of $40.
 
+**On OpenKodo** (`Settings.plan_provider`, since 2026-12-15) the same arithmetic reads
+OpenKodo's meter (:func:`read_plan_usage`), whose month, week and five hours are
+sized in its reply rather than here, and counts only the ledger lines OpenKodo's
+models answered, so what the tracker spent on Go before the switch is not charged
+to the new plan.
+
 **Mid-run.** Every paid pass asks :func:`ceiling_reached` before each item, against
 `TRACKER_SPEND_CEILING_CNY` (and `TRACKER_SPEND_CEILING_TOKENS`), so a pass that
 starts under the ceiling stops near it instead of spending its whole batch past it.
@@ -86,6 +92,10 @@ PRICES: Final[dict[str, tuple[float, float, float]]] = {
     "deepseek-flash": _FLASH,
     "deepseek-v4-flash": _FLASH,
     "deepseek-v4.1-flash": _FLASH,
+    # OpenKodo's ids name the DeepSeek build. It meters at DeepSeek's list price,
+    # which matched Go's to the micro-dollar on a read of 2026-12-15 ($0.002289).
+    "deepseek-v4.1-flash-1214": _FLASH,
+    "deepseek-v4.1-flash-1017": _FLASH,
     "deepseek-v4-pro": (0.022 * CNY_PER_USD, 0.66 * CNY_PER_USD, 1.98 * CNY_PER_USD),
 }
 
@@ -198,13 +208,40 @@ class GoWindow:
     resets_at: dt.datetime
 
 
+#: The tracker's share of OpenKodo's month. Nothing else runs on that plan (the user,
+#: 2026-12-15), so it plans to the same 95% the account ceiling allows: a $120 month
+#: is about ¥27 a night, under the $30 week's ¥28.9.
+OPENKODO_SHARE: Final = 0.95
+
+#: OpenKodo's DeepSeek model ids: the ledger lines its plan paid for, so its budget
+#: is not charged with what the tracker spent on OpenCode Go before the switch.
+OPENKODO_MODELS: Final = frozenset(
+    {"deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-economy"}
+)
+
+
 @dataclass(frozen=True)
 class GoUsage:
-    """The Go account's windows, as OpenCode's usage endpoint reports them."""
+    """A subscription's windows, as its usage endpoint reports them.
+
+    Named for OpenCode Go, the first; OpenKodo's plan reads into the same shape
+    (:func:`parse_kodo_usage`) with its own dollars and window sizes.
+    """
 
     monthly: GoWindow
     weekly: GoWindow | None = None
     rolling: GoWindow | None = None
+    #: The month in dollars, and the week and the five hours as shares of it.
+    plan_usd: float = GO_MONTHLY_USD
+    weekly_share: float = GO_WEEKLY_SHARE
+    rolling_share: float = GO_ROLLING_SHARE
+    #: How much of the month the tracker may plan to spend: OpenCode Go is shared
+    #: with other work (:data:`TRACKER_SHARE`); OpenKodo is the tracker's alone.
+    share: float = TRACKER_SHARE
+    #: Who reported it, for the night's log.
+    name: str = "Go"
+    #: The ledger lines this plan paid for, by model id; None for every line.
+    models: frozenset[str] | None = None
 
 
 def parse_go_usage(body: Any) -> GoUsage | None:
@@ -255,6 +292,80 @@ def read_go_usage(settings: Any = None, *, timeout: float = 20.0) -> GoUsage | N
         return parse_go_usage(response.json())
     except Exception:  # a ceiling that cannot be read must never stop a night
         return None
+
+
+def parse_kodo_usage(body: Any, *, models: frozenset[str] | None = None) -> GoUsage | None:
+    """A :class:`GoUsage` from OpenKodo's `/api/plugin/usage` JSON, or None.
+
+    The shape, as read on 2026-12-15: percentages `plan_used_pct`,
+    `window_7d_used_pct` and `window_5h_used_pct`, their resets `period_end`,
+    `resets_7d_at` and `resets_5h_at`, and the plan's sizes in micro-dollars:
+    `credits_included_micros` for the month (120,000,000 on that account),
+    `credits_per_week_micros` (30,000,000) and `credits_per_5h_micros` (20,000,000).
+    The sizes are read rather than written here because they differ from the
+    pricing page's and from plan to plan.
+    """
+    try:
+        included = float(body["credits_included_micros"])
+        if included <= 0:
+            return None
+
+        def window(percent: str, resets: str) -> GoWindow:
+            when = dt.datetime.fromisoformat(str(body[resets]).replace("Z", "+00:00"))
+            return GoWindow(float(body[percent]), when)
+
+        return GoUsage(
+            monthly=window("plan_used_pct", "period_end"),
+            weekly=window("window_7d_used_pct", "resets_7d_at"),
+            rolling=window("window_5h_used_pct", "resets_5h_at"),
+            plan_usd=included / 1e6,
+            weekly_share=float(body["credits_per_week_micros"]) / included,
+            rolling_share=float(body["credits_per_5h_micros"]) / included,
+            share=OPENKODO_SHARE,
+            name="OpenKodo",
+            models=models,
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def read_kodo_usage(settings: Any = None, *, timeout: float = 20.0) -> GoUsage | None:
+    """OpenKodo's windows from `/api/plugin/usage` beside its API, or None.
+
+    Counts what the account spent, as Go's does. None without a key or on any
+    failure, and the caller falls back on the ledgers.
+    """
+    try:
+        import httpx
+
+        from tracker.config import get_settings
+
+        settings = settings or get_settings()
+        key = settings.openkodo_api_key
+        secret = key.get_secret_value().strip() if key else ""
+        if not secret:
+            return None
+        root = settings.openkodo_base_url.rstrip("/").removesuffix("/v1")
+        response = httpx.get(
+            root + "/api/plugin/usage",
+            headers={"Authorization": f"Bearer {secret}"},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        models = OPENKODO_MODELS | {settings.openkodo_model}
+        return parse_kodo_usage(response.json(), models=frozenset(models))
+    except Exception:  # a ceiling that cannot be read must never stop a night
+        return None
+
+
+def read_plan_usage(settings: Any = None) -> GoUsage | None:
+    """The windows of whichever subscription `Settings.plan_provider` names, or None."""
+    from tracker.config import get_settings
+
+    settings = settings or get_settings()
+    if settings.plan_provider == "openkodo":
+        return read_kodo_usage(settings)
+    return read_go_usage(settings)
 
 
 def cycle_start(resets_at: dt.datetime) -> dt.datetime:
@@ -318,11 +429,11 @@ def day_allowance(usage: GoUsage, calls: Iterable[Call], *, now: dt.datetime) ->
     day's limit is worked out with today's spend added back to every room, which is
     the reading Go would have given at noon, and today's runs share it.
     """
-    plan = GO_MONTHLY_USD * CNY_PER_USD
+    plan = usage.plan_usd * CNY_PER_USD
     if now.tzinfo is None:
         now = now.replace(tzinfo=dt.UTC)
     began = day_start(now)
-    calls = list(calls)
+    calls = [c for c in calls if usage.models is None or c.model in usage.models]
 
     def nights(until: dt.datetime) -> int:
         return max(1, math.ceil((until - began).total_seconds() / 86400))
@@ -333,18 +444,18 @@ def day_allowance(usage: GoUsage, calls: Iterable[Call], *, now: dt.datetime) ->
     today = spent_since(began) / plan * 100  # in percent of the month, like the rooms
     month = usage.monthly
     mine = spent_since(cycle_start(month.resets_at)) / plan * 100
-    tracker_room = max(0.0, TRACKER_SHARE * 100 - mine) + today
+    tracker_room = max(0.0, usage.share * 100 - mine) + today
     account_room = max(0.0, ACCOUNT_CEILING * 100 - month.percent) + today
     percent = min(tracker_room, account_room) / nights(month.resets_at)
     if usage.weekly is not None:
-        week_room = max(0.0, ACCOUNT_CEILING * 100 - usage.weekly.percent) * GO_WEEKLY_SHARE
+        week_room = max(0.0, ACCOUNT_CEILING * 100 - usage.weekly.percent) * usage.weekly_share
         percent = min(percent, (week_room + today) / nights(usage.weekly.resets_at))
     day = max(0.0, min(NIGHT_MAX_CNY, percent / 100 * plan))
     spent = today / 100 * plan
     left = max(0.0, day - spent)
     if usage.rolling is not None:
         # Go's five hours is a live limit, not a share of the day: it caps what is left.
-        rolling_room = max(0.0, ACCOUNT_CEILING * 100 - usage.rolling.percent) * GO_ROLLING_SHARE
+        rolling_room = max(0.0, ACCOUNT_CEILING * 100 - usage.rolling.percent) * usage.rolling_share
         left = min(left, rolling_room / 100 * plan)
     return DayAllowance(today=day, spent=spent, tonight=left)
 
@@ -662,19 +773,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     if args[0] == "allowance":
-        # From Go's own windows when they can be read, else from the ledgers alone.
-        # The why goes to stderr, which `overnight.sh` appends to the night's log.
+        # From the subscription's own windows when they can be read, else from the
+        # ledgers alone. The why goes to stderr, which `overnight.sh` appends to the
+        # night's log.
         now, calls = dt.datetime.now(dt.UTC), read_all(args[1])
-        usage = read_go_usage()
+        usage = read_plan_usage()
         if usage is None:
             tonight = allowance(calls, now=now)
-            why = "from the ledgers (Go's usage could not be read)"
+            why = "from the ledgers (the plan's usage could not be read)"
         else:
             day = day_allowance(usage, calls, now=now)
             tonight = day.tonight
             week = f", week {usage.weekly.percent:g}%" if usage.weekly else ""
             why = (
-                f"from Go: month {usage.monthly.percent:g}%{week}, resets "
+                f"from {usage.name}: month {usage.monthly.percent:g}%{week}, resets "
                 f"{usage.monthly.resets_at:%Y-%m-%d}; today's limit CNY {day.today:.2f}, "
                 f"CNY {day.spent:.2f} already spent today"
             )

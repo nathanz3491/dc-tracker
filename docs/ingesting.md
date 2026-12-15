@@ -56,6 +56,32 @@ on DeepSeek as before. Each new command asks again, so topping up takes effect b
 itself, with no setting to flip back. `TRACKER_RESERVE_WHEN=empty` restores the
 oldest rule, DeepSeek until a 402.
 
+### OpenCode Go or OpenKodo
+
+```
+TRACKER_OPENKODO_API_KEY=ok_live_…
+tracker provider openkodo     # or: tracker provider opencode
+tracker provider              # which one, its model, how full its windows are
+```
+
+The reserve can be either of two subscriptions to the same DeepSeek model:
+OpenCode Go, or OpenKodo's Go plan. Both take the same OpenAI-style request and
+meter it at DeepSeek's own price, so a switch changes only the address, the key, the
+model id and the usage meter the nightly budget reads. `tracker provider` makes it by
+rewriting the one `TRACKER_PLAN_PROVIDER` line of `.env`, and refuses a subscription
+with no key there; a command already running keeps the one it started with.
+`TRACKER_PLAN_PROVIDER=openkodo` in the environment switches a single run.
+
+OpenKodo was added on 2026-12-15, the day OpenCode Go moved its `deepseek-v4.1-flash`
+to DeepSeek's 1214 build under an unchanged name. OpenKodo's ids name the build
+(`deepseek-v4.1-flash-1214`, `TRACKER_OPENKODO_MODEL`), so a new build is a change to
+that line rather than something that happens to the night unannounced. On one real
+article the same day it found the same rules as Go, at 183 tokens a second against
+Go's 76, and charged $0.002289 -- Go's price table to the micro-dollar, so the spend
+ledger prices both alike. The tracker has OpenKodo's plan to itself and plans to 95%
+of its $120 month (`tracker.spend.OPENKODO_SHARE`); its week is $30 and its five
+hours $20, read from the plan's own usage reply rather than written here.
+
 The peak-hours guard below holds a run on the reserve as well: OpenCode Go doubles
 its price in the same hours (its pricing page, checked 2026-10-18). Until then a run
 the reserve would answer was let through.

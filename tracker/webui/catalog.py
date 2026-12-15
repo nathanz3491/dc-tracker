@@ -114,6 +114,9 @@ BLOCKED: dict[str, str] = {
     # somebody at a terminal, not a button on the page.
     "cloudflare": "run it from a terminal — publishing this page is not a click",
     "version": "shown in the header",
+    # It rewrites a line of the host's `.env` that decides where every model call
+    # of the nightly loop goes, and which account pays.
+    "provider": "switching the model subscription is for somebody at a terminal on the host",
     # Breaking a writer's lock is a decision about a process on the host, made by
     # somebody who can see it: from a page it would be a button that makes two writers.
     # It rewrites stored values across the database: a decision for somebody at a

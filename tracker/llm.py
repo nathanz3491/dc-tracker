@@ -108,11 +108,15 @@ _ON_RESERVE = threading.Event()
 #: which always carries them. Per process, like :data:`_ON_RESERVE`.
 _STREAM_OFF = threading.Event()
 
-#: Why a model call refused with no OpenCode Go key, under `reserve_when = always`.
+#: The `.env` line holding each subscription's key (`Settings.plan_provider`).
+PLAN_KEY_VARS = {"opencode": "TRACKER_OPENCODE_GO_API_KEY", "openkodo": "TRACKER_OPENKODO_API_KEY"}
+
+#: Why a model call refused with no subscription key, under `reserve_when = always`.
 GO_ONLY_HELP = (
-    "Model calls go to OpenCode Go only (TRACKER_RESERVE_WHEN=always, the default), "
-    "and no TRACKER_OPENCODE_GO_API_KEY is set. DeepSeek's own key is kept for its "
-    "Fetch tool, so its balance is not spent on a model call. Set the Go key, or "
+    "Model calls go to the subscription only (TRACKER_RESERVE_WHEN=always, the "
+    "default), and the one in use ({name}, `tracker provider`) has no key: set "
+    "{var}. DeepSeek's own key is kept for its Fetch tool, so its balance is not "
+    "spent on a model call. Set the key, switch with `tracker provider`, or set "
     "TRACKER_RESERVE_WHEN=low_balance to let model calls use DeepSeek directly."
 )
 
@@ -450,7 +454,8 @@ def check_peak(settings: Settings, *, now: Any = None) -> None:
     when = now or dt.datetime.now(dt.UTC)
     if not spend.is_peak(when):
         return
-    # The reserve is no way round it: OpenCode Go doubles in the same hours. Until
+    # The reserve is no way round it: OpenCode Go and OpenKodo double in the same
+    # hours, both billing at DeepSeek's own rates. Until
     # 2026-10-18 a run the reserve would answer was let through, on the belief that
     # Go did not, and since October every night has gone to Go.
     resume = spend.next_off_peak(when).strftime("%H:%M")
@@ -458,13 +463,14 @@ def check_peak(settings: Settings, *, now: Any = None) -> None:
         if not _PEAK_WARNED.is_set():
             _PEAK_WARNED.set()
             log.warning(
-                "peak hours: every DeepSeek call, direct or through OpenCode Go, costs "
+                "peak hours: every DeepSeek call, direct or through %s, costs "
                 "double until %s Beijing",
+                settings.plan_name(),
                 resume,
             )
         return
     raise PeakHours(
-        f"DeepSeek, direct or through OpenCode Go, bills double until {resume} Beijing "
+        f"DeepSeek, direct or through {settings.plan_name()}, bills double until {resume} Beijing "
         "time (peak is 09-12 and 14-18, "
         "Monday to Friday), so this command will not start paying now. Run it after "
         f"{resume}, or prefix it with TRACKER_PEAK_GUARD=off to pay the peak rate "
@@ -538,11 +544,12 @@ def _decide_route(settings: Settings) -> None:
     if available and amount >= settings.deepseek_min_balance:
         return
     log.warning(
-        "DeepSeek's balance is %.2f (floor %.2f)%s; this run uses OpenCode Go (%s) from the start",
+        "DeepSeek's balance is %.2f (floor %.2f)%s; this run uses %s (%s) from the start",
         amount,
         settings.deepseek_min_balance,
         "" if available else ", and DeepSeek says it is not available",
-        settings.opencode_go_model,
+        settings.plan_name(),
+        settings.plan_model(),
     )
     _ON_RESERVE.set()
 
@@ -1256,24 +1263,31 @@ class DeepSeekExtractor:
 
     @property
     def provider(self) -> str:
-        return "opencode-go (reserve)" if self.on_reserve else "deepseek"
+        if not self.on_reserve:
+            return "deepseek"
+        name = "opencode-go" if self.settings.plan_provider == "opencode" else "openkodo"
+        return f"{name} (reserve)"
 
     def _route(self, payload: dict[str, Any]) -> tuple[str, dict[str, str], dict[str, Any]]:
         """`(endpoint, headers, body)` for whichever provider answers now."""
         if self.settings.reserve_when == "always" and not self.settings.has_reserve_key():
             # Since 2026-10-19 DeepSeek's own balance pays for its Fetch tool only.
-            raise LLMUnavailable(GO_ONLY_HELP)
+            raise LLMUnavailable(
+                GO_ONLY_HELP.format(
+                    name=self.settings.plan_name(),
+                    var=PLAN_KEY_VARS[self.settings.plan_provider],
+                )
+            )
         choose_route(self.settings)
         if self.on_reserve:
             from tracker import __version__
 
-            url = self.settings.opencode_go_base_url.rstrip("/") + "/chat/completions"
-            key = self.settings.opencode_go_api_key
-            payload = {**payload, "model": self.settings.opencode_go_model}
-            extra = {
-                "x-opencode-session": _RESERVE_SESSION,
-                "User-Agent": f"dc-tracker/{__version__}",
-            }
+            url = self.settings.plan_base_url() + "/chat/completions"
+            key = self.settings.plan_key()
+            payload = {**payload, "model": self.settings.plan_model()}
+            extra = {"User-Agent": f"dc-tracker/{__version__}"}
+            if self.settings.plan_provider == "opencode":
+                extra["x-opencode-session"] = _RESERVE_SESSION
         else:
             url, key, extra = self.endpoint, self.settings.deepseek_api_key, {}
         headers = {
@@ -1293,8 +1307,9 @@ class DeepSeekExtractor:
             raise LLMError(f"{RESERVE_HELP}\n{response.text[:300]}")
         if not _ON_RESERVE.is_set():
             log.warning(
-                "DeepSeek's balance is empty; this run continues on OpenCode Go (%s)",
-                self.settings.opencode_go_model,
+                "DeepSeek's balance is empty; this run continues on %s (%s)",
+                self.settings.plan_name(),
+                self.settings.plan_model(),
             )
         _ON_RESERVE.set()
 
@@ -1302,8 +1317,8 @@ class DeepSeekExtractor:
         """The exception for a non-retryable error status, named for who sent it."""
         if response.status_code == 401 and self.on_reserve:
             return LLMUnavailable(
-                "OpenCode Go rejected the reserve key (HTTP 401). Check "
-                "TRACKER_OPENCODE_GO_API_KEY; keys are issued at opencode.ai."
+                f"{self.settings.plan_name()} rejected the reserve key (HTTP 401). Check "
+                f"{PLAN_KEY_VARS[self.settings.plan_provider]} in .env."
             )
         if response.status_code == 401:
             return MissingApiKey(
@@ -1314,7 +1329,7 @@ class DeepSeekExtractor:
                 "providers issue their own keys and neither accepts the "
                 "other's.\n\n" + KEY_HELP
             )
-        who = "OpenCode Go" if self.on_reserve else "DeepSeek"
+        who = self.settings.plan_name() if self.on_reserve else "DeepSeek"
         return LLMError(f"{who} returned HTTP {response.status_code}: {response.text[:500]}")
 
     def complete(self, *, system: str, user: str, max_tokens: int | None = None) -> LLMReply:
@@ -1650,7 +1665,7 @@ class DeepSeekExtractor:
         answer, thinking = split_thinking(reply.text)
         return {
             "provider": self.provider,
-            "base_url": self.settings.opencode_go_base_url if self.on_reserve else self.base_url,
+            "base_url": self.settings.plan_base_url() if self.on_reserve else self.base_url,
             "model": reply.model,
             "latency_s": round(time.monotonic() - started, 2),
             "reply": (answer or "(empty)")[:80],
