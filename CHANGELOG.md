@@ -12,6 +12,12 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
+  and ceiling get a line in dollars under the Money meter, and each round's cost and
+  each night's spend carry the dollar figure beside the yuan, so the view can be read
+  against the providers' own usage pages, which bill in dollars, without dividing by
+  7.1. (`tracker/loopstatus.py`)
+
 - **Model calls can go to OpenKodo instead of OpenCode Go, switched with
   `tracker provider`.** OpenCode Go moved its DeepSeek flash model to a new build on
   2026-12-15 without changing its name, so the night's model can change under it

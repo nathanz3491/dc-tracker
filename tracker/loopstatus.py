@@ -465,6 +465,11 @@ def duration(delta: dt.timedelta | None) -> str:
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
+def _money(cny: float) -> str:
+    """Yuan, then the same in dollars: the ledger prices in yuan, the plans bill in dollars."""
+    return f"¥{cny:.2f} (${cny / spend.CNY_PER_USD:.2f})"
+
+
 def _millions(n: int) -> str:
     return f"{n / 1e6:.1f}M" if n >= 100_000 else f"{n:,}"
 
@@ -649,6 +654,13 @@ class _Page:
         if cny is not None:
             cap = f"¥{night.cny_cap:.2f}" if night.cny_cap else ""
             rows.append(self._meter("Money", cny, night.cny_cap, f"¥{cny:.2f}", cap))
+            # The same in dollars on a line of its own, under the figures: OpenCode Go
+            # and OpenKodo state their plans in dollars, and nobody should have to
+            # divide by 7.1 to compare this line with their pages.
+            usd = f"${cny / spend.CNY_PER_USD:.2f}"
+            if night.cny_cap:
+                usd += f" / ${night.cny_cap / spend.CNY_PER_USD:.2f}"
+            rows.append(self._row("", (" " * (BAR_W + 2) + usd, self.look.muted)))
         if state.tokens is not None:
             cap = _millions(night.tokens_cap) if night.tokens_cap else ""
             rows.append(
@@ -910,7 +922,7 @@ class _Page:
         final_cny = _spent(night, state)
         for i, rnd in enumerate(night.rounds):
             following = night.rounds[i + 1].cny_at_start if i + 1 < len(night.rounds) else final_cny
-            cost = f"¥{following - rnd.cny_at_start:.2f}" if following is not None else "-"
+            cost = _money(following - rnd.cny_at_start) if following is not None else "-"
             open_ = rnd.ended is None and state.running
             live = f"bold {look.success}"
             took = Text(
@@ -972,7 +984,7 @@ class _Page:
                 Text(r.kind, style=f"bold {look.foreground}"),
                 str(r.size) if r.size else "",
                 Text(r.origin, style=look.muted),
-                f"¥{r.cny:.2f}",
+                _money(r.cny),
                 f"{r.searches:,}" if r.searches else "",
                 duration(dt.timedelta(minutes=r.minutes)),
                 result,
@@ -1012,7 +1024,7 @@ class _Page:
             table.add_row(
                 Text.assemble((f"{mark} ", colour), f"{n.started:%a %m-%d}"),
                 took,
-                f"¥{cny:.2f}" if cny is not None else "-",
+                _money(cny) if cny is not None else "-",
                 share,
                 Text(why, style=colour if tonight or not n.complete else ""),
                 Text(

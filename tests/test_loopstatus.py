@@ -82,6 +82,8 @@ def test_render_a_running_night_shows_its_meters_phase_and_history():
     assert "● running · 6h 18m so far" in page
     assert "Phase     free · 9m · dates, geo" in page
     assert "¥11.25 / ¥45.00   25%" in page and "18.0M / 88.5M" in page
+    # The same money in dollars, under it: the plans bill in dollars.
+    assert "$1.58 / $6.34" in page
     assert "12 more" in page and "57 fewer" in page
     assert "Round 2 so far" in page
     assert "The last 2 nights" in page and "fixed point" in page and "still running" in page
