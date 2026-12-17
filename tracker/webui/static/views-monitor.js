@@ -288,8 +288,7 @@ export function MonitorView({ api, onOpen, onGoto, onOpenCompany, ListEditor, pr
     </div>`;
 
   return html`
-    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px",
-                                            maxWidth: 920 }}>
+    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px" }}>
       <${Heading} figure="fig. 01 — monitor" title="What you monitor">
         The companies and projects you follow, and every open obstacle on them that was
         reported in the last two months, with the milestone that would clear it. The morning
@@ -366,7 +365,7 @@ export function MonitorView({ api, onOpen, onGoto, onOpenCompany, ListEditor, pr
           <${EmptyState} variant="dashed" title="Nothing open at this level"
                          description=${q ? "Nothing matches that filter." : "None of your projects has an obstacle this severe."} />`}
 
-        <div style=${{ display: "grid", gap: 14 }}>
+        <div class="dc-flow">
           ${blocked.map((p) => html`<${ProjectCard} key=${p.project_id} project=${p} level=${level} onOpen=${onOpen} onOpenCompany=${onOpenCompany} onRules=${toRules} />`)}
         </div>
 
@@ -376,7 +375,7 @@ export function MonitorView({ api, onOpen, onGoto, onOpenCompany, ListEditor, pr
               ${showClear ? "Hide" : "Show"} ${clear.length} project${clear.length === 1 ? "" : "s"} with nothing open${level !== "all" ? " at this level" : ""}
             </button>
             ${showClear && html`
-              <div style=${{ display: "grid", gap: 14 }}>
+              <div class="dc-flow">
                 ${clear.map((p) => html`<${ProjectCard} key=${p.project_id} project=${p} level=${level} onOpen=${onOpen} onOpenCompany=${onOpenCompany} onRules=${toRules} />`)}
               </div>`}
           </div>`}
@@ -392,7 +391,7 @@ export function MonitorView({ api, onOpen, onGoto, onOpenCompany, ListEditor, pr
               town or grid region, or its size is unknown — worth checking.
             </p>
             ${!rules.length && html`<div class="dc-wf-meta">Nothing matches that filter.</div>`}
-            <div style=${{ display: "grid", gap: 14 }}>
+            <div class="dc-flow">
               ${restricting.map((r) => html`<${RuleCard} key=${r.condition_id} rule=${r} matches=${matches}
                                                          onOpen=${onOpen} onGoto=${onGoto} />`)}
             </div>
@@ -402,7 +401,7 @@ export function MonitorView({ api, onOpen, onGoto, onOpenCompany, ListEditor, pr
                 Rules that make building easier where these projects are — a tax exemption,
                 building allowed by right. Nothing to clear.
               </p>
-              <div style=${{ display: "grid", gap: 14 }}>
+              <div class="dc-flow">
                 ${easing.map((r) => html`<${RuleCard} key=${r.condition_id} rule=${r} matches=${matches}
                                                       onOpen=${onOpen} onGoto=${onGoto} />`)}
               </div>`}

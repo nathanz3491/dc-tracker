@@ -389,7 +389,7 @@ export function RulesView({ api, onOpen }) {
     </div>`;
 
   return html`
-    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px", maxWidth: 920 }}>
+    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px" }}>
       <${Heading} figure="fig. 01 — rules" title="Policies and laws we track">
         Each is a policy or law that affects many projects at once — a state's permit pause, a
         town's ban, a grid operator's rule — with the projects it affects. They are not counted
@@ -435,7 +435,7 @@ export function RulesView({ api, onOpen }) {
                          description=${state
                            ? "No rule held applies to this state or the grid region it is mostly in."
                            : "No rule for a state, county, town or grid region has been read yet."} />`}
-        <div style=${{ display: "grid", gap: 14 }}>
+        <div class="dc-flow">
           ${rules.map((r) => html`<${RuleCard} key=${r.id} rule=${r} api=${api} onOpen=${onOpen} />`)}
         </div>
         <${MoreBelow} shown=${rules.length} total=${totals.rules} busy=${!!busy.rules}
@@ -449,7 +449,7 @@ export function RulesView({ api, onOpen }) {
             one; a campus hears of them when an article about that campus does.
           </p>
           ${!market.length && html`<div class="dc-wf-meta">None is standing.</div>`}
-          <div style=${{ display: "grid", gap: 14 }}>
+          <div class="dc-flow">
             ${market.map((r) => html`<${RuleCard} key=${r.id} rule=${r} api=${api} onOpen=${onOpen} />`)}
           </div>
           <${MoreBelow} shown=${market.length} total=${totals.market} busy=${!!busy.market}

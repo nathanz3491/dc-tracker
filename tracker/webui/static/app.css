@@ -1527,6 +1527,14 @@ tr.dc-row--skel > .dc-cell { vertical-align: middle; }
 /* Summary tiles: the four numbers each page leads with. Buttons when they filter
    or navigate, so a tile you can act on looks like one and a keyboard reaches it. */
 .dc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+/* Card lists on Updates, Monitor and Rules. One column up to ~1100px of content,
+   then as many 540px-or-wider columns as fit, so a big screen is used rather than
+   left as an empty margin. align-items: start keeps a short card from stretching
+   to the height of a long neighbour. */
+.dc-flow {
+  display: grid; gap: 14px; align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr));
+}
 .dc-tile {
   display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--radius);
   background: var(--card); border: 1px solid var(--border); color: inherit; font: inherit;

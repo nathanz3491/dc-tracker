@@ -6423,8 +6423,7 @@ function UpdatesView({ data, onOpen, onGoto }) {
     </button>`;
 
   return html`
-    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px",
-                                            maxWidth: 920 }}>
+    <div class="dc-view dc-rise" style=${{ display: "grid", gap: 24, padding: "26px 26px 60px" }}>
       <${Eyebrow} figure="fig. 00 — updates" title="What changed on what you are watching">
         What moved on the companies and projects on your list, and whether it was good or
         bad. Only what was <em>reported</em> in the last two months counts — an old article
@@ -6518,8 +6517,10 @@ function UpdatesView({ data, onOpen, onGoto }) {
               ? html`Reached us after your email of ${whenLabel(lastEmail.at)}, and reported in the last two months. What is worth it goes in tomorrow's.`
               : "Nothing has been emailed to you yet, so this is what reached us in the last 24 hours."}
           <//>
-          ${fresh.map((s, i) => html`
-            <${SignalCard} key=${s.key || `${s.project_id}-${s.kind}-${s.label}-${i}`} signal=${s} onOpen=${onOpen} />`)}
+          ${!!fresh.length && html`<div class="dc-flow">
+            ${fresh.map((s, i) => html`
+              <${SignalCard} key=${s.key || `${s.project_id}-${s.kind}-${s.label}-${i}`} signal=${s} onOpen=${onOpen} />`)}
+          </div>`}
           ${!fresh.length && html`
             <div style=${{ fontSize: 13, color: "var(--muted-foreground)", padding: "4px 0 8px" }}>
               Nothing new since then${earlier.length ? " — the rest of the window is below" : ""}.
@@ -6543,8 +6544,10 @@ function UpdatesView({ data, onOpen, onGoto }) {
                   ${group.some((s) => s.emailed) ? ` · ${group.filter((s) => s.emailed).length} emailed` : ""}
                 </span>
               </div>
-              ${group.map((s, i) => html`
-                <${SignalCard} key=${s.key || `${key}-${i}`} signal=${s} onOpen=${onOpen} />`)}
+              <div class="dc-flow">
+                ${group.map((s, i) => html`
+                  <${SignalCard} key=${s.key || `${key}-${i}`} signal=${s} onOpen=${onOpen} />`)}
+              </div>
             </div>`)}
         </div>`}
 

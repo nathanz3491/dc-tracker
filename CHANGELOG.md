@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First working version. Nothing has been released yet, so everything below is the
 initial build of the v1 PRD.
 
+### Changed
+
+- **Updates, Monitor and Rules use the whole screen.** The three pages stopped at
+  920px wide, so a large monitor showed a narrow column with most of the window
+  empty. They now run to the edge, and their cards flow into two or more columns
+  once there is room for cards at least 540px wide; a laptop still gets one column.
+  (`tracker/webui/static/app.js`, `views-monitor.js`, `views-rules.js`, `app.css`)
+
 ### Added
 
 - **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
