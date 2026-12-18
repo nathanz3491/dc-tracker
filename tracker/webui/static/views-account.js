@@ -83,10 +83,11 @@ export function AccountView({ data, api }) {
   }
   return html`
     <div class="dc-view dc-rise" style=${{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)",
-                                            gap: 16, padding: "22px 26px 60px", maxWidth: 760 }}>
+                                            gap: 16, padding: "22px 26px 60px" }}>
       <${Heading} figure="your account" title=${account.name || account.email}>
         Signed in as ${account.email}.
       <//>
+      <div class="dc-flow">
       <${Card}>
         <div style=${pad}>
           <div style=${{ fontWeight: 600 }}>Change your password</div>
@@ -103,6 +104,7 @@ export function AccountView({ data, api }) {
         </div>
       <//>
       <${ApiKeys} api=${api} />
+      </div>
     </div>`;
 }
 

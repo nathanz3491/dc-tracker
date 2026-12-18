@@ -18,6 +18,10 @@ initial build of the v1 PRD.
   once there is room for cards at least 540px wide; a laptop still gets one column.
   (`tracker/webui/static/app.js`, `views-monitor.js`, `views-rules.js`, `app.css`)
 
+- **The Account page uses the whole screen too.** It stopped at 760px; its two
+  cards, the password and the API keys, now sit side by side when there is room.
+  (`tracker/webui/static/views-account.js`)
+
 ### Added
 
 - **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
