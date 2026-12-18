@@ -12,6 +12,29 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **A new campus needs a size, money figure or online date before it becomes a
+  row.** Rows complete enough to act on (T2) had fallen from 657 on 12-04 to 564,
+  while the table grew by 300. 151 of the 366 rows added since 12-03 were bare
+  announcements — a company and a town — and 1 of them had reached T2. Now an
+  automated read starts a row only when the article quotes, for that campus, its
+  megawatts, a dollar figure or when it comes online; an announcement date does not
+  count, since nearly every article has one. Articles about campuses already held
+  still land on them, and a campus added by hand is not held to it. The article
+  turned away is kept as a lead, and read onto the row the day another article
+  creates it, so its announcement date is not lost. Migration 0061 adds the lead
+  table, so this deploys after the night ends. (`tracker/upsert.py`,
+  `tracker/ingest/crawl.py`, `docs/workflows/sync.md`)
+
+- **The search agent looks for investment again, and still never sets it; two empty
+  looks read "No investment stated".** Since 11-11 it was not asked at all, so
+  nothing could mark investment as searched out: on 12-17, 928 of the 1,116 rows held
+  below T2 by an empty field were missing it, and the nightly T2 pass spent 60 of its
+  75 picks on rows it could ask nothing about. A figure it finds now sits on its
+  citation as evidence and sets nothing. After two looks the console shows the field
+  as "not stated", or as "found, unconfirmed" with the figure, when the agent found
+  one only it can vouch for. (`tracker/gapfill.py`, `tracker/webui/dataset.py`,
+  `docs/workflows/enrich.md`)
+
 - **Updates, Monitor and Rules use the whole screen.** The three pages stopped at
   920px wide, so a large monitor showed a narrow column with most of the window
   empty. They now run to the edge, and their cards flow into two or more columns

@@ -12,6 +12,7 @@ The shape is the mockup's, so the ported view code needs no translation layer.
 
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -77,15 +78,60 @@ def _nulls(project) -> dict[str, dict[str, Any]]:
 
     `gaps.for_project` already draws that line and nothing was reading it.
     """
-    from tracker.gaps import FILLED, for_project
+    from tracker.gaps import FILLED, MISSING, for_project, unpublished
     from tracker.vocab import TRACKED_FIELDS
 
+    searched_out = unpublished(project)
     out: dict[str, dict[str, Any]] = {}
     for state in for_project(project, TRACKED_FIELDS):
         if state.status == FILLED:
             continue
+        if state.status == MISSING and state.field in searched_out:
+            out[state.field] = _not_stated(project, state.field)
+            continue
         out[state.field] = {"status": state.status, "reason": state.reason}
     return out
+
+
+def _not_stated(project, field: str) -> dict[str, Any]:
+    """A field searched for twice and set by nothing: "not stated", or a figure seen.
+
+    The search agent may look for investment and never set it
+    (`gapfill.AGENT_WITHHELD`), so a searched-out investment is either one nobody
+    published or one only the agent found. The two read differently: the second is
+    a lead for a person, not an absence.
+    """
+    seen = sorted(
+        {
+            claims[field]
+            for source in project.sources
+            if (source.extractor or "").startswith("gapfill-agent")
+            and (claims := _claims_of(source)).get(field) is not None
+        }
+    )
+    if seen:
+        figures = ", ".join(f"${v / 1e9:,.1f}B" if v >= 1e9 else f"${v / 1e6:,.0f}M" for v in seen)
+        return {
+            "status": "unconfirmed_find",
+            "reason": f"Searched twice and not set. The search agent found {figures}, "
+            "which it may not set on its own; a person or the article reader has to "
+            "confirm it is this campus's cost.",
+        }
+    what = "investment" if field == "investment_usd" else field.replace("_", " ")
+    return {
+        "status": "not_stated",
+        "reason": f"No {what} stated. Searched for twice, and no source published one.",
+    }
+
+
+def _claims_of(source) -> dict[str, Any]:
+    raw = source.claims
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 #: What each refusal means to somebody looking at the chip, and what it asks of

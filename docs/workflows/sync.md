@@ -742,6 +742,24 @@ against all 721 production rows, the name rule named those five and nothing else
 real campus the same company later builds in the same town would be refused too,
 which is what `tracker exclude --lift <id>` is for; `--list` shows every excluded key.
 
+**A new row needs a size, a money figure or an online date, quoted.** Since
+2026-12-18 an automated read (`crawl.run(require_figure=True)`, the default) starts a
+row only when the article quotes, for that campus, its planned or built megawatts, a
+dollar figure, or when it comes online — a tranche's figure counts
+(`upsert.states_a_figure`). An announcement date does not: almost every article has
+one. On 12-17, 151 of the 366 rows added since 12-03 were bare announcements — a
+company and a town — and 1 of them had reached T2. Only an insert is refused: an
+article about a campus already held still lands on it. The summary counts these as
+"not created: no size, money or online date". A person adding a campus by hand
+(`tracker point`, `ingest manual`) is not held to it.
+
+**The article turned away is kept as a lead** (`project_lead`, migration 0061), under
+the identity the row would have had. When a later article creates that row, the run
+reads the kept articles onto it before it ends, `existing_only`, so the announcement
+date and the parties they named are not lost ("kept articles read onto new rows").
+Only an exact identity matches: a lead under a town is not read onto a row created
+under its county.
+
 **A write that would break a held relationship is refused, one record at a time.**
 Running never above planned, a campus's capacity lines adding up to it, what it
 delivers never above its total (`tracker/invariants.py`, the `held` kind) are
@@ -1111,6 +1129,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Extract and refresh | `tracker/ingest/crawl.py` — `run` (`origins=`), `stale_sources`, `unchanged_reads`, `record_url` (`origin=`), `_origin`, `failure_reason`, `MAX_REFRESH_BACKOFF`, `build_records(placeless=)`; `tracker/ingest/records.py` — `IngestReport.incomplete`, `IngestReport.not_a_data_center` |
 | A re-read replaces its citation; drops are listed | `tracker/upsert.py` — `upsert_record`, `reinstate` (by hand only); `tracker/losses.py` — `find`, `restore`; `tracker/ingest/crawl.py` — `still_states`; `tracker/overnight.py` — `Night.list_losses` |
 | A write that breaks a held relationship | `tracker/upsert.py` — `upsert_record` (end), `recompute_from_sources` (end, logs only); `tracker/invariants.py` — `enforce`, `HeldBroken`, `campus_breaks`, `HELD`; `tracker/ingest/crawl.py` — `run` (rolls back one record); `tracker/ingest/records.py` — `IngestReport.held_refused` |
+| A new row needs a figure | `tracker/upsert.py` — `upsert_record(require_figure=)` (`action="thin"`), `states_a_figure`, `FIGURE_FIELDS`, `remember_lead`, `waiting_leads`, `mark_leads_read`; `tracker/ingest/crawl.py` — `run(require_figure=)`, `_read_leads`; `tracker/ingest/records.py` — `IngestReport.thin_new`, `IngestReport.leads_read`; `tracker/migrations/0061_project_lead.sql` |
 | Not a data center | `tracker/upsert.py` — `upsert_record` (`action="excluded"`); `tracker/exclude.py` — `barred`, `not_a_data_center`, `excluded`, `exclude`, `keys_of`, `lift`; `tracker/cli/duplicates.py` — `exclude`; `tracker/migrations/0041_excluded_key.sql` |
 | The party gate | `tracker/ingest/crawl.py` — `_parties`, `_ROLE_MARKERS`, `_role_is_licensed` |
 | Identity arbiter | `tracker/upsert.py` — `upsert_record` (a route is remembered through `tracker/keys.py` — `remember`); `tracker/cli/ingest.py` — `_identity_arbiter`, `_report_arbiter`; `tracker/gatekeeper.py` — `same_site_arbiter`, `_warm_verdict`, `_cold_verdict`, `_rejection`, `_suspicion`, `_verdict_tools`, `RULES`, `MIN_CONFIDENCE`; `tracker/triage.py` — `CONTRADICTIONS`; `tracker/ingest/crawl.py` — `ExtractionContext` |

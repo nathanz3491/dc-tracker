@@ -435,7 +435,7 @@ def enrich() -> Canvas:
 
     agent = c.box(
         802, 706, 208, 104, "8 · agent pass",
-        ["a model picks its own searches", "for what the templates could not", "reach, and cites it; no investment.", "~77,000 tokens a row, so it is last"],
+        ["a model picks its own searches", "for what the templates could not", "reach, and cites it; investment it", "may look for, never set. ~77,000", "tokens a row, so it is last"],
         role="orange",
     )
     c.arrow([supersede.right(), (802, 758)])
@@ -553,7 +553,7 @@ def sync() -> Canvas:
     c.arrow([gate.right(56), (776, 690)], colour=TEAL)
     c.box(
         776, 748, 190, 100, "Not written",
-        ["not a data center: a fab, a factory", "or a plant by its name, or a row", "removed by tracker exclude; or a", "write that would break a held", "relationship — rolled back, re-read", "after the fix"],
+        ["no size, money or online date:", "kept as a lead; not a data center", "(fab, factory, plant, or excluded);", "a write that breaks a held", "relationship — rolled back, re-read", "after the fix"],
         role="red", title_size=11.5,
     )
     c.arrow([gate.right(72), (751, gate.right(72)[1]), (751, 786), (776, 786)], colour=RED)

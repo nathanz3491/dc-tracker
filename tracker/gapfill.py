@@ -61,14 +61,23 @@ FILLABLE_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-#: Fields the agent is not asked for and may not fill, though the harvest still is.
-#: Since 2026-11-11 `investment_usd`: against the verified answers every investment
-#: figure this path had set was wrong — 0 of 5 — each a real figure that was not
-#: the campus's data-center investment ("estimated to exceed $25 billion", "a
-#: pricetag between $70 billion to $90 billion" across all phases, a company's
-#: pledge to a state over twenty years), where the article reader's were 18 of 25
-#: right. Its earlier ones are kept out of the merge too (`upsert.WITHHELD`). It
-#: comes back once a check on what kind of number a sentence states applies here.
+#: Fields the agent looks for and may never set. `investment_usd` since 2026-11-11:
+#: against the verified answers every investment figure this path had set was wrong
+#: — 0 of 5 — each a real figure that was not the campus's data-center investment
+#: ("estimated to exceed $25 billion", "a pricetag between $70 billion to $90
+#: billion" across all phases, a company's pledge to a state over twenty years),
+#: where the article reader's were 18 of 25 right.
+#:
+#: From 2026-11-11 to 2026-12-18 it was not even asked, and that cost more than the
+#: mistakes: only this path records "looked, nothing published" (`tracker.attempts`),
+#: so investment could never be searched out, and on 2026-12-17 928 of the 1,116 rows
+#: held below T2 by an empty field were missing it. The T2 pass also kept choosing
+#: rows whose only gap it could not ask (60 of 75 picks asked nothing on 12-17).
+#:
+#: So it is asked again, and what it finds is kept as evidence on the citation and
+#: never set: `upsert.WITHHELD` keeps this path's investment claims out of the merge.
+#: Two looks that set nothing make the field searched out, which the console shows
+#: as "No investment stated", or as a found figure nobody has confirmed.
 AGENT_WITHHELD: frozenset[str] = frozenset({"investment_usd"})
 
 #: A quote shorter than this is not evidence. "250 MW" appears in every article
@@ -374,7 +383,7 @@ def apply_facts(
         quote = str(raw.get("quote") or "").strip()
         label = f"{name} from {url or '(no url)'}"
 
-        if name not in FILLABLE_FIELDS or name in AGENT_WITHHELD:
+        if name not in FILLABLE_FIELDS:
             refused.append(f"{label}: not a field this path may fill")
             continue
         if name not in gaps:
@@ -467,6 +476,11 @@ def apply_facts(
             refused.append(f"{url}: upsert refused it ({result.action})")
             continue
         for name in sorted(facts):
+            if name in AGENT_WITHHELD:
+                # On the citation as evidence, never the row's value: still a gap,
+                # and the attempt is recorded as one that set nothing.
+                refused.append(f"{name} = {facts[name][0]} ({url}): kept as evidence, not set")
+                continue
             stored.append(f"{name} = {facts[name][0]} ({url})")
             gaps.discard(name)
 
@@ -516,7 +530,7 @@ def question(project: Any, gaps: list[str] | None = None) -> Question | Filled:
         wanted = set(gaps)
     else:
         wanted = {f for f in FILLABLE_FIELDS if getattr(project, f, None) is None}
-    wanted &= FILLABLE_FIELDS - AGENT_WITHHELD
+    wanted &= FILLABLE_FIELDS
     if not wanted:
         return Filled(verdict="nothing", note="no fillable field is empty on this row")
 
@@ -657,7 +671,7 @@ def fill_rows(
     spent = {"tokens": 0, "called": 0}
 
     def askable(project: Any) -> list[str]:
-        empty = {f for f in FILLABLE_FIELDS - AGENT_WITHHELD if getattr(project, f, None) is None}
+        empty = {f for f in FILLABLE_FIELDS if getattr(project, f, None) is None}
         if only_fields is not None:
             empty &= set(only_fields)
         if t2_only:

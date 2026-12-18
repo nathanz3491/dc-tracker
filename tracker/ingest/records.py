@@ -301,6 +301,13 @@ class IngestReport:
     #: data-center word beside it. See `tracker.exclude`. Shown only when there are
     #: some.
     not_a_data_center: int = 0
+    #: New projects not created because the article quoted no size, money figure or
+    #: online date for them (`upsert.states_a_figure`): a company and a town alone.
+    #: Shown only when there are some.
+    thin_new: int = 0
+    #: Articles kept for such a campus (`ProjectLead`) and read onto its row once a
+    #: later article in this run created it. Shown only when there are some.
+    leads_read: int = 0
     #: Records refused because writing them would break a relationship the tracker
     #: guarantees (`invariants.HeldBroken`) — a bug to fix, never a fact. Rolled
     #: back one at a time and named in the log. Shown only when there are some.
@@ -358,6 +365,10 @@ class IngestReport:
             if self.not_a_data_center
             else []
         )
+        thin = (
+            [("not created: no size, money or online date", self.thin_new)] if self.thin_new else []
+        )
+        leads = [("kept articles read onto new rows", self.leads_read)] if self.leads_read else []
         broken = (
             [("refused: would break a held relationship", self.held_refused)]
             if self.held_refused
@@ -385,6 +396,8 @@ class IngestReport:
             ("not cached", self.skipped_uncached),
             *placeless,
             *other_kind,
+            *thin,
+            *leads,
             *broken,
             *foreign,
             *same,

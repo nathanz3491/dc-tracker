@@ -326,16 +326,25 @@ reach. Rows with nothing left to fill return before making a call. Refusals are
 printed as loudly as fills: a refusal is the evidence gate working, and a run that
 quietly dropped four facts of five should not look like one that stored all five.
 
-**The agent is not asked for investment, and the figures it set are left out of the
-merge** (`gapfill.AGENT_WITHHELD`, `upsert.WITHHELD`). Against the verified answers on
-2026-11-11 every investment figure it had set was wrong — 0 of 5, where the article
-reader's were 18 of 25 — each a real figure that was not the campus's data-center
-investment: "estimated to exceed $25 billion", a price "between $70 billion to $90
-billion" across all phases, a company's pledge to a state over twenty years. The
-harvest still looks for investment and the article reader still reads it; the
-agent's citations stay on the row as evidence. 38 stored figures rested on the agent
-alone when this went live. Its other figures now keep whether the sentence states a
-plan, a contract or a guess (`_fact_axes`), as the article reader's always have.
+**The agent looks for investment and never sets it** (`gapfill.AGENT_WITHHELD`,
+`upsert.WITHHELD`). Against the verified answers on 2026-11-11 every investment figure
+it had set was wrong — 0 of 5, where the article reader's were 18 of 25 — each a real
+figure that was not the campus's data-center investment: "estimated to exceed $25
+billion", a price "between $70 billion to $90 billion" across all phases, a company's
+pledge to a state over twenty years. From then until 2026-12-18 it was not asked at
+all, and that cost more than the mistakes: only the agent records "looked, nothing
+published", so investment could never be searched out. On 12-17, 928 of the 1,116 rows
+held below T2 by an empty field were missing it, and the T2 pass kept choosing rows
+whose only gap it could not ask — 60 of its 75 picks asked nothing.
+
+So it is asked again. A figure it finds goes onto its citation as evidence and sets
+nothing; the run prints it as "kept as evidence, not set", and the look counts as one
+that set nothing. Two such looks make the field searched out, which the console shows
+as **not stated** ("No investment stated. Searched for twice, and no source published
+one.") or, when the agent did find a figure, as **found, unconfirmed**, with the figure
+and what it needs: a person or the article reader to confirm it is the campus's cost.
+Its other figures keep whether the sentence states a plan, a contract or a guess
+(`_fact_axes`), as the article reader's always have.
 
 **The sentence has to state the value, as it does on the crawl path.** Until
 2026-12-04 this pass checked only that the quote was *published* — `agent.verbatim`
@@ -453,7 +462,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/llm.py` — `without_thinking` |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |
-| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts`, `_fact_axes`, `AGENT_WITHHELD`, `Filled.missed`, `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`; `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
+| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts`, `_fact_axes`, `AGENT_WITHHELD`, `Filled.missed`, `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |

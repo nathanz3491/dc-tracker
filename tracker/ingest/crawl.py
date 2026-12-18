@@ -56,7 +56,7 @@ from tracker.llm import (
     parse_json_object,
     without_thinking,
 )
-from tracker.models import IngestUrl, utcnow
+from tracker.models import IngestUrl, Project, utcnow
 from tracker.normalize import (
     NormalizationError,
     ParsedDate,
@@ -80,7 +80,7 @@ from tracker.normalize import (
 from tracker.parallel import map_ordered
 from tracker.prompts import Prompt, load_prompt
 from tracker.spend import CEILING_REACHED, ceiling_reached
-from tracker.upsert import upsert_record
+from tracker.upsert import mark_leads_read, upsert_record
 from tracker.vocab import (
     BASIS_FIELDS,
     BOUND_MARKERS,
@@ -4729,8 +4729,15 @@ def run(
     focus: str | None = None,
     origins: dict[str, str] | None = None,
     filing_dates: FilingDates | None = None,
+    require_figure: bool = True,
 ) -> IngestReport:
     """Fetch, extract and upsert a list of article URLs.
+
+    `require_figure` starts no new row from an article that quotes no size, money
+    figure or online date for it (`upsert.states_a_figure`), counted in
+    `report.thin_new` and named in the log. A campus the database already holds is
+    updated as ever; only the creation is held back, until an article sizes or dates
+    the campus.
 
     `origins` maps a URL to how it was found, for the queue's record of a URL it did
     not hold (:func:`record_url`).
@@ -4802,6 +4809,9 @@ def run(
 
     report = IngestReport()
     run_id = run_id or utcnow().strftime("%Y%m%dT%H%M%S")
+    #: url -> (dedup key, new row): articles kept as leads for a campus this run
+    #: created, to be read onto it once the run's own articles are done.
+    attach: dict[str, tuple[str, int]] = {}
 
     wanted = list(dict.fromkeys(urls))
 
@@ -5023,6 +5033,7 @@ def run(
                     arbiter=record_arbiter,
                     reading=reading,
                     read_dates=filed,
+                    require_figure=require_figure,
                 )
             except HeldBroken as exc:
                 # A bug, not a fact: the write would publish figures that break a
@@ -5049,6 +5060,17 @@ def run(
                     "refused a new project from %s: %s", result.url, record.project.get("name")
                 )
                 continue
+            if upsert.action == "thin":
+                # A company and a town and nothing else: a lead, not a record. Named
+                # like a refusal, so the list of campuses waiting for a figure can be
+                # read back from the log.
+                report.thin_new += 1
+                log.info(
+                    "no size, money or online date, not created, from %s: %s",
+                    result.url,
+                    record.project.get("name"),
+                )
+                continue
             if upsert.action == "excluded":
                 # A fab, a factory, a plant — or a row `tracker exclude` removed — that
                 # the article named beside the campuses it is about. Not a candidate:
@@ -5061,6 +5083,14 @@ def run(
                 )
                 continue
             report.bump(upsert.action)
+            if upsert.leads:
+                key = session.get(Project, upsert.project_id).dedup_key
+                for lead in upsert.leads:
+                    if lead == result.url:
+                        # This very article, read again and now sizing the campus.
+                        mark_leads_read(session, key, [lead], upsert.project_id)
+                    else:
+                        attach.setdefault(lead, (key, upsert.project_id))
             report.events += upsert.events_written
             report.risks += upsert.risks_written
             report.conflicts += len(upsert.conflicts)
@@ -5078,9 +5108,48 @@ def run(
             over[0],
             report.not_read_ceiling,
         )
+    if attach and not dry_run:
+        _read_leads(
+            session,
+            attach,
+            report,
+            prompt_name=prompt_name,
+            fetcher=fetcher,
+            escalate=escalate,
+            extractor=extractor,
+            settings=settings,
+            cache_dir=cache_dir,
+            policy=policy,
+            run_id=run_id,
+        )
     if dry_run:
         session.rollback()
     return report
+
+
+def _read_leads(
+    session: Session,
+    attach: dict[str, tuple[str, int]],
+    report: IngestReport,
+    **reading: Any,
+) -> None:
+    """Read the articles kept for a campus (`ProjectLead`) onto the row just made.
+
+    Each was turned away because it gave the campus no size, money figure or
+    online date (`upsert.states_a_figure`). Now that a later article has, the row
+    exists under the same key, and an `existing_only` read lands every record about
+    it there by its own key — the announcement date and the parties these articles
+    named — while starting nothing else.
+    """
+    lead_report = run(session, list(attach), force=True, existing_only=True, **reading)
+    for url, (key, project_id) in attach.items():
+        mark_leads_read(session, key, [url], project_id)
+    session.commit()
+    report.leads_read += len(attach)
+    report.llm_calls += lead_report.llm_calls
+    report.prompt_tokens += lead_report.prompt_tokens
+    report.completion_tokens += lead_report.completion_tokens
+    log.info("read %d kept article(s) onto the campuses this run created", len(attach))
 
 
 def _checkpoint(session: Session, dry_run: bool) -> None:

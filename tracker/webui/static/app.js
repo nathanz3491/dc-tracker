@@ -357,6 +357,10 @@ function quoteOf(p, key) {
     if (why?.status === "not_applicable" && why.reason) {
       return { text: `Not applicable — ${why.reason}`, exact: false };
     }
+    // Searched for twice and set by nothing: an answer, not a gap.
+    if ((why?.status === "not_stated" || why?.status === "unconfirmed_find") && why.reason) {
+      return { text: why.reason, exact: false };
+    }
     if (why?.reason) return { text: `${TIER_NOTE.missing}\n\n${why.reason}`, exact: false };
     return { text: TIER_NOTE.missing, exact: false };
   }
@@ -553,12 +557,16 @@ function Value({ project, field, text, extra, onQuote }) {
   const tier = tierOf(project, field);
   // An empty cell that is empty *correctly* reads differently from one that is
   // simply unknown.
-  const na = tier === "missing" && (project.nulls || {})[field]?.status === "not_applicable";
+  const nullStatus = tier === "missing" ? (project.nulls || {})[field]?.status : null;
+  const na = nullStatus === "not_applicable";
+  // "not stated": searched for twice, and nobody published it. A figure only the
+  // search agent found reads "unconfirmed" — it may look, never set.
+  const said = { not_stated: "not stated", unconfirmed_find: "found, unconfirmed" }[nullStatus];
   const axes = axesOf(project, field);
   // Two qualifiers that cost no space: the hedge the article used, and the
   // precision it gave a date to. Both make the cell *shorter* — "2024" instead
   // of "2024-01-01" — while claiming less.
-  let shown = text ?? fmt(field, project[field]);
+  let shown = text ?? (said || fmt(field, project[field]));
   if (axes && text == null) {
     const cut = DATE_PRECISION_FMT[axes.date_precision];
     if (cut && typeof shown === "string") shown = shown.slice(0, cut);
@@ -575,7 +583,7 @@ function Value({ project, field, text, extra, onQuote }) {
   const odd = ODD_BASIS[field] && ODD_BASIS[field][project[`${field}_basis`]];
 
   return html`
-    <span class=${`dc-v dc-v--${na ? "na" : tier}`} style=${extra}
+    <span class=${`dc-v dc-v--${na || said ? "na" : tier}`} style=${extra}
           onMouseEnter=${(e) => onQuote(e, project, field)}
           onMouseLeave=${() => onQuote(null, project, field, { hover: true })}
           onClick=${(e) => { e.stopPropagation(); onQuote(e, project, field, { sticky: true }); }}

@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from dataclasses import replace as _dataclass_replace
 from enum import Enum
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -48,7 +48,7 @@ from tracker.dedup import (
 )
 from tracker.dedup import company_key as _party_key
 from tracker.ingest.records import IngestRecord
-from tracker.models import Event, Project, ProjectAlias, Risk, Source, utcnow
+from tracker.models import Event, Project, ProjectAlias, ProjectLead, Risk, Source, utcnow
 from tracker.normalize import url_identity
 from tracker.pairs import is_parked
 from tracker.vocab import (
@@ -250,14 +250,53 @@ def unsupported(name: str, *, confirmed: bool, placeholder: bool = False) -> boo
 _PHASE_RANK = {name: i for i, name in enumerate(PHASE_PROGRESSION)}
 
 
+#: What a NEW row needs besides a company and a place, when the caller asks for it
+#: (`upsert_record(require_figure=True)`): one of these, quoted. A size, money, or
+#: the date it comes online — not `first_announced`, which any announcement has.
+#:
+#: Measured 2026-12-17: 151 of the 366 rows added since 12-03 were bare
+#: announcements, and 1 of them reached T2. A row that names a company and a town
+#: and nothing else is a lead, not a record; the article stays read, and the first
+#: article that gives the campus a size or a date creates it.
+FIGURE_FIELDS: Final[tuple[str, ...]] = (
+    "mw_planned",
+    "mw_built",
+    "investment_usd",
+    "expected_online",
+)
+
+
+def states_a_figure(rec: IngestRecord) -> bool:
+    """Whether some citation of `rec` quotes a size, a money figure or an online date.
+
+    Only confirmed claims count: a figure the gate could not quote, or refused as
+    another kind of money (`unconfirmed`), is not what makes a campus real. A
+    tranche counts too — "a 100 MW first phase" sizes the campus as well as a
+    campus-wide figure does.
+    """
+    for source in rec.sources:
+        confirmed = source.confirmed_claims()
+        if any(confirmed.get(name) is not None for name in FIGURE_FIELDS):
+            return True
+        for block in source.blocks:
+            for name in ("mw", "investment_usd", "expected_online"):
+                if getattr(block, name) is not None and name not in block.unconfirmed:
+                    return True
+    return False
+
+
 @dataclass
 class UpsertResult:
     project_id: int
-    action: str  # "insert" | "update" | "unchanged" | "refused" | "excluded"
+    #: "insert" | "update" | "unchanged" | "refused" | "excluded" | "thin"
+    action: str
     conflicts: list[str] = dc_field(default_factory=list)
     duplicate_of: int | None = None
     events_written: int = 0
     risks_written: int = 0
+    #: On an insert: articles turned away earlier for this campus (`ProjectLead`),
+    #: for the caller to read onto the new row.
+    leads: list[str] = dc_field(default_factory=list)
 
 
 def derive_fields(claims: dict[str, Any]) -> str | None:
@@ -1977,10 +2016,18 @@ def upsert_record(
     arbiter: Any = None,
     reading: set[tuple[int, str]] | None = None,
     read_dates: Mapping[str, _dt.datetime] | None = None,
+    require_figure: bool = False,
 ) -> UpsertResult:
     """Insert or update one project and its citations.
 
     Args:
+        require_figure: refuse to create a project unless the record quotes a size,
+            a money figure or an online date (:func:`states_a_figure`). Nothing is
+            written and the result is `thin`. A record that reaches an existing row
+            is never refused: the rule is about what may *start* a row. Asked for by
+            the automated reads (`crawl.run`); a person adding a campus by hand is
+            not held to it.
+
         read_dates: url -> a publication date the caller learned for that URL while
             reading it, for a date the discovery queue cannot yet hold. The queue row
             of a URL read for the first time is written *after* its citations, so a
@@ -2055,6 +2102,7 @@ def upsert_record(
 
     project = None
     action = "update"
+    waiting: list[str] = []
     duplicate_of: int | None = None
     routed_from: str | None = None
     #: How the record got here, when not by its own key: "alias" is a remembered
@@ -2148,6 +2196,16 @@ def upsert_record(
                     routed_by = "arbiter"
                     log.info("arbiter routed %s to project #%d", key, project.id)
 
+    if project is None and require_figure and not force_new and not states_a_figure(rec):
+        # After the arbiter, on purpose: a bare mention of a campus already held is
+        # routed onto it above and adds its evidence. Only a row that would be
+        # *started* by a company and a town alone is turned away.
+        log.info(
+            "not creating %r (%s): no size, money or online date quoted", payload.get("name"), key
+        )
+        remember_lead(session, key, payload.get("name"), rec)
+        return UpsertResult(project_id=0, action="thin")
+
     if project is None:
         project = Project(
             name=payload.get("name") or payload.get("company") or "unnamed",
@@ -2165,6 +2223,7 @@ def upsert_record(
         session.add(project)
         session.flush()
         action = "insert"
+        waiting = waiting_leads(session, key)
 
     # A possible duplicate is a fact about the CURRENT state of the database, not
     # about this particular run, so it is recomputed on every upsert rather than
@@ -2505,7 +2564,39 @@ def upsert_record(
         duplicate_of=duplicate_of,
         events_written=events_written,
         risks_written=risks_written,
+        leads=waiting,
     )
+
+
+def remember_lead(session: Session, key: str, name: str | None, rec: IngestRecord) -> None:
+    """Keep the article that named a campus no row was started for (`ProjectLead`)."""
+    for url in dict.fromkeys(s.url for s in rec.sources if s.url):
+        known = session.scalar(
+            select(ProjectLead.id).where(ProjectLead.dedup_key == key, ProjectLead.url == url)
+        )
+        if known is None:
+            session.add(ProjectLead(dedup_key=key, name=name, url=url))
+    session.flush()
+
+
+def waiting_leads(session: Session, key: str) -> list[str]:
+    """Articles kept for a campus under `key` and not yet read onto its row."""
+    return list(
+        session.scalars(
+            select(ProjectLead.url)
+            .where(ProjectLead.dedup_key == key, ProjectLead.attached_at.is_(None))
+            .order_by(ProjectLead.id)
+        )
+    )
+
+
+def mark_leads_read(session: Session, key: str, urls: list[str], project_id: int) -> None:
+    """Record that these kept articles have been read onto `project_id`."""
+    for lead in session.scalars(
+        select(ProjectLead).where(ProjectLead.dedup_key == key, ProjectLead.url.in_(urls))
+    ):
+        lead.attached_to = project_id
+        lead.attached_at = utcnow()
 
 
 def _template_for(name: str) -> Any:

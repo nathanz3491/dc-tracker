@@ -4150,6 +4150,8 @@ def test_without_a_router_the_same_article_still_splits(session):
         fetcher=FakeFetcher({url: fetched(url=url, markdown=markdown)}),
         extractor=FakeLLM([reply]),
         run_id="t",
+        # The article quotes only a phase; the split, not the figure rule, is tested.
+        require_figure=False,
     )
     assert session.scalar(select(func.count()).select_from(Project)) == before + 1
 
@@ -4261,7 +4263,7 @@ def test_verify_identity_off_creates_the_duplicate(session, _city_row):
     fetcher = FakeFetcher({URL: fetched()})
     llm = FakeLLM([_county_twin_reply()])
 
-    report = crawl.run(session, [URL], fetcher=fetcher, extractor=llm)
+    report = crawl.run(session, [URL], fetcher=fetcher, extractor=llm, require_figure=False)
 
     assert report.inserted == 1
     assert session.scalar(select(func.count()).select_from(Project)) == 2
@@ -4509,6 +4511,7 @@ def test_a_dry_run_pays_for_no_identity_verdict(session, _city_row):
         extractor=llm,
         arbiter=gatekeeper.same_site_arbiter(llm),
         dry_run=True,
+        require_figure=False,
     )
     assert llm.verdicts == []
     assert report.inserted == 1
@@ -5074,3 +5077,148 @@ def test_a_read_stops_at_the_spend_ceiling_and_says_so(session, tmp_path, monkey
     assert report.not_read_ceiling == 2
     assert ("not read: spend ceiling reached", 2) in report.as_rows()
     assert "spend ceiling reached" in caplog.text
+
+
+# --- a new row needs a size, money figure or online date --------------------
+
+_BARE = "https://example.test/acme-springfield-announced"
+_SIZED = "https://example.test/acme-springfield-300mw"
+_BARE_TEXT = (
+    "Acme Data announced plans for a data center campus in Springfield, Ohio. " * 8
+    + "City officials welcomed the news."
+)
+_SIZED_TEXT = (
+    "Acme Data will build a 300 MW data center campus in Springfield, Ohio. " * 8
+    + "Construction is expected to begin next year."
+)
+
+
+def _acme(evidence: list[dict], **fields) -> str:
+    return json.dumps(
+        {
+            "projects": [
+                {
+                    "name": "Acme Springfield Campus",
+                    "company": "Acme Data",
+                    "city": "Springfield",
+                    "state": "OH",
+                    **fields,
+                    "evidence": evidence,
+                }
+            ]
+        }
+    )
+
+
+_BARE_REPLY = _acme([])
+_SIZED_REPLY = _acme(
+    [{"field": "mw_planned", "quote": "Acme Data will build a 300 MW data center campus"}],
+    mw_planned=300,
+)
+
+
+def test_a_bare_announcement_starts_no_row_and_is_kept_as_a_lead(session):
+    from tracker.models import ProjectLead
+
+    report = crawl.run(
+        session,
+        [_BARE],
+        fetcher=FakeFetcher({_BARE: fetched(url=_BARE, markdown=_BARE_TEXT)}),
+        extractor=FakeLLM([_BARE_REPLY]),
+    )
+
+    assert report.inserted == 0
+    assert report.thin_new == 1
+    assert session.scalar(select(func.count()).select_from(Project)) == 0
+    lead = session.scalar(select(ProjectLead))
+    assert lead.url == _BARE and lead.attached_at is None
+    assert ("not created: no size, money or online date", 1) in report.as_rows()
+
+
+def test_a_quoted_size_starts_the_row(session):
+    report = crawl.run(
+        session,
+        [_SIZED],
+        fetcher=FakeFetcher({_SIZED: fetched(url=_SIZED, markdown=_SIZED_TEXT)}),
+        extractor=FakeLLM([_SIZED_REPLY]),
+    )
+
+    assert report.inserted == 1
+    assert session.scalar(select(Project.mw_planned)) == 300
+
+
+def test_a_bare_mention_of_a_campus_already_held_still_lands_on_it(session):
+    from tracker.dedup import dedup_key
+
+    held = Project(
+        name="Acme Springfield Campus",
+        company="Acme Data",
+        city="Springfield",
+        state="OH",
+        dedup_key=dedup_key("Acme Data", "Springfield", None, "OH"),
+        phase="announced",
+        confidence=1,
+    )
+    session.add(held)
+    session.flush()
+
+    report = crawl.run(
+        session,
+        [_BARE],
+        fetcher=FakeFetcher({_BARE: fetched(url=_BARE, markdown=_BARE_TEXT)}),
+        extractor=FakeLLM([_BARE_REPLY]),
+    )
+
+    assert report.thin_new == 0
+    assert session.scalar(
+        select(func.count()).select_from(Source).where(Source.project_id == held.id)
+    )
+
+
+def test_the_kept_article_is_read_onto_the_row_a_later_article_starts(session):
+    from tracker.models import ProjectLead
+
+    crawl.run(
+        session,
+        [_BARE],
+        fetcher=FakeFetcher({_BARE: fetched(url=_BARE, markdown=_BARE_TEXT)}),
+        extractor=FakeLLM([_BARE_REPLY]),
+    )
+    fetcher = FakeFetcher(
+        {
+            _SIZED: fetched(url=_SIZED, markdown=_SIZED_TEXT),
+            _BARE: fetched(url=_BARE, markdown=_BARE_TEXT),
+        }
+    )
+    report = crawl.run(
+        session, [_SIZED], fetcher=fetcher, extractor=FakeLLM([_SIZED_REPLY, _BARE_REPLY])
+    )
+
+    row = session.scalar(select(Project))
+    cited = set(session.scalars(select(Source.url).where(Source.project_id == row.id)))
+    assert cited == {_SIZED, _BARE}
+    assert report.leads_read == 1
+    lead = session.scalar(select(ProjectLead))
+    assert lead.attached_to == row.id and lead.attached_at is not None
+
+
+def test_an_unquoted_size_does_not_start_a_row():
+    from tracker.ingest.records import IngestRecord, SourceRecord
+    from tracker.upsert import states_a_figure
+
+    def record(unconfirmed: frozenset[str]) -> IngestRecord:
+        return IngestRecord(
+            project={"company": "Acme Data", "city": "Springfield", "state": "OH"},
+            sources=[
+                SourceRecord(
+                    url=_SIZED,
+                    source_type="news",
+                    fetched_at=NOW,
+                    claims={"mw_planned": 300, "first_announced": dt.date(2026, 12, 1)},
+                    unconfirmed=unconfirmed,
+                )
+            ],
+        )
+
+    assert states_a_figure(record(frozenset()))
+    assert not states_a_figure(record(frozenset({"mw_planned"})))

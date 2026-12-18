@@ -155,12 +155,15 @@ def test_the_fact_is_stored_as_a_quote_backed_citation(session, thin, cached):
     assert "mw_planned" in (added.fields or ""), "not counted as a quote-backed field"
 
 
-def test_the_agent_is_not_asked_for_investment_and_may_not_report_it(session, thin, cached):
+def test_the_agent_looks_for_investment_and_never_sets_it(session, thin, cached):
     """Against the verified answers every investment figure this path had set was
-    wrong, 0 of 5, on 2026-11-11: a real figure that was not the campus's
-    data-center investment. The harvest still looks for it; the agent does not."""
+    wrong, 0 of 5, on 2026-11-11. Not asking it at all cost more: nothing could mark
+    investment searched out, which held 928 rows below T2 on 2026-12-17. So it is
+    asked, and a figure it finds is kept on the citation and set nowhere."""
+    from tracker import attempts
+
     asked = gapfill.question(thin)
-    assert "investment_usd" not in asked.wanted
+    assert "investment_usd" in asked.wanted
 
     model = _Model(
         {
@@ -172,7 +175,14 @@ def test_the_agent_is_not_asked_for_investment_and_may_not_report_it(session, th
     )
     out = gapfill.fill(session, thin, extractor=model, gaps=["investment_usd"])
     assert thin.investment_usd is None
-    assert out.verdict == "nothing"
+    assert "investment_usd" in out.missed, (
+        "a figure it may not set is still a look that set nothing"
+    )
+    assert any("kept as evidence, not set" in r for r in out.refused)
+    cited = [s for s in thin.sources if s.url == _URL]
+    assert cited and json.loads(cited[0].claims)["investment_usd"] == 2500000000
+    attempts.record(thin, list(out.missed))
+    assert "investment_usd" in attempts.attempts(thin)
 
 
 def test_an_investment_figure_the_agent_set_before_is_left_out_of_the_merge(session, thin):
@@ -499,3 +509,28 @@ def test_a_run_whose_searches_the_cap_refused_retires_nothing(session, thin, mon
     monkeypatch.setattr(agent, "run", refused)
     out = gapfill.fill(session, thin, extractor=object(), gaps=["mw_planned"])
     assert out.verdict == "error" and out.missed == ()
+
+
+def test_a_searched_out_investment_reads_not_stated_or_a_figure_seen(session, thin):
+    """Two looks that set nothing are an answer, and the console says which one."""
+    from tracker import attempts
+    from tracker.models import Source
+    from tracker.webui.dataset import _nulls
+
+    attempts.record(thin, ["investment_usd"])
+    attempts.record(thin, ["investment_usd"])
+    assert _nulls(thin)["investment_usd"]["status"] == "not_stated"
+    assert "No investment stated" in _nulls(thin)["investment_usd"]["reason"]
+
+    thin.sources.append(
+        Source(
+            url="https://example.test/agent-estimate",
+            source_type="trade_press",
+            claims=json.dumps({"investment_usd": 25_000_000_000}),
+            fields="investment_usd",
+            extractor="gapfill-agent-v1",
+        )
+    )
+    seen = _nulls(thin)["investment_usd"]
+    assert seen["status"] == "unconfirmed_find"
+    assert "$25.0B" in seen["reason"]

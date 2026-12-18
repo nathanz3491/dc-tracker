@@ -1679,6 +1679,32 @@ class AccountMail(Base):
         return f"<AccountMail {self.purpose} {self.status} to {self.email!r}>"
 
 
+class ProjectLead(Base):
+    """A campus an article named and no row was started for (0061).
+
+    Written by `upsert_record(require_figure=True)` when the article quotes no size,
+    money figure or online date. Read back when a row with the same `dedup_key` is
+    created, so the earlier article is read onto it (`crawl.run`).
+    """
+
+    __tablename__ = "project_lead"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    seen_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=_NOW)
+    attached_to: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("project.id", ondelete="SET NULL")
+    )
+    attached_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        UniqueConstraint("dedup_key", "url"),
+        Index("ix_project_lead_waiting", "dedup_key", sqlite_where=text("attached_at IS NULL")),
+    )
+
+
 class ConsoleSetting(Base):
     """A switch set at the terminal and read by the console per request (0059).
 
