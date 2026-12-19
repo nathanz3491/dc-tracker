@@ -845,7 +845,10 @@ def assemble_stream(
     with `usage` empty and the caller decides.
 
     Raises :class:`StreamCut` for a stream that stops before saying it is finished,
-    or that carries an error part-way, and `httpx.ReadTimeout` past `deadline`.
+    or that carries an error part-way, and `httpx.ReadTimeout` past `deadline`. Any
+    transport error raised here carries what had arrived as `partial`, in the same
+    shape: the provider bills a reply it had begun, so the caller still owes the
+    ledger for it (`DeepSeekExtractor._owe`).
     """
     content: list[str] = []
     reasoning: list[str] = []
@@ -856,66 +859,77 @@ def assemble_stream(
     ident: str | None = None
     done = False
     now = clock or time.monotonic
-    for raw in lines:
-        if deadline is not None and now() > deadline:
-            raise httpx.ReadTimeout("the reply ran past its deadline")
-        line = raw.strip()
-        # Blank lines separate events; a line starting ":" is a keep-alive comment.
-        if not line.startswith("data:"):
-            continue
-        body = line[len("data:") :].strip()
-        if body == "[DONE]":
-            done = True
-            break
-        try:
-            chunk = json.loads(body)
-        except ValueError as exc:
-            raise StreamCut(f"unreadable chunk in the reply: {body[:120]!r}") from exc
-        if not isinstance(chunk, dict):
-            continue
-        if chunk.get("error"):
-            raise StreamCut(f"the provider broke off the reply: {str(chunk['error'])[:300]}")
-        model = chunk.get("model") or model
-        ident = chunk.get("id") or ident
-        if isinstance(chunk.get("usage"), dict):
-            usage = chunk["usage"]
-        for choice in chunk.get("choices") or ():
-            if not isinstance(choice, dict) or choice.get("index", 0) != 0:
+
+    def reply() -> dict[str, Any]:
+        message: dict[str, Any] = {"role": "assistant", "content": "".join(content)}
+        if reasoning:
+            message["reasoning_content"] = "".join(reasoning)
+        if calls:
+            message["tool_calls"] = [calls[i] for i in sorted(calls)]
+        return {
+            "id": ident,
+            "model": model,
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": usage,
+        }
+
+    try:
+        for raw in lines:
+            if deadline is not None and now() > deadline:
+                raise httpx.ReadTimeout("the reply ran past its deadline")
+            line = raw.strip()
+            # Blank lines separate events; a line starting ":" is a keep-alive comment.
+            if not line.startswith("data:"):
                 continue
-            delta = choice.get("delta") or {}
-            if delta.get("content"):
-                content.append(delta["content"])
-            if delta.get("reasoning_content"):
-                reasoning.append(delta["reasoning_content"])
-            for fragment in delta.get("tool_calls") or ():
-                index = fragment.get("index", len(calls))
-                call = calls.setdefault(
-                    index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
-                )
-                if fragment.get("id"):
-                    call["id"] = fragment["id"]
-                if fragment.get("type"):
-                    call["type"] = fragment["type"]
-                function = fragment.get("function") or {}
-                if function.get("name"):
-                    call["function"]["name"] += function["name"]
-                if function.get("arguments"):
-                    call["function"]["arguments"] += function["arguments"]
-            if choice.get("finish_reason"):
-                finish = choice["finish_reason"]
-    if not done and finish is None:
-        raise StreamCut("the reply stopped before it was finished")
-    message: dict[str, Any] = {"role": "assistant", "content": "".join(content)}
-    if reasoning:
-        message["reasoning_content"] = "".join(reasoning)
-    if calls:
-        message["tool_calls"] = [calls[i] for i in sorted(calls)]
-    return {
-        "id": ident,
-        "model": model,
-        "choices": [{"index": 0, "message": message, "finish_reason": finish}],
-        "usage": usage,
-    }
+            body = line[len("data:") :].strip()
+            if body == "[DONE]":
+                done = True
+                break
+            try:
+                chunk = json.loads(body)
+            except ValueError as exc:
+                raise StreamCut(f"unreadable chunk in the reply: {body[:120]!r}") from exc
+            if not isinstance(chunk, dict):
+                continue
+            if chunk.get("error"):
+                raise StreamCut(f"the provider broke off the reply: {str(chunk['error'])[:300]}")
+            model = chunk.get("model") or model
+            ident = chunk.get("id") or ident
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or ():
+                if not isinstance(choice, dict) or choice.get("index", 0) != 0:
+                    continue
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    content.append(delta["content"])
+                if delta.get("reasoning_content"):
+                    reasoning.append(delta["reasoning_content"])
+                for fragment in delta.get("tool_calls") or ():
+                    index = fragment.get("index", len(calls))
+                    call = calls.setdefault(
+                        index,
+                        {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                    )
+                    if fragment.get("id"):
+                        call["id"] = fragment["id"]
+                    if fragment.get("type"):
+                        call["type"] = fragment["type"]
+                    function = fragment.get("function") or {}
+                    if function.get("name"):
+                        call["function"]["name"] += function["name"]
+                    if function.get("arguments"):
+                        call["function"]["arguments"] += function["arguments"]
+                if choice.get("finish_reason"):
+                    finish = choice["finish_reason"]
+        if not done and finish is None:
+            raise StreamCut("the reply stopped before it was finished")
+    except httpx.TransportError as exc:
+        # The connection's own errors (a read timeout, a dropped stream) arrive from
+        # `lines`; ours above. Either way the part that arrived was paid for.
+        exc.partial = reply()  # type: ignore[attr-defined]
+        raise
+    return reply()
 
 
 def estimated_usage(body: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
@@ -1578,7 +1592,9 @@ class DeepSeekExtractor:
             # httpx's own message is empty or generic; say which wait ran out.
             idle = self.settings.deepseek_idle_timeout_s
             why = str(exc) if "deadline" in str(exc) else f"nothing sent for {idle:.0f}s"
-            raise httpx.ReadTimeout(why) from exc
+            again = httpx.ReadTimeout(why)
+            again.partial = getattr(exc, "partial", None)  # type: ignore[attr-defined]
+            raise again from exc
         if not data.get("usage"):
             data["usage"] = estimated_usage(body, data)
             if not _STREAM_OFF.is_set():
@@ -1588,6 +1604,30 @@ class DeepSeekExtractor:
                 )
                 _STREAM_OFF.set()
         return response, data
+
+    def _owe(self, exc: Exception, body: dict[str, Any]) -> None:
+        """Put a streamed reply that broke off part-way in the ledger, as an estimate.
+
+        The provider bills a reply it had begun, and the attempt that follows is
+        billed again, so a cut reply left out of the ledger is money the night's
+        ceiling never sees: the night spends past it. A stream that sent nothing
+        (refused, or silent from the first byte) is left out: there is nothing to
+        estimate it from. Estimated as :func:`estimated_usage` estimates, on the high
+        side.
+        """
+        partial = getattr(exc, "partial", None)
+        if not isinstance(partial, dict):
+            return
+        if not partial.get("usage"):
+            message = ((partial.get("choices") or [{}])[0] or {}).get("message") or {}
+            if not (
+                message.get("content")
+                or message.get("reasoning_content")
+                or message.get("tool_calls")
+            ):
+                return
+            partial["usage"] = estimated_usage(body, partial)
+        record_spend(self.settings, partial, body["model"])
 
     def _post(self, payload: dict[str, Any], *, attempts: int = 3) -> dict[str, Any]:
         _OUTAGE.check()
@@ -1606,6 +1646,7 @@ class DeepSeekExtractor:
                 response, streamed = self._send(client, streams, url, headers, body)
             except httpx.RequestError as exc:
                 last = exc
+                self._owe(exc, body)
                 if isinstance(exc, _BROKEN_CONNECTION):
                     reset_client(client)
                 # By type as well: a timeout's message is empty, and "LLM request

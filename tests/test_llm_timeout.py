@@ -296,8 +296,42 @@ def test_a_stream_past_its_deadline_is_ended():
 
     ticks = iter([0.0, 10.0, 10_000.0])
     lines = iter(["data: " + json.dumps(_delta(content="x"))] * 3)
-    with pytest.raises(httpx.ReadTimeout, match="deadline"):
+    with pytest.raises(httpx.ReadTimeout, match="deadline") as ended:
         llm.assemble_stream(lines, deadline=600.0, clock=lambda: next(ticks))
+    # What had arrived is kept on the error: it was paid for.
+    assert ended.value.partial["choices"][0]["message"]["content"] == "xx"
+
+
+def test_a_stream_cut_short_is_still_paid_for(ledgered, monkeypatch):
+    """The provider bills a reply it had begun. A cut one left out of the ledger is
+    money the night's ceiling never sees, so it is entered as an estimate, on the high
+    side, beside the line for the attempt that followed."""
+    from tracker import llm
+
+    monkeypatch.setattr(llm.time, "sleep", lambda _s: None)
+    cut = _sse(_delta(reasoning_content="r" * 300), _delta(content='{"half'), done=False)
+    whole = _sse(_delta(content="{}"), _finish())
+    with respx.mock:
+        respx.post(ENDPOINT).mock(side_effect=[_streamed(cut), _streamed(whole)])
+        llm.DeepSeekExtractor(ledgered).complete(system="s" * 600, user="u")
+    first, second = (
+        line.split("\t") for line in ledgered.spend_ledger.read_text(encoding="utf-8").splitlines()
+    )
+    assert int(first[4]) >= 600 // 4 and int(first[5]) >= 300 // 4, "never under the text's size"
+    assert second[4:6] == ["43", "9"]
+
+
+def test_a_stream_that_sent_nothing_costs_nothing_in_the_ledger(ledgered, monkeypatch):
+    from tracker import llm
+
+    monkeypatch.setattr(llm.time, "sleep", lambda _s: None)
+    with respx.mock:
+        respx.post(ENDPOINT).mock(
+            side_effect=[httpx.ReadTimeout(""), _streamed(_sse(_delta(content="{}"), _finish()))]
+        )
+        llm.DeepSeekExtractor(ledgered).complete(system="s", user="u")
+    (only,) = ledgered.spend_ledger.read_text(encoding="utf-8").splitlines()
+    assert only.split("\t")[4:6] == ["43", "9"]
 
 
 def test_an_error_inside_a_stream_is_asked_again(ledgered, monkeypatch):
