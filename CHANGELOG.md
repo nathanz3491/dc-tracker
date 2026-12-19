@@ -12,6 +12,18 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Every night runs the fixed schedule; the model that chose every other night's
+  steps is off.** From 11-05 to 12-19 it planned alternate nights and came out no
+  better than the fixed schedule: the answer key moved -9 over 16 directed nights
+  and -16 over 17 fixed ones, and its forecast of each step's result was off by 2.8
+  on average over 724 steps, the same as the median of that step's last ten results.
+  Most of what it changed mid-night was reacting to a step that cost more than
+  estimated or chasing that night's best yield, which code can do. On 12-18 it never
+  answered: both first replies spent the whole 20,000-token output limit reasoning.
+  `--mode fixed` is now the default, and a fixed night runs no model at all, not even
+  the background predictions; `--mode auto` brings the alternation back.
+  (`tracker/overnight.py`, `docs/loop-director.md`, `README.md`)
+
 - **A new campus needs a size, money figure or online date before it becomes a
   row.** Rows complete enough to act on (T2) had fallen from 657 on 12-04 to 564,
   while the table grew by 300. 151 of the 366 rows added since 12-03 were bare

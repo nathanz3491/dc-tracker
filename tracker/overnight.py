@@ -223,12 +223,14 @@ superseding a claim about a field. It will read the sources and decline them, on
 each. The real fix is a `blocks fold` command that does not exist. A stubborn
 residue of block findings is not this loop failing.
 
-WHO CHOOSES THE STEPS, since 2026-11-05. Each phase above is a step
-(`tracker.night.steps`), and every other night (`--mode auto`, by date) a model — the
-loop director — chooses which steps run, how big, in what order and when the night
-stops, re-planning after every three steps. On the nights between, the order above
-runs exactly as before and the director only predicts each step's cost and yield. The
-model chooses; code decides whether the choice is allowed (`tracker.night.referee`:
+WHO CHOOSES THE STEPS. Each phase above is a step (`tracker.night.steps`). Since
+2026-12-20 the order above runs every night with no model (`--mode fixed`, the
+default): from 11-05 to 12-19 a model, the loop director, chose every other night's
+steps, and it came out no better than this schedule. `--mode auto` brings back the
+alternation and `--mode director` a directed night; on such a night the director
+chooses which steps run, how big, in what order and when the night stops,
+re-planning after every three steps, and on `auto`'s other nights it only predicts
+each step's cost and yield. The model chooses; code decides whether the choice is allowed (`tracker.night.referee`:
 ranges, drift, floors, the order rules, effort), runs it as the same commands, and
 measures it. The news, the rule reader, the twin pass and the free phase are placed by
 the night (`referee.frame`), never chosen. A director that fails, spends its ¥5, or
@@ -378,7 +380,7 @@ FALLBACK_CNY: Final = "15"
 
 #: How a night is chosen: by the date (`auto`: directed on even days, fixed on odd),
 #: or always one way. Decided 2026-11-05: alternate nights, so a bad directed night is
-#: followed by a normal one.
+#: followed by a normal one. Since 2026-12-20 the default is `fixed` (`Options.mode`).
 MODES: Final = ("auto", "fixed", "director")
 
 
@@ -448,8 +450,12 @@ class Options:
     agent_effort: str | None = None
     local_judgement: bool = False
     backup_every: int = 5
-    #: Who chooses the steps: `auto` alternates by date (`MODES`).
-    mode: str = "auto"
+    #: Who chooses the steps (`MODES`). `fixed` since 2026-12-20: in six weeks of
+    #: alternating nights the director came out no better than the fixed schedule, and
+    #: its forecasts of each step's yield were no better than a lookup of past results
+    #: (`docs/loop-director.md`, "Who chooses, which night"). `auto` and `director`
+    #: still work when asked for.
+    mode: str = "fixed"
     #: Run a recorded directed night's steps again, without a model.
     replay: Path | None = None
     #: Set by the shell, not by a person: the checkout, and what `tracker.spend
@@ -681,9 +687,10 @@ def parser() -> argparse.ArgumentParser:
         choices=MODES,
         default=d.mode,
         metavar="M",
-        help="who chooses the steps: director (a model, inside the same limits), fixed "
-        "(the schedule in this file), or auto (default): director on even days, fixed "
-        "on odd, with the director predicting in the background on fixed nights",
+        help="who chooses the steps: fixed (default since 2026-12-20: the schedule in "
+        "this file, no model), director (a model, inside the same limits), or auto: "
+        "director on even days, fixed on odd, with the director predicting in the "
+        "background on fixed nights",
     )
     a(
         "--replay",

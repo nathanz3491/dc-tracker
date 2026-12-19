@@ -1,5 +1,9 @@
 # The loop director
 
+**Off by default since 2026-12-20**: every night runs the fixed schedule, and the
+director runs only when `--mode auto` or `--mode director` asks for it. [Who chooses,
+which night](#who-chooses-which-night) says why.
+
 Since 2026-11-05 the nightly loop's steps can be chosen by a model instead of by the
 fixed schedule in `tracker/overnight.py`. This page says what the director may and may
 not do, how a directed night runs, what is recorded about every night, and why each
@@ -35,16 +39,40 @@ The worst night a director can produce is the worst sequence of allowed steps.
 
 ## Who chooses, which night
 
-`--mode auto` (the default) alternates by the date's day count: a directed night,
-then a fixed one. A bad directed night is always followed by a normal one, and the
-database never drifts far on the director alone. `--mode fixed` and `--mode director`
-force one or the other; `--replay data/runs/director-<night>.jsonl` runs a recorded
-directed night's steps again without a model.
+**Since 2026-12-20 every night runs the fixed schedule, with no model** (`--mode fixed`,
+the default). From 11-05 to 12-19 the director chose every other night's steps, and
+the record of those six weeks is why it stopped:
 
-On a fixed night the director still runs, in the background: at the same check-in
-points it says what it would run instead and predicts the cost and result of the next
-fixed steps. Nothing it says runs. Its predictions land on the steps' records, so
-whether its estimates can be trusted is visible within a week.
+- **It did not beat the fixed schedule.** Directed and fixed nights came out alike on
+  values stored, rows below T2, findings and the answer key; the answer key moved -9
+  over 16 directed nights and -16 over 17 fixed ones, a difference this noisy a
+  measure cannot tell apart.
+- **Its forecasts carried no information a table does not.** Over 724 steps its
+  forecast of each step's result was off by 2.8 on average; the median of that step's
+  last ten results, scaled to its size, was off by 2.8 too.
+- **What it changed mid-night was mechanical.** On 12 of 16 directed nights it changed
+  course on something it learned after 18:00, and almost every change reacted to a
+  step costing more than estimated or chased that night's best yield, both of which
+  code can do. One night (12-02) it read a wrong $15.3 billion off the accuracy line
+  and steered the search agents away from portfolio totals; that reaction is the kind
+  worth keeping, as a tested rule.
+- **Its safety switch measured something else.** The hand-back at two answers lost net
+  would have fired on 6 of 17 fixed nights as well: it counts the night's background
+  churn, not the director's choices.
+- **On 12-18 it never answered.** Both of its first replies spent the whole
+  20,000-token output limit reasoning and came back empty, and the night fell back to
+  the fixed schedule after three minutes.
+
+`--mode auto` brings back the alternation by the date's day count, `--mode director`
+forces a directed night, and `--replay data/runs/director-<night>.jsonl` runs a recorded
+directed night's steps again without a model; everything below describes how those
+nights run. Under `auto`, a bad directed night is always followed by a normal one.
+
+On `auto`'s fixed nights the director still runs, in the background: at the same
+check-in points it says what it would run instead and predicts the cost and result of
+the next fixed steps. Nothing it says runs. Its predictions land on the steps' records,
+which is how the forecast comparison above was made. A night started with `--mode
+fixed`, the default, runs no model at all.
 
 ## A directed night
 

@@ -721,8 +721,13 @@ def test_the_note_is_set_shown_and_cleared(tmp_path, migrated_copy):
     assert director_mod.read_note(db.parent / "runs") == ""
 
 
+def test_every_night_runs_the_fixed_schedule_unless_told_otherwise():
+    for day in (dt.date(2026, 12, 20), dt.date(2026, 12, 21)):
+        assert overnight.choose_mode(_options(), day) == "fixed"
+
+
 def test_auto_alternates_by_the_date_across_a_month_end():
-    o = _options()
+    o = _options("--mode", "auto")
     days = [
         dt.date(2026, 10, 30),
         dt.date(2026, 10, 31),
