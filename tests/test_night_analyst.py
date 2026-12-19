@@ -155,11 +155,12 @@ def test_the_prompt_carries_the_industry_text_word_for_word_and_only_tools_that_
     text = analyst.system_prompt()
     assert industry_background() in text and analyst.INDUSTRY_MARK not in text
     tools = text.split("=== YOUR TOOLS ===")[1].split("===")[0]
-    for name in (*analyst.READING, *analyst.ANSWERING):
+    for name in (*analyst.READING, *analyst.ANSWERING, *analyst.COMMANDS, *analyst.CHANGING):
         assert name in tools
-    for absent in ("set_segments", "set_upkeep", "attach_note", "past_changes", "note_library"):
-        assert absent not in text, f"{absent} is a stage-4 tool and does not exist"
+    for absent in ("set_segments", "past_changes", "note_library"):
+        assert absent not in text, f"{absent} is not a tool"
     assert "switched off unless the briefing says the person reviews weekly" in text
+    assert "When the briefing says your changes are on: set_segment, set_upkeep" in tools
     assert "12-18: a model that reasoned through its whole reply never answered" in text
     for code in analyst.REASONS:
         assert f"- {code}: " in text
@@ -698,3 +699,44 @@ def test_the_backtest_finds_each_row_and_prints_its_diagnosis_beside_what_happen
     assert not any(i.cause[:30] in b for i in analyst.INCIDENTS for b in briefings), (
         "it is told the symptom, never the cause"
     )
+
+
+# --- stage 4: a terminal, and the three changes ---------------------------------------------
+
+
+class _Box:
+    def __init__(self):
+        self.asked = []
+
+    def run(self, command):
+        self.asked.append(command)
+        return f"`tracker {command}`:\n<data>\nok\n</data>"
+
+
+def test_with_a_sandbox_the_analyst_may_run_listed_commands(tmp_path, migrated_copy):
+    box = _Box()
+    reader = _reader(_db(tmp_path, migrated_copy), sandbox=box)
+    (tool,) = [t for t in reader.tools() if t.name == "tracker"]
+    assert tool.run(command="logic check").endswith("</data>") and box.asked == ["logic check"]
+    assert "tracker" not in {t.name for t in _reader(_db(tmp_path / "b", migrated_copy)).tools()}
+
+
+def test_the_three_changes_are_tools_only_when_the_person_reviews_weekly(tmp_path, migrated_copy):
+    from tracker.night import powers
+
+    runs = tmp_path / "runs"
+    db = _db(tmp_path, migrated_copy)
+    names = {t.name for t in _reader(db, runs=runs).tools()}
+    assert not names & set(analyst.CHANGING)
+    off = analyst._changes_text(runs, dt.date(2026, 12, 21))
+    assert "your three changes are off" in off
+
+    powers.set_review(runs, True, dt.date(2026, 12, 21))
+    tools = {t.name: t for t in _reader(db, runs=runs).tools()}
+    assert set(analyst.CHANGING) <= set(tools)
+    made = tools["set_segment"].run(action="exclude", stage="announced", reason="nothing decided")
+    assert made.startswith("made, from tomorrow night:")
+    refused = tools["set_upkeep"].run(kind="logic", size=500, reason="more")
+    assert refused.startswith("not made:") and "between 60 and 90" in refused
+    on = analyst._changes_text(runs, dt.date(2026, 12, 21))
+    assert "in force:" in on and "exclude" in on

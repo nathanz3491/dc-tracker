@@ -170,3 +170,110 @@ def backtest_cmd(
         )
         return
     _print([*analyst.backtest_lines(trials), f"saved to {path}"])
+
+
+# --- the three changes, and the person's hand on them ---------------------------------------
+
+
+@analyst_app.command("review")
+def review_cmd(
+    switch: Annotated[
+        str | None, typer.Argument(help="on or off; omit to show the setting.", show_default=False)
+    ] = None,
+) -> None:
+    """Whether you review the analyst's work weekly, which switches its three changes on.
+
+    The analyst may change three small things on its own word (group A's search order,
+    upkeep sizes, a note from your library), and none of it applies unless you have
+    said you review weekly: a change nobody looks at is a change nobody can catch. Off,
+    it still flags values and proposes; nothing it proposes runs.
+    """
+    from tracker.night import powers
+
+    runs = _runs()
+    if switch is None:
+        state = "on" if powers.review_weekly(runs) else "off"
+        console.print(f"weekly review: {state}")
+        return
+    if switch not in ("on", "off"):
+        _fail("say on or off")
+        return
+    powers.set_review(runs, switch == "on", dt.datetime.now(dt.UTC).date())
+    console.print(
+        "weekly review on: the analyst's changes apply from the next night"
+        if switch == "on"
+        else "weekly review off: the analyst's changes stop applying"
+    )
+
+
+@analyst_app.command("changes")
+def changes_cmd() -> None:
+    """Every change the analyst has made: in force, expired, confirmed or reverted."""
+    from tracker.night import powers
+
+    runs = _runs()
+    today = dt.datetime.now(dt.UTC).date()
+    changes = powers.load(runs)
+    if not changes:
+        console.print("no changes")
+        return
+    on = powers.review_weekly(runs)
+    for c in changes:
+        state = (
+            "in force"
+            if on and c.live(today)
+            else ("would apply" if c.live(today) else "not in force")
+        )
+        console.print(escape(f"[{state}] {c.line()}"))
+    if not on:
+        console.print(
+            "weekly review is off, so none of these applies (`tracker analyst review on`)"
+        )
+
+
+@analyst_app.command("confirm")
+def confirm_cmd(change: Annotated[str, typer.Argument(help="The change's id.")]) -> None:
+    """Keep a change past its three nights."""
+    from tracker.night import powers
+
+    try:
+        console.print(escape(f"confirmed: {powers.confirm(_runs(), change).line()}"))
+    except KeyError:
+        _fail(f"no change {change}")
+
+
+@analyst_app.command("revert")
+def revert_cmd(change: Annotated[str, typer.Argument(help="The change's id.")]) -> None:
+    """Stop a change now."""
+    from tracker.night import powers
+
+    try:
+        console.print(escape(f"reverted: {powers.revert(_runs(), change, 'by a person').line()}"))
+    except KeyError:
+        _fail(f"no change {change}")
+
+
+@analyst_app.command("notes")
+def notes_cmd(
+    add: Annotated[
+        str | None,
+        typer.Option(
+            "--add", help="A note for the search agents (300 characters).", show_default=False
+        ),
+    ] = None,
+) -> None:
+    """The library of notes the analyst may attach to group A's search passes.
+
+    It can only choose from these, by number, never write its own: web text it read
+    could otherwise travel through a note into the search agents' prompts.
+    """
+    from tracker.night import powers
+
+    runs = _runs()
+    if add:
+        console.print(f"added note {powers.add_note(runs, add)}")
+    notes = powers.library(runs)
+    for number, text in sorted(notes.items(), key=lambda kv: int(kv[0]) if kv[0].isdigit() else 0):
+        console.print(escape(f"{number}: {text}"))
+    if not notes:
+        console.print("the library is empty")

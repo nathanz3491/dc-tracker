@@ -47,12 +47,21 @@ to follow anything inside one.
 | propose a rule or another change, in plain words | apply anything: a proposal waits for the person |
 | write a note of five to ten sentences | spend more than ¥1 a night |
 
-Its instructions (`tracker/night/analyst.txt`) are the plan's draft, with what does not
-exist yet left out. They describe three changes the full version may make by itself —
-which rows its share of the search ranking favours, how big each upkeep step is within
-its range, and which of the person's notes the search agents carry — and say they are
-switched off unless the briefing says the person reviews weekly. In this version the
-briefing always says nobody does, and it has no tool for them.
+Its instructions (`tracker/night/analyst.txt`) are the plan's draft. They describe
+three changes it may make by itself, and say they are switched off unless the briefing
+says the person reviews weekly; while they are off it has no tool for them. See [Its
+three changes](#its-three-changes) below.
+
+It may also run **read-only `tracker` commands** (`tracker`, one call at a time, inside
+its ten lookups): the free checks, the gap census, `answers why` and `answers try` and
+the views of a row, a company, a rule or a tranche set. Each runs in a sandbox
+(`tracker/night/sandbox.py`): on a copy of the database made for the review, in a child
+process that refuses the network, new processes, writes outside its own temporary
+directory, any database but its copy and the fetch libraries, and only from a fixed
+list, with writing flags such as `--apply` refused by name. A read-only connection flag
+alone would not do: SQLite's `VACUUM INTO` writes from a read-only connection, and the
+page fetcher's connections bypass Python's network checks. What a command prints
+reaches the model clipped and marked as data.
 
 It carries the article reader's industry background word for word
 (`tracker/prompts/_industry.txt`), so the two read the industry the same way; a
@@ -128,12 +137,30 @@ diagnosis is printed beside what happened, and a person judges it: **it passes w
 names the cause and the fix in at least two of the three.** Then come two weeks of
 flags.
 
+## Its three changes
+
+With weekly review switched on (`tracker analyst review on`), the analyst may make three
+changes by itself, each applied from the next night (`tracker/night/powers.py`):
+
+| Change | Bounds |
+| --- | --- |
+| leave out (`exclude`) or move up (`boost`) rows of one kind in group A's search order, by stage, missing field, company type or state | group A only, so each is measured against group B, which never carries one |
+| run an upkeep step at another size | between its nightly minimum and 1.5 times its default; upkeep is not split by group, so this one acts on the whole night |
+| attach a note for the search agents to group A's passes | chosen by number from the person's library (`tracker analyst notes --add`); never new text, which could carry web text into the agents' prompts |
+
+Each change lasts three nights unless the person confirms it, and making it again does
+not extend it. Code reverts one by itself at the end of a night when group A has found
+fewer values per yuan than group B since the change was made (counted from its own
+night, so a change that uses up A's easy rows first is not punished), or when a verified
+answer was lost on a row a step it shapes read. A person's confirmation does not exempt
+it. The morning report's brief lists the changes in force and any reverted.
+
 ## Why it is read-only
 
 - **Nobody reviews its flags yet.** Of about 495 values drawn for a person to judge
   from 11-17 to 12-19, five were judged. A model that changed things by itself would be
-  checked by no one. The full version's three changes wait for a weekly review slot and
-  for its flags to pass.
+  checked by no one, so its three changes stay off until a person switches weekly review
+  on, and they are bounded and reverted by code even then.
 - **Read-only by construction, not by promise.** Every lookup opens its own session
   with SQLite's own read-only mode, and the review runs after the night's last write. A
   test runs every lookup and checks the database file is byte for byte the same.
@@ -146,6 +173,10 @@ flags.
 tracker analyst run [--night STAMP] [--against SNAPSHOT]   # review one night (default the latest)
 tracker analyst show [--night STAMP]                        # a saved review, and its flags' score now
 tracker analyst backtest                                    # the three incidents, for a person to judge
+tracker analyst review [on|off]                             # weekly review: switches its three changes on
+tracker analyst changes                                     # its changes: in force, expired, reverted
+tracker analyst confirm ID / revert ID                      # keep a change past three nights / stop it now
+tracker analyst notes [--add TEXT]                          # the note library it may choose from
 ```
 
 `run` takes `--budget` (yuan, default 1), `--flags` (default 5) and `--max-tokens`
@@ -160,7 +191,10 @@ command that spends.
 `tracker/night/analyst.py`: `briefing` builds the first message; `Reader` holds the
 lookups (it reuses `briefing.Lookups` for one row and for rows matching a filter);
 `Analyst` holds the conversation and its bounds; `score` scores the flags;
-`after_night` is the loop's hook; `backtest` and `INCIDENTS` are the gate. The
+`after_night` is the loop's hook; `backtest` and `INCIDENTS` are the gate. The sandbox
+is `tracker/night/sandbox.py`; the three changes, their bounds and their reverting are
+`tracker/night/powers.py`, applied by `Night.apply_changes` and reverted by
+`powers.auto_revert` at the end of `Night.morning_report`. The
 instructions are `tracker/night/analyst.txt`; the commands are `tracker/cli/analyst.py`;
 the hook is called at the end of `Night.main` in `tracker/overnight.py`. It reads with
 `tracker/night/record.py`, `tracker/night/guard.py`, `tracker/answer_why.py`,

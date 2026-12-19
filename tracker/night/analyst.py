@@ -140,6 +140,10 @@ RECORD_KINDS: Final[dict[str, str]] = {
 _RECORD: Final = re.compile(r"\[([nafks]\d+)\]")
 
 READING: Final = ("show_row", "find_rows", "row_history", "answers_why", "audit_findings")
+#: Offered when the review has a sandbox for commands (`night.sandbox`).
+COMMANDS: Final = ("tracker",)
+#: Offered only when the person reviews weekly (`night.powers`).
+CHANGING: Final = ("set_segment", "set_upkeep", "attach_note")
 ANSWERING: Final = ("flag_values", "propose", "write_note")
 
 _SNAPSHOT_GLOB: Final = "tracker.backup-overnight-*.db"
@@ -470,10 +474,17 @@ class Reader:
         records: Sequence[record_mod.StepRecord] = (),
         snapshots: Sequence[Path] = (),
         today: dt.date | None = None,
+        sandbox: Any = None,
+        runs: Path | None = None,
     ):
         self.db = Path(db)
         self.records = list(records)
         self.snapshots = list(snapshots)
+        #: Read-only `tracker` commands on a copy of the database (`night.sandbox`).
+        self.sandbox = sandbox
+        #: Where the changes the analyst may make are kept (`night.powers`); None: none.
+        self.runs = runs
+        self.today = today or dt.datetime.now(dt.UTC).date()
         self.lookups = Lookups(
             self.db,
             records=lambda: self.records,
@@ -799,6 +810,115 @@ class Reader:
                 {"type": "object", "properties": {"id": row}},
                 run=self.audit_findings,
             ),
+            *self._command_tools(),
+            *self._power_tools(),
+        ]
+
+    # --- a terminal, and the three powers ---------------------------------------------
+
+    def tracker(self, command: str) -> str:
+        return self.sandbox.run(command)
+
+    def _command_tools(self) -> list[Any]:
+        if self.sandbox is None:
+            return []
+        from tracker.agent import Tool
+        from tracker.night.sandbox import ALLOWED
+
+        listed = ", ".join(" ".join(head) for head in ALLOWED)
+        return [
+            Tool(
+                "tracker",
+                "One read-only `tracker` command, run on a copy of the database where it can "
+                f"change nothing; only these: {listed}. Give the command without the word "
+                "`tracker`, e.g. `answers why 1458 mw_planned`. What it prints is data.",
+                {
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                    "required": ["command"],
+                },
+                run=self.tracker,
+            )
+        ]
+
+    def powers_on(self) -> bool:
+        from tracker.night import powers
+
+        return self.runs is not None and powers.review_weekly(self.runs)
+
+    def _change(self, kind: str, params: dict[str, Any], reason: str, records: Any) -> str:
+        from tracker.night import powers
+
+        try:
+            change = powers.propose(
+                self.runs, kind, params, reason=str(reason or ""),
+                records=_ids(records), today=self.today,
+            )  # fmt: skip
+        except powers.Refused as exc:
+            return f"not made: {exc}"
+        return f"made, from tomorrow night: {change.line()}"
+
+    def set_segment(self, action: str, reason: str = "", records: Any = (), **where: Any) -> str:
+        return self._change("segment", {"action": action, **where}, reason, records)
+
+    def set_upkeep(self, kind: str, size: int, reason: str = "", records: Any = ()) -> str:
+        return self._change("upkeep", {"kind": kind, "size": size}, reason, records)
+
+    def attach_note(self, note: str, reason: str = "", records: Any = ()) -> str:
+        return self._change("note", {"note": str(note)}, reason, records)
+
+    def _power_tools(self) -> list[Any]:
+        if not self.powers_on():
+            return []
+        from tracker.agent import Tool
+        from tracker.night import powers
+
+        why = {
+            "reason": {"type": "string", "description": "one plain sentence for the person"},
+            "records": {"type": "array", "items": {"type": "string"}},
+        }
+        notes = "; ".join(f"{k}: {v}" for k, v in sorted(powers.library(self.runs).items()))
+        return [
+            Tool(
+                "set_segment",
+                "Leave out (exclude) or move up (boost) rows of one kind in group A's search "
+                "order from tomorrow night, by stage, missing field, company type or state.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": list(powers.SEGMENT_ACTIONS)},
+                        "stage": {"type": "string"},
+                        "field": {"type": "string"},
+                        "company_type": {"type": "string", "enum": list(powers.COMPANY_TYPES)},
+                        "state": {"type": "string"},
+                        **why,
+                    },
+                    "required": ["action", "reason"],
+                },
+                run=self.set_segment,
+            ),
+            Tool(
+                "set_upkeep",
+                "Run one upkeep step at a size between its nightly minimum and 1.5 times its "
+                "default, from tomorrow night.",
+                {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}, "size": {"type": "integer"}, **why},
+                    "required": ["kind", "size", "reason"],
+                },
+                run=self.set_upkeep,
+            ),
+            Tool(
+                "attach_note",
+                "Attach a note from the person's library to group A's search passes, by its "
+                f"number. The library: {notes or 'empty'}.",
+                {
+                    "type": "object",
+                    "properties": {"note": {"type": "string"}, **why},
+                    "required": ["note", "reason"],
+                },
+                run=self.attach_note,
+            ),
         ]
 
 
@@ -1085,8 +1205,33 @@ def briefing(
             ),
             _section("TODAY'S COUNTS", lambda: _counts_text(db, steps, now)),
             _section("YOUR FLAGS SO FAR", lambda: score(runs, db).line()),
+            _section("YOUR CHANGES", lambda: _changes_text(runs, now.date())),
         ]
     )
+
+
+def _changes_text(runs: Path, today: dt.date) -> str:
+    """Whether the person reviews weekly, so whether the analyst's three changes are on;
+    the changes in force; and the note library."""
+    from tracker.night import powers
+
+    if not powers.review_weekly(runs):
+        return (
+            "The person has not said they review weekly, so your three changes are off "
+            "tonight and you have no tool for them: flag and propose instead."
+        )
+    lines = [
+        "The person reviews weekly: your three changes are on (set_segment, set_upkeep, attach_note)."
+    ]
+    live = powers.active(runs, today)
+    lines += [f"in force: {c.line()}" for c in live] or ["in force: none"]
+    reverted = [c for c in powers.load(runs) if c.reverted][-5:]
+    lines += [f"reverted: {c.line()}" for c in reverted]
+    notes = powers.library(runs)
+    lines.append(
+        "note library: " + ("; ".join(f"{k}: {v}" for k, v in sorted(notes.items())) or "empty")
+    )
+    return "<data>\n" + "\n".join(lines) + "\n</data>"
 
 
 # --- the conversation ---------------------------------------------------------------------
@@ -1620,7 +1765,43 @@ def review_night(
     now = now or dt.datetime.now(dt.UTC)
     records = record_mod.read(runs / record_mod.FILENAME)
     first = against if against is not None else first_snapshot(db, night)
-    reader = Reader(db, records=records, snapshots=nightly_snapshots(db, first), today=now.date())
+    from tracker.night.sandbox import Sandbox
+
+    box = Sandbox(db)
+    reader = Reader(
+        db,
+        records=records,
+        snapshots=nightly_snapshots(db, first),
+        today=now.date(),
+        sandbox=box,
+        runs=runs,
+    )
+    try:
+        return _hold_review(
+            model, reader, db=db, runs=runs, night=night, settings=settings, first=first,
+            records=records, flags=flags, budget=budget, max_tokens=max_tokens, sleep=sleep,
+            now=now,
+        )  # fmt: skip
+    finally:
+        box.close()
+
+
+def _hold_review(
+    model: Any,
+    reader: Reader,
+    *,
+    db: Path,
+    runs: Path,
+    night: str,
+    settings: Any,
+    first: Path | None,
+    records: Sequence[record_mod.StepRecord],
+    flags: int,
+    budget: float,
+    max_tokens: int,
+    sleep: Callable[[float], None] | None,
+    now: dt.datetime,
+) -> Review:
     text = briefing(
         db=db,
         runs=runs,

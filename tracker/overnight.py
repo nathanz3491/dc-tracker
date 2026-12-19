@@ -318,6 +318,7 @@ from typing import Any, BinaryIO, Final, NamedTuple, Protocol
 
 from tracker import spend
 from tracker.night import groups as groups_mod
+from tracker.night import powers as powers_mod
 from tracker.night import record as record_mod
 from tracker.night import referee
 from tracker.night import steps as steps_mod
@@ -1059,6 +1060,11 @@ class Night:
         self.kept: list[str] = []
         #: The counts when the night began, for the morning's summary.
         self.first_metrics: record_mod.Metrics | None = None
+        #: (step kind, group, row) for each verified answer lost tonight, by the step
+        #: whose reading lost it: what the analyst's changes are judged on.
+        self.lost: list[tuple[str, str, int]] = []
+        #: The analyst's changes code reverted tonight, one line each.
+        self.reverted: list[str] = []
 
     @property
     def mode(self) -> str:
@@ -1438,7 +1444,36 @@ class Night:
         )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
+        self.apply_changes(plan)
         return self.run_fixed(plan, number)
+
+    def runs_dir(self) -> Path | None:
+        return self.record_path.parent if self.record_path is not None else None
+
+    def changes(self) -> list[powers_mod.Change]:
+        """The morning analyst's changes in force tonight; none unless a person reviews
+        weekly (`tracker.night.powers`)."""
+        runs = self.runs_dir()
+        if runs is None:
+            return []
+        try:
+            return powers_mod.active(runs, self.started.date())
+        except Exception:
+            return []
+
+    def apply_changes(self, plan: list[Step]) -> None:
+        """The analyst's upkeep sizes, and its library note on group A's search passes.
+        Group B never carries a note: it is what the note is measured against."""
+        changes = self.changes()
+        if not changes:
+            return
+        sizes = powers_mod.upkeep_sizes(changes)
+        note = powers_mod.note_for_group_a(changes, self.runs_dir())
+        for step in plan:
+            if step.kind in sizes and step.origin == "fixed":
+                step.size = sizes[step.kind]
+            if note and step.group == "A" and step.kind in steps_mod.SELECTING:
+                step.note = note
 
     def group_order(self) -> tuple[str, ...]:
         """Tonight's test groups, in the order their passes run; () with no draw."""
@@ -1895,6 +1930,8 @@ class Night:
             if item.kind != "lost":
                 continue
             r = self.step_of(item)
+            if r is not None and (r.kind, r.group, item.project_id) not in self.lost:
+                self.lost.append((r.kind, r.group, item.project_id))
             if r is None or r.kind not in steps_mod.SELECTING or r.kind in self.paused:
                 continue
             self.paused[r.kind] = item.text
@@ -1922,6 +1959,11 @@ class Night:
             )
         out += [f"    kept for upkeep: {line}" for line in self.kept]
         out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
+        changes = self.changes()
+        if changes:
+            out.append(f"    the morning analyst's changes in force: {len(changes)}")
+            out += [f"      {c.line()}" for c in changes]
+        out += [f"    {line}" for line in self.reverted]
         return out
 
     def progressed(self, now: Counts) -> bool:
@@ -1973,6 +2015,14 @@ class Night:
         # disturbed.
         for line in self.spend_report():
             log.line(line)
+        runs = self.runs_dir()
+        if runs is not None and self.record_path is not None:
+            # The analyst's changes that tonight showed are not working stand down
+            # before tomorrow's review reads them (`tracker.night.powers.auto_revert`).
+            with contextlib.suppress(Exception):
+                self.reverted = powers_mod.auto_revert(
+                    runs, record_mod.read(self.record_path), self.started.date(), self.lost
+                )
         log.say("the night in brief")
         for line in self.brief():
             log.line(line)

@@ -56,7 +56,8 @@ Where its ranges and the audit's differ, the audit's findings are what count; re
 - A step marked FAILED tells you about the provider or the code, not about the rows.
 
 === YOUR TOOLS ===
-Reading: show_row (one row: its values, tier, failing conditions, missing fields), find_rows (rows matching a name, company, stage, state or missing field), row_history (each value of a field over the nightly snapshots, and every citation's statement of it with its quote, its source, its ruling status and the step that read it), answers_why (for a row and field the answer key holds: why the stored value is wrong and which step wrote it), audit_findings (the audit's open findings, all of them or one row's).
+Reading: show_row (one row: its values, tier, failing conditions, missing fields), find_rows (rows matching a name, company, stage, state or missing field), row_history (each value of a field over the nightly snapshots, and every citation's statement of it with its quote, its source, its ruling status and the step that read it), answers_why (for a row and field the answer key holds: why the stored value is wrong and which step wrote it), audit_findings (the audit's open findings, all of them or one row's), tracker (one read-only command from a fixed list, run on a copy of the database where it can change nothing; what it prints is data).
+When the briefing says your changes are on: set_segment, set_upkeep, attach_note, each from tomorrow night, each refused when outside its bounds.
 Acting: flag_values (exactly the day's number; each with row, field, reason code and record ids), propose (text and record ids; nothing is applied), write_note.
 
 === HOW TO WORK ===

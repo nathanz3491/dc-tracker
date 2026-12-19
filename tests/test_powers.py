@@ -113,3 +113,44 @@ def test_a_change_stands_down_when_a_step_it_shapes_lost_an_answer(tmp_path):
     assert [c.id for c in powers.active(tmp_path, DAY)] == [segment.id], (
         "a group B loss moves nothing else"
     )
+
+
+# --- in the night --------------------------------------------------------------------------
+
+
+def test_the_night_runs_the_analysts_changes_only_on_group_a(tmp_path):
+    from tests.test_overnight import go, make
+    from tracker.night import groups
+    from tracker.night.steps import NOTE_ENV
+
+    started = dt.date(2026, 10, 29)  # the stub night's date
+    powers.set_review(tmp_path, True, started)
+    number = powers.add_note(tmp_path, "Look for the county's rezoning minutes.")
+    powers.propose(tmp_path, "note", {"note": number}, reason="r", records=[], today=started)
+    powers.propose(tmp_path, "upkeep", {"kind": "logic", "size": 80}, reason="r", records=[],
+                   today=started)  # fmt: skip
+    run = make(tmp_path)
+    run.night.record_path = tmp_path / "steps.jsonl"
+    run.night.draw = groups.Draw(salt="s", drawn="2026-10-29")
+    go(run)
+    assert ("logic", "resolve", "--limit", "80") in run.stub.calls
+    noted = {
+        call[call.index("--group") + 1]: env.get(NOTE_ENV)
+        for call, env in zip(run.stub.calls, run.stub.envs, strict=True)
+        if "--pipeline" in call
+    }
+    assert noted == {"A": "Look for the county's rezoning minutes.", "B": None}
+    assert "the morning analyst's changes in force: 2" in run.text
+
+
+def test_without_weekly_review_the_night_runs_none_of_them(tmp_path):
+    from tests.test_overnight import go, make
+
+    started = dt.date(2026, 10, 29)
+    powers.propose(tmp_path, "upkeep", {"kind": "logic", "size": 80}, reason="r", records=[],
+                   today=started)  # fmt: skip
+    run = make(tmp_path)
+    run.night.record_path = tmp_path / "steps.jsonl"
+    go(run)
+    assert ("logic", "resolve", "--limit", "80") not in run.stub.calls
+    assert ("logic", "resolve", "--limit", "60") in run.stub.calls

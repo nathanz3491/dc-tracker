@@ -32,6 +32,11 @@ from tracker.cli import app
 COMMANDS = {
     "analyst",
     "analyst backtest",
+    "analyst changes",
+    "analyst confirm",
+    "analyst notes",
+    "analyst review",
+    "analyst revert",
     "analyst run",
     "analyst show",
     "answers",
