@@ -325,6 +325,25 @@ class Lookups:
         finally:
             engine.dispose()
 
+    def match(
+        self,
+        *,
+        name: str = "",
+        company: str = "",
+        stage: str = "",
+        state: str = "",
+        min_mw: float = 0,
+    ) -> list[int]:
+        """Ids of the rows matching every filter given, in id order. Read-only."""
+        engine, scope = self._session()
+        try:
+            with scope as session:
+                return _matching(
+                    session, name=name, company=company, stage=stage, state=state, min_mw=min_mw
+                )
+        finally:
+            engine.dispose()
+
     def find_rows(
         self,
         missing: str = "",
@@ -335,24 +354,17 @@ class Lookups:
         min_mw: float = 0,
         include_asked_today: bool = False,
         limit: int = 30,
+        name: str = "",
     ) -> str:
         from tracker import clean
-        from tracker.models import Project
 
         limit = max(1, min(int(limit), FIND_LIMIT))
         engine, scope = self._session()
         try:
             with scope as session:
-                query = session.query(Project)
-                if stage:
-                    query = query.filter(Project.phase == stage)
-                if state:
-                    query = query.filter(Project.state == state.upper())
-                if company:
-                    query = query.filter(Project.company.ilike(f"%{company[:60]}%"))
-                if min_mw:
-                    query = query.filter(Project.mw_planned >= float(min_mw))
-                ids = [p.id for p in query.all()]
+                ids = _matching(
+                    session, name=name, company=company, stage=stage, state=state, min_mw=min_mw
+                )
                 if not ids:
                     return "no rows match"
                 cards = clean.scan(session, project_ids=ids).cards
@@ -450,6 +462,26 @@ class Lookups:
                 run=self.night_so_far,
             ),
         ]
+
+
+def _matching(
+    session: Any, *, name: str, company: str, stage: str, state: str, min_mw: float
+) -> list[int]:
+    """The ids `find_rows` and `match` filter: a name or company by part, case aside."""
+    from tracker.models import Project
+
+    query = session.query(Project.id)
+    if name:
+        query = query.filter(Project.name.ilike(f"%{name[:60]}%"))
+    if stage:
+        query = query.filter(Project.phase == stage)
+    if state:
+        query = query.filter(Project.state == state.upper())
+    if company:
+        query = query.filter(Project.company.ilike(f"%{company[:60]}%"))
+    if min_mw:
+        query = query.filter(Project.mw_planned >= float(min_mw))
+    return [row.id for row in query.order_by(Project.id).all()]
 
 
 def last_nights(records: Sequence[record_mod.StepRecord], nights: int = 5) -> list[str]:

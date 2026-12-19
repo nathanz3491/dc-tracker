@@ -131,6 +131,16 @@ def _shared_bytes() -> bytes:
     return path.read_bytes().replace(b"\r\n", b"\n").strip()
 
 
+def industry_background() -> str:
+    """The shared industry block as text, exactly as every prompt carries it.
+
+    For a system message built outside this loader (the morning analyst's,
+    `tracker.night.analyst`): one source, so that model and the article reader read
+    the same background word for word.
+    """
+    return _shared_bytes().decode("utf-8")
+
+
 @lru_cache(maxsize=8)
 def load_prompt(name_or_path: str = "extract-v1") -> Prompt:
     """Load a prompt by name (`extract-v1`) or by path."""
@@ -172,5 +182,6 @@ __all__ = [
     "Prompt",
     "PromptError",
     "available",
+    "industry_background",
     "load_prompt",
 ]

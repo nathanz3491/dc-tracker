@@ -137,6 +137,27 @@ initial build of the v1 PRD.
   one by one, with the flags that make a command write refused by name. Output comes
   back clipped, as data. (`tracker/night/sandbox.py`)
 
+- **A model reads each finished night and writes a note. It changes nothing.** No
+  model chooses the night's steps any more, so after the morning report a model reads
+  what the night did instead: each step's cost and result, the accuracy check against
+  the snapshot the night began with, the audit's open findings, the latest spot checks
+  a person judged, and its own last three notes. It may look up a row, a value's
+  history night by night with the sentence behind each statement, and why the answer
+  key says a value is wrong. It writes a note of five to ten sentences, flags exactly
+  five values for a person to check, each with its reason and the records behind it,
+  and may propose rules; nothing it says is applied. It reads the database read-only,
+  makes at most eight model calls and ten lookups, and spends at most ¥1 a night,
+  written to its own ledger so the night's ceiling cannot stop it while the month still
+  counts it. On 12-18 the director's replies spent their whole 20,000-token limit
+  reasoning and came back empty, so a reply may now use the provider's 65,536, and one
+  cut off or empty is asked once more with reasoning off before the review ends with
+  what it has. Its flags are scored against the answer key and against rulings made
+  later, reported as agreement, since neither is a person's verdict. `tracker analyst
+  backtest` puts three past incidents to it for a person to judge before it is trusted;
+  `tracker analyst show` prints a review; `--no-review` turns it off.
+  (`tracker/night/analyst.py`, `tracker/night/analyst.txt`, `tracker/cli/analyst.py`,
+  `tracker/overnight.py`, `docs/morning-analyst.md`)
+
 - **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
   and ceiling get a line in dollars under the Money meter, and each round's cost and
   each night's spend carry the dollar figure beside the yuan, so the view can be read

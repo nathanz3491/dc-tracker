@@ -174,6 +174,14 @@ director_app = typer.Typer(
 )
 app.add_typer(director_app)
 
+#: The morning review (`tracker.night.analyst`): `run` has a model read one night and
+#: write a note, flags and proposals, read-only; `show` prints a saved one; `backtest`
+#: puts three past incidents to it for a person to judge.
+analyst_app = typer.Typer(
+    name="analyst", help="Review the night that just finished.", no_args_is_help=True
+)
+app.add_typer(analyst_app)
+
 #: Rules that apply to a place, not one campus (`tracker.conditions`): bare
 #: `tracker conditions` lists them; `read` finds them in saved pages, `match` rebuilds
 #: which projects each reaches, `show` and `drop` work on one.

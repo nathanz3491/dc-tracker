@@ -265,6 +265,14 @@ a pass whose reading made a verified answer wrong stops for the rest of the nigh
 the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
 `tracker/overnight.py`'s docstring.
 
+**A model reviews each night after it ends.** After the morning report it reads what
+the night did — each step's cost and result, the accuracy check, the audit's findings,
+the spot checks a person judged — and writes a note of five to ten sentences, flags
+five values for a person to check, and may propose rules. It reads the database
+read-only and changes nothing, on ¥1 a night of its own (`--no-review` turns it off).
+`tracker analyst show` prints the latest review; see [The morning
+analyst](docs/morning-analyst.md).
+
 A command that spends refuses to start in DeepSeek's peak hours (09–12 and 14–18
 Beijing time, Monday to Friday), when every call costs double —
 `TRACKER_PEAK_GUARD=off` in front of it pays the peak rate on purpose, and
@@ -439,6 +447,7 @@ This file is the tour. The detail lives in [`docs/`](docs/README.md):
 | [The terminal interface](docs/tui.md) | `tracker tui` — the six panes, why the run pane cannot fall behind the CLI, verifying it over ssh |
 | [The console, and exporting](docs/console-and-export.md) | The live console, accounts (sign-up, invites, approval), driving it without a browser, publishing it, the reader documentation it serves, the public API, the status page |
 | [The loop director](docs/loop-director.md) | The model that chose every other night's steps until 2026-12-20, off by default since and why: what it may and may not do when asked for, the referee's rules, how it fails safe, and the per-step record every night keeps |
+| [The morning analyst](docs/morning-analyst.md) | The model that reads each night after it ends and changes nothing: what it reads, what it may do, how its flags are checked without a person, and the three past incidents it must diagnose before it is trusted |
 | [Command workflows](docs/workflows/README.md) | The four commands that are pipelines, not operations — `enrich`, `sync`, `duplicates`, `logic` — each with a full-page diagram of its stages |
 | [Architecture](docs/architecture.md) | How the CLI, the database and the console fit together |
 | [Design decisions](docs/design-decisions.md) | Why it works the way it does, and where it diverges from the PRD |

@@ -30,6 +30,10 @@ from tracker.cli import app
 #: Every command `tracker --help` offers, sub-commands qualified by their group.
 #: Captured from the module before it was split, and unchanged by the split.
 COMMANDS = {
+    "analyst",
+    "analyst backtest",
+    "analyst run",
+    "analyst show",
     "answers",
     "answers apply",
     "answers load",
