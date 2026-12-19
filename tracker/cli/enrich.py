@@ -177,6 +177,26 @@ def enrich(
             ),
         ),
     ] = False,
+    group: Annotated[
+        str | None,
+        typer.Option(
+            "--group",
+            help=(
+                "With --select/--all and --draw: choose only rows in this test group, A "
+                "or B. The overnight loop runs each search pass once per group, so a "
+                "change to a pass can be measured on one group against the other."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    draw: Annotated[
+        str | None,
+        typer.Option(
+            "--draw",
+            help="The test groups' draw that --group refers to (its salt, from groups.json).",
+            show_default=False,
+        ),
+    ] = None,
     reread: Annotated[
         bool,
         typer.Option(
@@ -280,6 +300,13 @@ def enrich(
     if fresh and not (select or enrich_all):
         _fail("--fresh is a way of choosing rows; pass it with --select N or --all")
         return
+    if group is not None:
+        if not (select or enrich_all) or basics:
+            _fail("--group is a way of choosing rows; pass it with --select N or --all")
+            return
+        if group not in ("A", "B") or not draw:
+            _fail("--group takes A or B, with the draw it refers to: --group A --draw SALT")
+            return
     if pipeline and (t2 or basics or fields):
         _fail(
             "--pipeline chooses its own rows and fields; pass it without --t2, --basics or --fields"
@@ -364,6 +391,12 @@ def enrich(
 
     # The day `tracker.attempts` stamps its lines with, so "today" means the same day.
     asked_since = utcnow().date() if fresh else None
+    keep = None
+    if group is not None and draw:
+        from tracker.night.groups import group_of
+
+        def keep(project_id: int) -> bool:
+            return group_of(project_id, draw) == group
 
     census = _db_path().parent / "raw" / "census"
     try:
@@ -389,6 +422,7 @@ def enrich(
                     None if enrich_all else select,
                     max_attempts=max_attempts,
                     skip_asked_since=asked_since,
+                    keep=keep,
                 )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
@@ -416,6 +450,7 @@ def enrich(
                     max_attempts=max_attempts,
                     toward_t2=t2,
                     skip_asked_since=asked_since,
+                    keep=keep,
                 )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:

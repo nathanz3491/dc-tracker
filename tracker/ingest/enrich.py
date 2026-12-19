@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
@@ -1018,6 +1019,7 @@ def select_projects(
     max_attempts: int | None = None,
     toward_t2: bool = False,
     skip_asked_since: dt.date | None = None,
+    keep: Callable[[int], bool] | None = None,
 ) -> list[int]:
     """The projects worth spending a bounded budget on, best first.
 
@@ -1067,6 +1069,9 @@ def select_projects(
     field gets two attempts, so a row the night's first pass asked about stays
     pursuable, and closest-first would hand the same rows to a second pass to search
     the same pages again. With it, a later pass the same night goes on down the list.
+
+    **`keep` restricts the choice to the rows it accepts**: the overnight loop's test
+    groups (`tracker.night.groups`), so each group's pass takes the best of its own rows.
     """
     from sqlalchemy import case, desc
 
@@ -1085,6 +1090,8 @@ def select_projects(
         .order_by(desc("n"), desc(Project.mw_planned.is_not(None)), desc(Project.mw_planned))
     )
     ranked = [row[0] for row in session.execute(stmt).all()]
+    if keep is not None:
+        ranked = [project_id for project_id in ranked if keep(project_id)]
     cap = attempts.DEFAULT_MAX_ATTEMPTS if max_attempts is None else max_attempts
 
     if toward_t2:
@@ -1127,6 +1134,7 @@ def select_pipeline(
     *,
     max_attempts: int | None = None,
     skip_asked_since: dt.date | None = None,
+    keep: Callable[[int], bool] | None = None,
 ) -> list[int]:
     """Campuses being built or permitted that lack an online date or planned capacity.
 
@@ -1141,8 +1149,8 @@ def select_pipeline(
     its date moves the forward views more than a 20 MW one. A campus is skipped when
     both of its missing fields have been asked about to the limit with nothing
     published since (`pursuable`), and comes back the moment it gains a citation that
-    was. `skip_asked_since` passes over campuses asked about since that day, as in
-    `select_projects`.
+    was. `skip_asked_since` passes over campuses asked about since that day, and `keep`
+    restricts the choice to a test group's rows, as in `select_projects`.
     """
     from sqlalchemy import desc, or_
 
@@ -1153,6 +1161,8 @@ def select_pipeline(
         .where(or_(Project.expected_online.is_(None), Project.mw_planned.is_(None)))
         .order_by(desc(Project.mw_planned.is_not(None)), desc(Project.mw_planned), Project.id)
     ).all()
+    if keep is not None:
+        ranked = [project_id for project_id in ranked if keep(project_id)]
     chosen: list[int] = []
     for project_id in ranked:
         if limit is not None and len(chosen) >= limit:

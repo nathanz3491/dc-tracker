@@ -305,6 +305,11 @@ KINDS: Final[dict[str, Kind]] = {
     )
 }
 
+#: The steps that look for values. They can spend whatever money is left, so on a
+#: fixed night each one stops where the upkeep still to come in its round would be
+#: starved (`Night.reserve`).
+FILL: Final = frozenset({"pipeline", "enrich", "rows"})
+
 #: The kinds that read a row the duplicate pass may fold, so it goes before them in a
 #: round; and the kinds the tranche review reads the result of.
 AFTER_DUPLICATES: Final = frozenset(
@@ -339,6 +344,9 @@ class Step:
     why: str = ""
     #: The director's prediction: cny, searches, minutes, result.
     expect: dict[str, float] = field(default_factory=dict)
+    #: The test group whose rows a search pass is restricted to (`tracker.night.groups`),
+    #: or "" for a step over every row.
+    group: str = ""
 
     def as_json(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
@@ -373,6 +381,8 @@ class Context:
     twin_since: str
     #: The news step placed the new rows this round, so `free` need not.
     placed: bool = False
+    #: The standing draw's salt, which decides each row's test group; "" with none.
+    draw: str = ""
 
 
 def label(step: Step, c: Context) -> str:
@@ -402,13 +412,14 @@ def label(step: Step, c: Context) -> str:
         return f"suspects — a model re-reads the {n} likeliest-wrong value(s)"
     if k == "tranches":
         return f"tranches — a model nests the tranches of {n} campus(es) that do not add up"
+    group = f", group {step.group}" if step.group else ""
     if k == "pipeline":
         return (
             f"enrich — {n} campus(es) being built or permitted with no date or capacity, "
-            f"{step.budget} article budget"
+            f"{step.budget} article budget{group}"
         )
     if k == "enrich":
-        return f"enrich — {n} row(s) below T2, {step.budget} article budget"
+        return f"enrich — {n} row(s) below T2, {step.budget} article budget{group}"
     if k == "rows":
         asked = f", {', '.join(step.fields)}" if step.fields else ""
         return f"enrich — {len(step.rows)} row(s) the director chose{asked}, {step.budget} article budget"
@@ -423,6 +434,8 @@ def commands(step: Step, c: Context) -> list[Command]:
     """The `tracker` commands one step runs, in order."""
     o, n, k = c.options, step.size, step.kind
     fresh = ("--fresh",) if step.fresh else ()
+    if step.group and c.draw:
+        fresh += ("--group", step.group, "--draw", c.draw)
     if k == "news":
         return [
             Command(("discover", "--no-show")),
@@ -591,8 +604,26 @@ FIXED_PASSES: Final = 6
 SECOND_SUSPECTS: Final = 2
 
 
-def fixed_round(o: Any, number: int, paid: frozenset[str] = frozenset()) -> list[Step]:
+def split(step: Step, order: tuple[str, ...]) -> list[Step]:
+    """One search pass as one pass per test group, in `order`: each takes its share of
+    the rows and of the articles, the first group the odd one over."""
+    out = []
+    for i, group in enumerate(order):
+        size = step.size // len(order) + (1 if i < step.size % len(order) else 0)
+        budget = step.budget // len(order) + (1 if i < step.budget % len(order) else 0)
+        if size > 0:
+            out.append(dataclasses.replace(step, size=size, budget=budget, group=group))
+    return out
+
+
+def fixed_round(
+    o: Any, number: int, paid: frozenset[str] = frozenset(), order: tuple[str, ...] = ()
+) -> list[Step]:
     """The fixed schedule's round `number`, step by step — `Night.run_round` as it was.
+
+    With `order` (the night's test groups, `tracker.night.groups.order`), each search
+    pass runs once per group on its share of the rows: the comparison between groups
+    is how a change to a pass is measured.
 
     The order is the argument the `tracker.overnight` docstring makes: the news first
     (round 1), the rule reader right after it (round 1: it reads the pages the news
@@ -634,10 +665,13 @@ def fixed_round(o: Any, number: int, paid: frozenset[str] = frozenset()) -> list
     out.append(Step("tranches", size=o.nest))
     fresh = number > 1
     busy = number <= o.enrich_rounds
+    passes = []
     if o.pipeline > 0 and (busy or "pipeline" in paid):
-        out.append(Step("pipeline", size=o.pipeline, budget=o.pipeline_budget, fresh=fresh))
+        passes.append(Step("pipeline", size=o.pipeline, budget=o.pipeline_budget, fresh=fresh))
     if o.do_enrich and (busy or "enrich" in paid):
-        out.append(Step("enrich", size=o.enrich, budget=o.enrich_budget, fresh=fresh))
+        passes.append(Step("enrich", size=o.enrich, budget=o.enrich_budget, fresh=fresh))
+    for step in passes:
+        out += split(step, order) if order else [step]
     if number == 1 and o.reread > 0:
         out.append(Step("reread", size=o.reread))
     if number == 1 and o.recheck > 0:
@@ -700,6 +734,7 @@ __all__ = [
     "AFTER_LOGIC",
     "EFFORTS",
     "EFFORT_RANK",
+    "FILL",
     "FIXED_PASSES",
     "KINDS",
     "NOTE_CHARS",
@@ -721,4 +756,5 @@ __all__ = [
     "gate",
     "label",
     "manual",
+    "split",
 ]

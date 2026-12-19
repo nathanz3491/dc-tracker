@@ -63,10 +63,21 @@ class Metrics(NamedTuple):
     #: 2026-11-10 lack both.
     rules: int = 0
     exposed: int = 0
+    #: Values held on the fields a reader acts on (:data:`ACT_ON`): what the test
+    #: groups' search passes are compared on. Records written before 2026-12-20 lack it.
+    acton: int = 0
 
 
 #: Which way is better, per count.
 BETTER_LOWER: Final = frozenset({"findings", "groups", "below"})
+
+#: The fields a reader acts on, as the test groups count them: a value found on one
+#: of these is what a search pass is for. Not investment: it is the field most often
+#: wrong when filled (11-10: the search agent's figures were 0 of 5 right) and the
+#: agent's own finds are never set (`upsert.WITHHELD`), so a pass is not credited with
+#: it. Not the stage, which always holds a value, nor the county or coordinates, which
+#: the free phase derives from the city.
+ACT_ON: Final = ("mw_planned", "mw_built", "expected_online", "first_announced", "city")
 
 
 def probe(db_path: Path) -> Metrics:
@@ -86,8 +97,16 @@ def probe(db_path: Path) -> Metrics:
                 (case((getattr(Project, f).is_not(None), 1), else_=0) for f in TRACKED_FIELDS),
                 start=literal(0),
             )
-            values, rows = session.execute(
-                select(func.coalesce(func.sum(filled), 0), func.count(Project.id))
+            acted = sum(
+                (case((getattr(Project, f).is_not(None), 1), else_=0) for f in ACT_ON),
+                start=literal(0),
+            )
+            values, acton, rows = session.execute(
+                select(
+                    func.coalesce(func.sum(filled), 0),
+                    func.coalesce(func.sum(acted), 0),
+                    func.count(Project.id),
+                )
             ).one()
             rules = session.scalar(select(func.count(Condition.id)))
             exposed = session.scalar(select(func.count(distinct(Exposure.project_id))))
@@ -99,6 +118,7 @@ def probe(db_path: Path) -> Metrics:
                 int(rows),
                 int(rules or 0),
                 int(exposed or 0),
+                int(acton),
             )
     finally:
         engine.dispose()
@@ -257,10 +277,25 @@ class StepRecord:
     version: str = ""
     #: Set when the night stopped inside this step (a ceiling).
     stopped: str = ""
+    #: The test group a search pass was restricted to, or "" (`tracker.night.groups`).
+    group: str = ""
+    #: The yuan the step's commands could spend up to, when it was held below the
+    #: night's ceiling to keep money for the upkeep after it; None when it was not.
+    ceiling: float | None = None
 
     @property
     def failed(self) -> bool:
         return any(code != 0 for code in self.exits)
+
+    @property
+    def found(self) -> int | None:
+        """Values the step added on the fields a reader acts on (:data:`ACT_ON`), or
+        None when either count was not taken or predates the field."""
+        if not self.before or not self.after:
+            return None
+        if "acton" not in self.before or "acton" not in self.after:
+            return None
+        return int(self.after["acton"]) - int(self.before["acton"])
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -542,10 +577,120 @@ def backfill(log_path: Path, ledgers: Path, tz: dt.tzinfo, *, since: str = "") -
     return out
 
 
+# --- the test groups --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GroupNight:
+    """One night's search passes for one test group: what they cost and found."""
+
+    night: str
+    group: str
+    cny: float
+    #: Values added on the fields a reader acts on (:data:`ACT_ON`).
+    found: int
+    passes: int
+
+    @property
+    def per_cny(self) -> float | None:
+        return self.found / self.cny if self.cny > 0 else None
+
+
+def group_nights(records: Sequence[StepRecord], since: str = "") -> list[GroupNight]:
+    """Each night's search passes per test group, from night id `since` on.
+
+    A pass whose counts were not taken is left out of both its cost and what it found,
+    so a group's yield per yuan is never read off half a measurement.
+    """
+    sums: dict[tuple[str, str], list[float]] = {}
+    for r in records:
+        if not r.group or (since and r.night[: len(since)] < since):
+            continue
+        found = r.found
+        if found is None:
+            continue
+        s = sums.setdefault((r.night, r.group), [0.0, 0.0, 0.0])
+        s[0] += r.cny
+        s[1] += found
+        s[2] += 1
+    return [
+        GroupNight(night, group, round(c, 4), int(f), int(k))
+        for (night, group), (c, f, k) in sorted(sums.items())
+    ]
+
+
+#: Nights of both groups before the report gives an interval for their difference.
+GROUP_NIGHTS_FOR_INTERVAL: Final = 3
+#: The normal distribution's 90th percentile: an 80% interval is the mean +- this many
+#: standard errors. Rough for a handful of nights, and said to be.
+Z80: Final = 1.2816
+
+
+def _rate(found: float, cny: float) -> str:
+    return f"{found / cny:.1f} per yuan" if cny > 0 else "n/a per yuan"
+
+
+def group_report(records: Sequence[StepRecord], drawn: str, night: str) -> list[str]:
+    """The test groups' search passes side by side, tonight and since the draw.
+
+    Each night's difference is group A's values per yuan less group B's, paired by
+    night so the news and the money move both alike. Until a change is chosen for
+    group A, both run the same rule, and the difference shows how far two groups
+    drift apart by chance alone: the yardstick any change is then held to.
+    """
+    rows = group_nights(records, drawn.replace("-", ""))
+    out = [f"    drawn {drawn}; group A takes a change under test, group B keeps today's rule"]
+    tonight = [g for g in rows if g.night == night]
+    for g in tonight:
+        out.append(
+            f"    tonight {g.group}: {g.passes} pass(es), ¥{g.cny:.2f}, {g.found} value(s) "
+            f"on the fields a reader acts on, {_rate(g.found, g.cny)}"
+        )
+    if not tonight:
+        out.append("    tonight: no search pass was measured")
+    totals: dict[str, list[float]] = {}
+    by_night: dict[str, dict[str, GroupNight]] = defaultdict(dict)
+    for g in rows:
+        t = totals.setdefault(g.group, [0.0, 0.0])
+        t[0] += g.cny
+        t[1] += g.found
+        by_night[g.night][g.group] = g
+    nights = sorted(by_night)
+    for group in sorted(totals):
+        cny, found = totals[group]
+        out.append(
+            f"    since the draw {group}: ¥{cny:.2f}, {int(found)} value(s), {_rate(found, cny)}"
+        )
+    pairs = [
+        a.per_cny - b.per_cny
+        for n in nights
+        if (a := by_night[n].get("A")) is not None
+        and (b := by_night[n].get("B")) is not None
+        and a.per_cny is not None
+        and b.per_cny is not None
+    ]
+    if len(pairs) >= GROUP_NIGHTS_FOR_INTERVAL:
+        mean = statistics.mean(pairs)
+        half = Z80 * statistics.stdev(pairs) / len(pairs) ** 0.5
+        out.append(
+            f"    A less B, per yuan, over {len(pairs)} night(s): {mean:+.2f} "
+            f"(80% interval {mean - half:+.2f} to {mean + half:+.2f}, rough)"
+        )
+    else:
+        out.append(
+            f"    A less B: {len(pairs)} night(s) with both groups measured; "
+            f"an interval needs {GROUP_NIGHTS_FOR_INTERVAL}"
+        )
+    return out
+
+
 __all__ = [
+    "ACT_ON",
     "FILENAME",
+    "GROUP_NIGHTS_FOR_INTERVAL",
     "PRICE_NIGHTS",
     "Cost",
+    "GroupNight",
     "Metrics",
     "Price",
     "RulesTonight",
@@ -553,6 +698,8 @@ __all__ = [
     "append",
     "backfill",
     "cost_of",
+    "group_nights",
+    "group_report",
     "ledger_size",
     "ledger_slice",
     "per_night",

@@ -295,6 +295,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final, NamedTuple, Protocol
 
 from tracker import spend
+from tracker.night import groups as groups_mod
 from tracker.night import record as record_mod
 from tracker.night import referee
 from tracker.night import steps as steps_mod
@@ -972,6 +973,12 @@ class Night:
     #: What the rule reader and the matching did since the night began (naive UTC), for
     #: the morning report (`record.rules_tonight`), or None to leave the line out.
     rules_read: Callable[[dt.datetime], record_mod.RulesTonight] | None = None
+    #: Each kind's measured price over recent nights (`record.prices`): what the money
+    #: kept for upkeep is reckoned at. Empty: nothing is kept back.
+    prices: dict[str, record_mod.Price] = field(default_factory=dict)
+    #: The rows' test groups (`groups.Draw`): each search pass runs once per group.
+    #: None: every pass runs over every row, as before 2026-12-20.
+    draw: groups_mod.Draw | None = None
     night_id: str = ""
     version: str = ""
 
@@ -1251,20 +1258,36 @@ class Night:
 
     # --- steps --------------------------------------------------------------------------
 
-    def run_step(self, step: Step, number: int) -> bool:
+    def run_step(
+        self, step: Step, number: int, *, ceiling: float | None = None, why: str = ""
+    ) -> bool:
         """One step: its ceiling check, its phase line, its commands, its record.
 
         True stops the night. The commands, their order and the phase line are the
         ones the fixed loop always ran (`tracker.night.steps`); what is new is that
-        every step leaves a record of what it cost and what it changed.
+        every step leaves a record of what it cost and what it changed. `ceiling` holds
+        the step's commands below the night's money ceiling (`reserve`), and `why` says
+        so under its phase line.
         """
         gate = steps_mod.gate(step)
         if gate is not None and self.capped(gate):
             return True
-        context = steps_mod.Context(self.options, number, self.twin_since, placed=self.placed)
+        context = steps_mod.Context(
+            self.options,
+            number,
+            self.twin_since,
+            placed=self.placed,
+            draw=self.draw.salt if self.draw is not None else "",
+        )
         self.log.phase(steps_mod.label(step, context))
+        if why:
+            self.log.line(f"    {why}")
         started, mark, before = self.clock(), record_mod.ledger_size(self.ledger), self.metrics
         extra = steps_mod.env(step)
+        if ceiling is not None:
+            # The commands stop themselves here, as at the night's own ceiling: each
+            # asks the ledger before every item (`spend.ceiling_reached`).
+            extra = {**extra, "TRACKER_SPEND_CEILING_CNY": f"{ceiling:.2f}"}
         exits: list[int] = []
         stopped = ""
         for command in steps_mod.commands(step, context):
@@ -1277,7 +1300,7 @@ class Night:
         self.tonight.add(step)
         if not stopped:
             self.metrics = self.take_metrics()
-        self.keep(step, number, context, started, mark, exits, before, stopped)
+        self.keep(step, number, context, started, mark, exits, before, stopped, ceiling)
         if stopped:
             return True
         if step.kind == "twins":
@@ -1313,6 +1336,7 @@ class Night:
         exits: list[int],
         before: record_mod.Metrics | None,
         stopped: str,
+        ceiling: float | None = None,
     ) -> None:
         cost = record_mod.cost_of(record_mod.ledger_slice(self.ledger, mark))
         after = None if stopped else self.metrics
@@ -1345,6 +1369,8 @@ class Night:
             why=step.why,
             version=self.version,
             stopped=stopped,
+            group=step.group,
+            ceiling=ceiling,
         )
         self.records.append(made)
         if self.record_path is not None:
@@ -1355,34 +1381,97 @@ class Night:
     # --- the fixed schedule ---------------------------------------------------------------
 
     def fixed_round(self, number: int) -> bool:
-        plan = steps_mod.fixed_round(self.options, number, paid=self.paying())
+        plan = steps_mod.fixed_round(
+            self.options, number, paid=self.paying(), order=self.group_order()
+        )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
         return self.run_fixed(plan, number)
+
+    def group_order(self) -> tuple[str, ...]:
+        """Tonight's test groups, in the order their passes run; () with no draw."""
+        if self.draw is None:
+            return ()
+        return groups_mod.order(self.started.date())
 
     def paying(self) -> frozenset[str]:
         """The enrich kinds whose last pass tonight filled enough values to earn another.
 
         Read from the step records, so a pass is judged on what it changed, not on what
         it was asked: `steps.PASS_YIELD` values or more, the command exiting cleanly,
-        and fewer than `steps.FIXED_PASSES` passes of the kind so far.
+        and fewer than `steps.FIXED_PASSES` passes of the kind so far. With test groups
+        a round runs a kind's pass once per group, and the round's group passes are
+        judged together, as the one pass they stand for.
         """
         out = set()
         for kind in steps_mod.SELECTING:
-            passes = [r for r in self.records if r.kind == kind]
-            if not passes or len(passes) >= steps_mod.FIXED_PASSES:
+            records = [r for r in self.records if r.kind == kind]
+            if not records:
                 continue
-            last = passes[-1]
-            if not last.failed and (last.result or 0) >= steps_mod.PASS_YIELD:
+            last = records[-1]
+            batch = (
+                [r for r in records if r.group and r.round == last.round] if last.group else [last]
+            )
+            passes = sum(1 for r in records if not r.group) + len(
+                {r.round for r in records if r.group}
+            )
+            if passes >= steps_mod.FIXED_PASSES:
+                continue
+            filled = sum(r.result or 0 for r in batch)
+            if not any(r.failed for r in batch) and filled >= steps_mod.PASS_YIELD:
                 out.add(kind)
         return frozenset(out)
 
+    def reserve(self, ahead: Sequence[Step]) -> tuple[float, list[str]]:
+        """Yuan the upkeep still to come this round needs, at its dear price, and its kinds.
+
+        On 2026-12-15 the night reached its money ceiling before the re-read of articles
+        an old prompt had read: the search passes in front of it had taken the money. An
+        upkeep kind's nightly minimum (`steps.Kind.floor`) is priced at the 90th
+        percentile of its recent price per unit (`record.prices`), so a dear night still
+        leaves enough. A kind with no price on record keeps nothing back.
+        """
+        kept, kinds = 0.0, []
+        for step in ahead:
+            kind = steps_mod.KINDS[step.kind]
+            if step.kind in steps_mod.FILL or not kind.floor:
+                continue
+            price = self.prices.get(step.kind)
+            if price is None or price.cny is None:
+                continue
+            kept += min(step.size, kind.floor) * price.cny[2]
+            if step.kind not in kinds:
+                kinds.append(step.kind)
+        return kept, kinds
+
     def run_fixed(self, plan: list[Step], number: int) -> bool:
-        """The fixed steps in order; on a fixed night the director predicts beside them."""
+        """The fixed steps in order; on a fixed night the director predicts beside them.
+
+        A search pass may spend only what the upkeep after it in the round does not need
+        (`reserve`): its commands are held to a lower ceiling, and it is not run at all
+        when nothing is left over. The night's own ceiling is unchanged.
+        """
         for i, step in enumerate(plan):
             if self.shadow is not None and i % CHECK_IN_EVERY == 0:
                 self.shadow_check_in(number, plan[i:], at_start=i == 0)
-            if self.run_step(step, number):
+            ceiling, why = None, ""
+            if step.kind in steps_mod.FILL:
+                kept, kinds = self.reserve(plan[i + 1 :])
+                if kept > 0:
+                    ceiling = round(float(self.cny_cap) - kept, 2)
+                    names = ", ".join(kinds)
+                    if round(self.spent().cny, 2) >= ceiling:
+                        who = f"{step.kind} {step.group}".strip()
+                        self.log.line(
+                            f"    {who}: not run — the ¥{kept:.2f} the night has left is kept "
+                            f"for {names}"
+                        )
+                        continue
+                    why = (
+                        f"may spend to ¥{ceiling:.2f} of the night's ¥{self.cny_cap}, keeping "
+                        f"¥{kept:.2f} for {names}"
+                    )
+            if self.run_step(step, number, ceiling=ceiling, why=why):
                 return True
         return False
 
@@ -1411,7 +1500,7 @@ class Night:
         ran = {r.kind for r in self.records if r.round == number}
         plan = [
             s
-            for s in steps_mod.fixed_round(self.options, number)
+            for s in steps_mod.fixed_round(self.options, number, order=self.group_order())
             if s.kind not in ran and self.fixed_allowed(s, fallback=True)
         ]
         return self.run_fixed(plan, number)
@@ -1783,6 +1872,15 @@ class Night:
             log.say("how the night was chosen")
             for line in self.choice_report():
                 log.line(line)
+        if self.draw is not None and self.record_path is not None:
+            # The search passes per test group, tonight and since the draw: the only
+            # comparison here that tonight's amount of news cannot move.
+            log.say("the test groups")
+            night = self.night_id or f"{self.started:%Y%m%d-%H%M%S}"
+            for line in record_mod.group_report(
+                record_mod.read(self.record_path), self.draw.drawn, night
+            ):
+                log.line(line)
 
     def report_rules(self) -> None:
         """One line on rules that apply to a place: pages read, rules kept and how many
@@ -1815,14 +1913,16 @@ class Night:
                 out.append(f"    it stopped the night: {self.stop_why}")
         if self.shadow_stopped:
             out.append(f"    the background predictions stopped: {self.shadow_stopped}")
-        out.append(f"    the director's own spend: ¥{self.director_spent():.2f}")
+        if self.director is not None or self.shadow_used:
+            out.append(f"    the director's own spend: ¥{self.director_spent():.2f}")
         out.append(
             "    round  step        size  origin    ¥        searches  minutes  result (expected)"
         )
         for r in self.records:
             expected = r.expect.get("result")
+            step = f"{r.kind} {r.group}".strip()
             out.append(
-                f"    {r.round:>5}  {r.kind:<10} {r.size:>5}  {r.origin:<8} {r.cny:>7.2f}  "
+                f"    {r.round:>5}  {step:<10} {r.size:>5}  {r.origin:<8} {r.cny:>7.2f}  "
                 f"{r.searches:>8}  {r.minutes:>7.1f}  "
                 f"{'?' if r.result is None else r.result}"
                 + (f" ({expected:g})" if expected is not None else "")
@@ -1973,6 +2073,8 @@ def build(o: Options, stream: BinaryIO) -> Night:
         ),
         director_spent=lambda: director_spend(ledger),
         rules_read=lambda since: record_mod.rules_tonight(db, since),
+        prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
+        draw=groups_mod.load(ledger.parent, started.date()),
         night_id=f"{started:%Y%m%d-%H%M%S}",
         version=__version__,
     )
