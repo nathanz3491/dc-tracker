@@ -459,6 +459,10 @@ class Options:
     mode: str = "fixed"
     #: Run a recorded directed night's steps again, without a model.
     replay: Path | None = None
+    #: After the morning report, a model reads the night and writes a note, flags and
+    #: proposals (`tracker.night.analyst`): read-only, on ¥1 of its own, skipped when no
+    #: model key is set. `--no-review` turns it off.
+    review: bool = True
     #: Set by the shell, not by a person: the checkout, and what `tracker.spend
     #: allowance` printed (possibly nothing).
     repo: Path = field(default_factory=Path.cwd)
@@ -699,6 +703,18 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         help="run the steps a directed night recorded (data/runs/director-*.jsonl) "
         "again, without a model",
+    )
+    reviewing = p.add_mutually_exclusive_group()
+    reviewing.add_argument(
+        "--review",
+        dest="review",
+        action="store_true",
+        default=d.review,
+        help="after the morning report, have a model read the night and write a note, "
+        "flags and proposals; read-only, on ¥1 of its own (default on when a model key is set)",
+    )
+    reviewing.add_argument(
+        "--no-review", dest="review", action="store_false", help="no morning review"
     )
     a("--repo", type=Path, default=None, help=argparse.SUPPRESS)
     a("--allowance", default=None, help=argparse.SUPPRESS)
@@ -1165,6 +1181,11 @@ class Night:
         self.list_losses()
         self.match_rules()
         self.morning_report()
+        # A model reads the night just finished and writes a note; it changes nothing,
+        # and nothing that happens to it fails the night (`tracker.night.analyst`).
+        from tracker.night.analyst import after_night
+
+        after_night(self)
         # Tidying up after the night must not fail it.
         with contextlib.suppress(Exception):
             self.on_finish()

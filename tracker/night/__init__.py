@@ -17,7 +17,10 @@ and measures it:
   lookups it may call;
 * :mod:`tracker.night.director` — the model's side: one conversation a night, a
   check-in at each round and after every three steps, and the fallback to the fixed
-  schedule when it fails.
+  schedule when it fails;
+* :mod:`tracker.night.analyst` — the morning review: a model reads the night just
+  finished, read-only, and writes a note, flags for a person and proposals; nothing it
+  says is applied.
 
 The principle the package follows: the model chooses; code decides whether the choice
 is allowed, carries it out, and measures it. The worst night a director can produce is

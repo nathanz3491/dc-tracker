@@ -9,7 +9,7 @@ guarantee enforced by SQLite itself.
 entrance.** `_shared.py` holds the Typer app, its sub-groups, the two consoles and
 the dozen helpers every command uses; `_render.py` holds the printers more than one
 family needs. Each family is a module — `logic`, `duplicates`, `ingest`, `sync`,
-`queue`, `enrich`, `projects`, `capacity`, `quality`, `answers`, `checks`, `suspect`, `lock`, `people`, `serve`, `tranches`, `companies`, `provider` — imported below for
+`queue`, `enrich`, `projects`, `capacity`, `quality`, `answers`, `checks`, `suspect`, `lock`, `director`, `analyst`, `people`, `serve`, `tranches`, `companies`, `provider` — imported below for
 the side effect of registering its commands on those groups.
 
 A new command goes in the family module that owns its subject, or starts a new one.
@@ -51,6 +51,7 @@ from tracker.cli import suspect as _suspect  # noqa: F401
 from tracker.cli import lock as _lock  # noqa: F401
 from tracker.cli import loop as _loop  # noqa: F401
 from tracker.cli import director as _director  # noqa: F401
+from tracker.cli import analyst as _analyst  # noqa: F401
 from tracker.cli import duplicates as _duplicates  # noqa: F401
 from tracker.cli import serve as _serve  # noqa: F401
 from tracker.cli import people as _people  # noqa: F401

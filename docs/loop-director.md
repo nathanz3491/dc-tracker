@@ -2,7 +2,8 @@
 
 **Off by default since 2026-12-20**: every night runs the fixed schedule, and the
 director runs only when `--mode auto` or `--mode director` asks for it. [Who chooses,
-which night](#who-chooses-which-night) says why.
+which night](#who-chooses-which-night) says why. A model reads each night after it ends
+instead, and changes nothing: see [the morning analyst](morning-analyst.md).
 
 Since 2026-11-05 the nightly loop's steps can be chosen by a model instead of by the
 fixed schedule in `tracker/overnight.py`. This page says what the director may and may
