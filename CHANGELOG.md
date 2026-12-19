@@ -93,6 +93,27 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **A proposed rule now shows what it would fix, lose and empty before it is
+  adopted.** On
+  2026-11-11 a check that fixed 7 of the 13 wrong investment figures on the answer
+  key would also have emptied 86 of 628 stored investment figures, about half of them
+  right, and only a hand count showed it. `tracker answers try` now builds a rule from
+  a registry of fifteen checks: one named check, its settings (`--param key=value`),
+  the fields it guards, and what it does to a value it names (`--action`): empty it,
+  hold it for a person's ruling, or only flag it. `--rule` takes the same thing as
+  JSON. Every run reports what the rule fixes, loses and leaves wrong on the answer
+  key; how many stored values across the database it touches, empties or moves to
+  another statement; and an estimate, with its interval, of how many of those are
+  right. Besides the five checks it already knew, which count exactly as before, it
+  can test a sentence for a price paid, a loan, somebody else's estimate or a word of
+  wider scope; a directory as a value's only source; investment outside the audit's
+  dollars-per-megawatt band; capacity read in kilowatts; the same figure stored on
+  another campus of the company; a figure already ruled a misreading; and a
+  first-announced date after a milestone already on the row. `--list` alone prints
+  the checks with their settings, `--json` answers scripts, and the morning analyst
+  planned in the director rebuild can call the same thing in-process. Reads only.
+  (`tracker/check_registry.py`, `tracker/cli/answers.py`, `docs/data-quality.md`)
+
 - **Bounds for what the morning analyst may change on its own word.** Three small
   changes: leave out or move up rows of one kind in group A's search order, size an
   upkeep step between its nightly minimum and one and a half times its default, and

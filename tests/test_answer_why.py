@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from tracker import answer_why
+from tracker import answer_why, check_registry
 from tracker.ingest.records import IngestRecord, SourceRecord
 from tracker.models import AnswerKey, Project
 from tracker.upsert import upsert_record
@@ -93,7 +93,7 @@ def test_a_trial_counts_what_it_fixes_and_loses_and_what_it_would_empty_elsewher
     _answer(session, filing, "80000000")
     _campus(session, "Unkeyed", "The project would cost $1 billion if completed.", 1e9)
 
-    got = answer_why.trial(session, "hedge")
+    got = check_registry.evaluate(session, {"check": "hedge"}).fields["investment_usd"]
     assert (got.fixed, got.lost) == (1, 1), "fixes the guess, loses the filing's own estimate"
     assert got.held == 3 and len(got.emptied) == 3
 

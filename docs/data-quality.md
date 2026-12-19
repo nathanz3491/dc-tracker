@@ -522,7 +522,8 @@ tracker answers                              # how the database scores, per fiel
 tracker answers --against <snapshot.db>      # both scored; every answer a change moved
 tracker answers show --project 597           # each answer beside what the row holds
 tracker answers why --field investment_usd   # why each wrong one is wrong; who wrote it
-tracker answers try kind --list              # what a sentence check would change (hedge, wide, either, kind, covers)
+tracker answers try kind --list              # what one check would fix, lose and empty, value by value
+tracker answers try --list                   # every check a rule can be built from, with its settings
 ```
 
 **`why` says what a score cannot.** For each stored value the key judges not right
@@ -653,6 +654,42 @@ which was decided on 2026-10-31. Correctness is enforced by the protocol instead
 
 A merge carries the folded row's answers to the survivor. The two were one campus,
 so the survivor's own answer for a field stands.
+
+### Weighing a rule before it is adopted
+
+**Every proposed rule comes with its counts.** On 2026-11-11, refusing every hedged
+sentence fixed 7 of the 13 wrong investment figures on the key and lost none of the
+right ones. It would also have emptied 86 of 628 stored investment figures, about half
+of them right. The key alone said yes; only the count across the database said no. So
+`answers try` builds a rule from a registry of checks and always reports both, for a
+person or for the morning analyst planned in the director rebuild, which calls the same
+thing in-process (`check_registry.evaluate`).
+
+**A check tests one statement a value rests on**: its sentence (a guess, a wider scope,
+a price paid, a loan, somebody else's estimate), its publisher (a directory restating
+others), its figure against the campus (outside the audit's dollars-per-megawatt band,
+or kilowatts read as megawatts), the same figure stored on another campus of the
+company, a figure already ruled a misreading, or a first-announced date after a
+milestone already on the row. `--list` prints all fifteen with their settings. **A
+rule** is a check, its settings, its fields and an action: `empty` refuses the sentences
+for good; `hold` sets them aside until a person rules, so meanwhile the row reads as it
+would under `empty` and the touched count is the queue it adds; `flag` changes nothing.
+
+**What comes back**: on the key, wrong values fixed, right values lost and wrong values
+left; across the database, values touched, emptied and moved to another statement; and
+an estimate of how many touched values are right, from the share right among the
+touched values the key covers, with its 95% interval and the number of answers behind
+it. Read it as a rough guide: the key's few hundred answers sit on the campuses carrying
+the most money and on rows people corrected, not on a random draw. Emptied and touched
+are floors, because a statement the evidence gate could not confirm still counts as
+able to stand in, though the merge no longer lets one set these fields. The five checks
+`try` knew before count exactly as they did, and nothing here writes.
+
+```bash
+tracker answers try per_mw --param hi=50m --action flag
+tracker answers try repeat_ruled_out --param reasons=misread,superseded --list
+tracker --json answers try --rule '{"check": "secondhand", "fields": ["mw_planned"]}'
+```
 
 ## The suspicion score
 
