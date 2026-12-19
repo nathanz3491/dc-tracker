@@ -393,57 +393,226 @@ def why_cmd(
 @answers_app.command("try")
 def try_cmd(
     check: Annotated[
-        str, typer.Argument(help="A check on a value's sentence: hedge, wide, either.")
-    ],
+        str | None,
+        typer.Argument(
+            help="A check from the registry, e.g. hedge, kind, per_mw; `--list` alone "
+            "names them all.",
+            show_default=False,
+        ),
+    ] = None,
     field: Annotated[
-        str, typer.Option("--field", help="The field it would guard.")
-    ] = "investment_usd",
+        list[str] | None,
+        typer.Option(
+            "--field",
+            help="A field the rule guards (repeatable). Default: the check's own; "
+            "investment for hedge, wide, either, kind and covers.",
+            show_default=False,
+        ),
+    ] = None,
+    param: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--param",
+            help="One of the check's settings, as key=value (repeatable); `--list` "
+            "alone shows each check's.",
+            show_default=False,
+        ),
+    ] = None,
+    action: Annotated[
+        str,
+        typer.Option(
+            "--action",
+            help="What the rule does to a value it names: empty (refuse its sentences), "
+            "hold (set them aside for a person's ruling) or flag (change nothing).",
+        ),
+    ] = "empty",
+    rule: Annotated[
+        str | None,
+        typer.Option(
+            "--rule",
+            help='The whole rule as JSON instead: {"check": ..., "params": {...}, '
+            '"action": ..., "fields": [...]}.',
+            show_default=False,
+        ),
+    ] = None,
     show: Annotated[
         bool,
-        typer.Option("--list", help="Every value it would empty or change, with its sentence."),
+        typer.Option(
+            "--list",
+            help="With a check: every value it would touch, with its sentence. Alone: "
+            "every check the registry knows, with its settings.",
+        ),
     ] = False,
+    sample: Annotated[
+        int, typer.Option("--sample", help="How many touched values `--json` draws to read.")
+    ] = 10,
 ) -> None:
-    """What refusing the sentences a check names would do, before it is built.
+    """What a proposed rule would fix, lose and empty, before it is adopted.
 
     On the answer key: the wrong values it would fix, the right ones it would lose,
     the wrong ones it would leave. Across the database: how many stored values it
-    would empty, and how many would fall to another statement. The second count is
-    the one that stopped the first check tried: it fixed 7 of 13 wrong investment
-    figures and lost none of the right, and would have emptied 86 of 628, half of them
-    good. Reads only.
+    would touch, empty, or let fall to another statement, and an estimate of how many
+    of those are right, from the share right among the answer-key values it touches.
+    That second count is the one that stopped the first check tried: it fixed 7 of 13
+    wrong investment figures and lost none of the right, and would have emptied 86 of
+    628, about half of them good. A rule is a check from the registry with its
+    settings, its fields and what it does: empty the values it names, hold them for a
+    person's ruling, or only flag them. Reads only.
     """
-    from tracker import answer_why
+    from tracker import check_registry
 
-    if check not in answer_why.CHECKS:
-        _fail(f"no check {check!r}; choose from {', '.join(answer_why.CHECKS)}")
-    with session_scope(_read_engine(), commit=False) as session:
-        got = answer_why.trial(session, check, field_name=field)
-    if json_mode():
-        emit(
-            {
-                "check": got.check,
-                "field": got.field,
-                "answer_key": {
-                    "fixed": got.fixed,
-                    "lost": got.lost,
-                    "still_wrong": got.still_wrong,
-                },
-                "held": got.held,
-                "emptied": [{"project_id": p, "value": v, "quote": q} for p, v, q in got.emptied],
-                "changed": [{"project_id": p, "value": v, "quote": q} for p, v, q in got.changed],
-            }
-        )
+    if check is None and rule is None:
+        if not show:
+            _fail("name a check, give --rule, or ask for --list to see the checks")
+        _print_registry()
         return
-    console.print(
-        f"[bold]{got.check}[/bold] on {got.field}: on the answer key it fixes "
-        f"[green]{got.fixed}[/green] wrong, loses [red]{got.lost}[/red] right, leaves "
-        f"{got.still_wrong} wrong."
-    )
-    console.print(
-        f"Across the database it would empty {len(got.emptied)} and change "
-        f"{len(got.changed)} of {got.held} stored values."
-    )
+    if check is not None and rule is not None:
+        _fail("give the rule as a check's name with options, or as --rule JSON, not both")
+    if rule is not None and (field or param or action != "empty"):
+        _fail("--rule carries its own fields, params and action; drop the options")
+    try:
+        if rule is not None:
+            parsed = check_registry.parse_rule(rule)
+        else:
+            parsed = check_registry.parse_rule(
+                {
+                    "check": check,
+                    "params": dict(_setting(p) for p in param or ()),
+                    "action": action,
+                    "fields": field or (),
+                }
+            )
+    except ValueError as exc:
+        _fail(str(exc))
+        return
+    with session_scope(_read_engine(), commit=False) as session:
+        got = check_registry.evaluate(session, parsed, sample=sample)
+    if json_mode():
+        emit(got.as_json())
+        return
+    for result in got.fields.values():
+        _print_trial(got.rule, result)
+    if len(got.fields) > 1:
+        _print_total(got)
     if show:
-        for label, rows in (("empty", got.emptied), ("change", got.changed)):
-            for pid, value, quote in rows:
-                console.print(f"  {label:6} #{pid} {escape(value)}  [dim]“{escape(quote)}”[/dim]")
+        several = len(got.fields) > 1
+        for result in got.fields.values():
+            for label, rows in (
+                (("empty", result.emptied), ("change", result.changed))
+                if result.changes
+                else (("flag", result.touched),)
+            ):
+                for t in rows:
+                    where = f"{t.field} " if several else ""
+                    console.print(
+                        f"  {label:6} #{t.project_id} {where}{escape(t.value)}  "
+                        f"[dim]“{escape(t.quote)}”[/dim]"
+                    )
+
+
+def _setting(text: str) -> tuple[str, str]:
+    name, sep, value = text.partition("=")
+    if not sep or not name.strip():
+        _fail(f"--param takes key=value, not {text!r}")
+    return name.strip(), value.strip()
+
+
+def _print_trial(rule, result) -> None:
+    """One field's counts. The first two lines are the ones `answers try` always printed."""
+    from tracker import check_registry
+
+    label = escape(rule.label)
+    fixes = (
+        f"on the answer key it fixes [green]{result.fixed}[/green] wrong, loses "
+        f"[red]{result.lost}[/red] right, leaves {result.still_wrong} wrong."
+    )
+    touched = len(result.touched)
+    if rule.action == "empty":
+        console.print(f"[bold]{label}[/bold] on {result.field}: {fixes}")
+        console.print(
+            f"Across the database it would empty {len(result.emptied)} and change "
+            f"{len(result.changed)} of {result.held} stored values."
+        )
+    elif rule.action == "hold":
+        console.print(
+            f"[bold]{label}[/bold], held for a ruling, on {result.field}: while held, {fixes}"
+        )
+        console.print(
+            f"Across the database {touched} of {result.held} stored values would wait for a "
+            f"person's ruling: {len(result.emptied)} read empty meanwhile and "
+            f"{len(result.changed)} fall to another statement."
+        )
+    else:
+        keyed = result.keyed
+        console.print(
+            f"[bold]{label}[/bold] as a flag on {result.field}: it changes nothing. It flags "
+            f"{touched} of {result.held} stored values; of those on the answer key, "
+            f"{keyed['wrong']} {_is(keyed['wrong'])} wrong and {keyed['right']} right."
+        )
+    found = check_registry.estimate_of([result])
+    if found["answers"]:
+        console.print(
+            f"Of the {touched} it touches, {found['answers']} {_is(found['answers'])} on the "
+            f"answer key and {found['right_answers']} of those {_is(found['right_answers'])} "
+            f"right, so {_about(found)}."
+        )
+    elif touched == 1:
+        console.print(
+            "The one value it touches is not on the answer key, so nothing says whether it "
+            "is right."
+        )
+    elif touched:
+        console.print(
+            f"None of the {touched} it touches is on the answer key, so nothing says how many "
+            "are right."
+        )
+
+
+def _print_total(got) -> None:
+    """Every field together, when a rule guards more than one."""
+    found = got.estimate
+    line = f"In all it touches {len(got.touched)} stored values."
+    if found["answers"]:
+        line += f" Taking each field's share right on its own, {_about(found)}."
+    other = found["touched_without_answers"]
+    if other == 1:
+        line += " Nothing says whether the other one is right."
+    elif other:
+        line += f" Nothing says how many of the other {other} are right."
+    console.print(line)
+
+
+def _about(found: dict) -> str:
+    """The estimate as a clause: the share right on the key, stretched, with its interval."""
+    return (
+        f"[bold]about {found['right']:.0f} of the {found['touched']} are right[/bold] "
+        f"(95% interval {found['low']:.0f} to {found['high']:.0f}): an estimate from "
+        f"{found['answers']} answer{'' if found['answers'] == 1 else 's'}, not a count"
+    )
+
+
+def _is(count: int) -> str:
+    return "is" if count == 1 else "are"
+
+
+def _print_registry() -> None:
+    from tracker import check_registry
+
+    if json_mode():
+        emit(check_registry.describe())
+        return
+    for check in check_registry.CHECKS.values():
+        console.print(f"[bold]{check.name}[/bold]  {escape(check.description)}")
+        fields = ", ".join(check.fields)
+        if check.default_fields != check.fields:
+            fields += f" (by default {', '.join(check.default_fields)})"
+        console.print(f"    fields: {fields}")
+        for p in check.params:
+            choices = f" [{'|'.join(p.choices)}]" if p.choices else ""
+            default = check_registry.shown(p.default)
+            console.print(
+                f"    --param {p.name}={escape(default)}{escape(choices)}  {escape(p.help)}"
+            )
+    console.print("Actions (--action):")
+    for name, meaning in check_registry.ACTIONS.items():
+        console.print(f"    {name:6} {meaning}")
