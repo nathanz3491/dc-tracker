@@ -93,6 +93,17 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **A sandbox for read-only `tracker` commands, for the morning analyst.** A model
+  that may run commands needs more than a read-only flag: on 12-19 the design review
+  found that SQLite's `VACUUM INTO` writes a file even from a read-only connection,
+  that the page fetcher's connections bypass Python's network checks, and that the
+  API keys load from `.env` whatever the environment says. Each command now runs on
+  a copy of the database, in a child process behind a guard that refuses the
+  network, new processes, writes outside its own temporary directory, any database
+  but its copy, and the fetch libraries; and only from a fixed list of commands read
+  one by one, with the flags that make a command write refused by name. Output comes
+  back clipped, as data. (`tracker/night/sandbox.py`)
+
 - **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
   and ceiling get a line in dollars under the Money meter, and each round's cost and
   each night's spend carry the dollar figure beside the yuan, so the view can be read
