@@ -12,6 +12,40 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Each search pass now runs once per test group of rows, and the morning report
+  compares the groups.** Comparing whole nights could not tell whether a change to
+  the night helped: what the search passes found swung by 80% of its mean from one
+  night to the next (about 22 values, give or take 17), mostly with how much news
+  arrived. Rows are now split at random into groups A and B, fixed by a draw kept
+  beside the logs, and each pass runs once per group on half its rows and articles.
+  A change can run on group A while group B keeps today's rule, and the two are
+  compared on the same night, where the news and the money move both alike: the two
+  halves of a night's rows moved together closely (a correlation of 0.81 over 29
+  nights), enough to see a 25% difference in about four weeks. The report's "the test
+  groups" section gives each group's values on the fields a reader acts on per yuan,
+  tonight and since the draw. Until a change is chosen both groups run the same rule,
+  which measures how far two groups drift apart by chance. (`tracker/night/groups.py`,
+  `tracker/night/record.py`, `tracker/overnight.py`, `tracker/cli/enrich.py`
+  `--group`, `docs/workflows/enrich.md`)
+
+- **A search pass no longer spends the money the re-read after it needs.** On 12-15
+  the night reached its money ceiling before the re-read of articles an old prompt had
+  read, because the passes in front of it took the money. Each pass is now held below
+  the night's ceiling by what the upkeep still to come in its round will cost, priced
+  at the dear end of its recent price (about ¥5.6 for the re-read and the recheck),
+  and waits when nothing is left over. The night's own ceiling is unchanged.
+  (`tracker/overnight.py` — `Night.reserve`, `Night.run_fixed`)
+
+- **A search pass that made a verified answer wrong stops for the rest of the
+  night.** With no model planning the nights, the hand-back it answered to is gone; it
+  counted answers moved by anything, and would have fired on 6 of 17 fixed nights in
+  November and December. After each round the free accuracy check now runs on every
+  night, and a search pass whose reading lost an answer does not run again that night
+  in either group. The news and the rulings keep running. A short "the night in brief"
+  section opens the morning report: what the night spent, what it found, what it held
+  back for upkeep and what it paused. (`tracker/overnight.py` — `Night.watch_accuracy`,
+  `Night.step_of`, `Night.brief`)
+
 - **Every night runs the fixed schedule; the model that chose every other night's
   steps is off.** From 11-05 to 12-19 it planned alternate nights and came out no
   better than the fixed schedule: the answer key moved -9 over 16 directed nights
@@ -211,6 +245,14 @@ initial build of the v1 PRD.
   retrains it by hand once there are new labels.
 
 ### Fixed
+
+- **A model reply cut off part-way is now counted against the night's money.** The
+  provider bills a reply it had begun, and the retry is billed again, but a streamed
+  reply that broke off (a dropped connection, a silent stream, the reply's deadline)
+  never reached the spend ledger, so the night's ceiling undercounted and the night
+  spent past it. What had arrived is now entered as an estimate, rounded up; a stream
+  that sent nothing is left out. (`tracker/llm.py` — `assemble_stream`,
+  `DeepSeekExtractor._owe`)
 
 - **The console answers in milliseconds where it took seconds.** Measured on a
   copy of production (1,647 campuses), before → after:

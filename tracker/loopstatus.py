@@ -981,7 +981,8 @@ class _Page:
                 result.append(f"  (expected {expected:+g})", style=look.muted)
             table.add_row(
                 str(r.round),
-                Text(r.kind, style=f"bold {look.foreground}"),
+                # A search pass runs once per test group: "enrich A", "enrich B".
+                Text(f"{r.kind} {r.group}".strip(), style=f"bold {look.foreground}"),
                 str(r.size) if r.size else "",
                 Text(r.origin, style=look.muted),
                 _money(r.cny),

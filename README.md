@@ -257,6 +257,14 @@ in the answer key — hands the rest of the night to the fixed schedule. Every n
 records what each step cost and produced (`data/runs/steps.jsonl`). See [The loop
 director](docs/loop-director.md).
 
+**Each search pass runs once per test group of rows** (since 2026-12-20), so a change
+to a pass can run on group A while group B keeps today's rule; the morning report's
+"the test groups" section compares the two on values found per yuan, night by night.
+A pass is held below the night's money ceiling by what the re-read after it needs, and
+a pass whose reading made a verified answer wrong stops for the rest of the night. See
+the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
+`tracker/overnight.py`'s docstring.
+
 A command that spends refuses to start in DeepSeek's peak hours (09–12 and 14–18
 Beijing time, Monday to Friday), when every call costs double —
 `TRACKER_PEAK_GUARD=off` in front of it pays the peak rate on purpose, and

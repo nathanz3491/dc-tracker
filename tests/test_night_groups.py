@@ -181,3 +181,56 @@ def test_a_night_with_a_draw_runs_each_pass_per_group(tmp_path):
     first = groups.order(dt.date(2026, 10, 29))
     assert [c[c.index("--group") + 1] for c in pipeline[:2]] == list(first)
     assert all(c[c.index("--draw") + 1] == "s4lt" for c in pipeline)
+
+
+# --- the pause, and the night in brief ----------------------------------------------------
+
+
+def _losing(run, kind: str):
+    """A guard that finds one answer lost, read while the first `kind` pass ran."""
+    from tracker.night.guard import GuardResult, Item
+
+    def guard(_first):
+        found = GuardResult(stopped_right=1, answers=200)
+        record = next((r for r in run.night.records if r.kind == kind), None)
+        if record is not None:
+            start = dt.datetime.fromisoformat(record.started) + dt.timedelta(seconds=30)
+            read = start.astimezone(dt.UTC).replace(tzinfo=None)
+            found.add(
+                Item(42, "investment_usd", "lost", "#42 investment_usd stopped being right", read)
+            )
+        return found
+
+    return guard
+
+
+def test_a_search_pass_that_lost_an_answer_does_not_run_again_tonight(tmp_path):
+    run = make(tmp_path)
+    run.night.guard = _losing(run, "enrich")
+    go(run)
+    passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select") and "--t2" in c]
+    assert len(passes) == 1, "round 2's pass is paused"
+    assert "paused for the rest of the night: enrich" in run.text
+    assert "enrich: not run — paused tonight: #42 investment_usd stopped being right" in run.text
+    pipeline = [c for c in run.stub.calls if "--pipeline" in c]
+    assert len(pipeline) == 2, "a pass that lost nothing keeps running"
+
+
+def test_a_lost_answer_the_news_read_does_not_pause_anything(tmp_path):
+    run = make(tmp_path)
+    run.night.guard = _losing(run, "news")
+    go(run)
+    assert "paused for the rest of the night" not in run.text
+    assert len([c for c in run.stub.calls if "--t2" in c]) == 2
+
+
+def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):
+    run = _priced(tmp_path)
+    run.night.guard = _losing(run, "enrich")
+    go(run)
+    brief = run.text.split("the night in brief", 1)[1]
+    assert (
+        "kept for upkeep: pipeline in round 1: held to ¥14.42, ¥5.58 kept for reread, recheck"
+        in brief
+    )
+    assert "paused: enrich — #42 investment_usd stopped being right" in brief

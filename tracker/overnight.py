@@ -142,6 +142,28 @@ ceiling is exported to every child (`TRACKER_SPEND_CEILING_CNY`,
 and says "spend ceiling reached", rather than finishing a pass the night can no
 longer afford.
 
+MONEY KEPT FOR UPKEEP, since 2026-12-20. A search pass (`steps.FILL`) may spend only
+what the upkeep still to come in its round does not need: on 12-15 the night reached
+its ceiling before the re-read of articles an old prompt had read, because the passes
+in front of it took the money. Each upkeep step ahead (a kind with a nightly floor) is
+priced at the 90th percentile of its recent price per unit, and the pass's commands
+get a ceiling that much lower (`Night.reserve`); with nothing left over, the pass does
+not run. The night's own ceiling is unchanged.
+
+TEST GROUPS, since 2026-12-20. Each search pass runs once per group of rows, A and B,
+on half its rows and articles (`tracker.night.groups`). A change to a pass runs on A
+while B keeps today's rule, and the morning report compares the two on values found
+per yuan, night by night: the amount of news and the money move both alike, so what
+is left is the change's own. Comparing whole nights could not see one; the search
+passes' yield swings by 80% of its mean from night to night. Until a change is chosen
+both groups run the same rule, which measures how far two groups drift by chance.
+
+THE PAUSE, since 2026-12-20. After each round of a fixed night the free accuracy check
+runs, and a search pass whose reading made a verified answer wrong does not run again
+that night, in either group (`Night.watch_accuracy`). It replaces the director's
+hand-back, which counted answers moved by anything and would have fired on 6 of 17
+fixed nights from 11-15 to 12-17.
+
 A ceiling in tokens (`--tokens`, still honoured) mostly counted cached prompt,
 which is billed at a fiftieth of the rate; about 93% of the money is the reply,
 most of it reasoning. 25,000,000 tokens was anything from ¥20 to ¥31, and on the
@@ -1015,6 +1037,12 @@ class Night:
         self.reported = 0
         self.shadow_used = self.shadow is not None
         self.shadow_stopped = ""
+        #: Search kinds stopped for the rest of the night, each with the answer it lost.
+        self.paused: dict[str, str] = {}
+        #: What the night held back from its search passes for upkeep, one line each.
+        self.kept: list[str] = []
+        #: The counts when the night began, for the morning's summary.
+        self.first_metrics: record_mod.Metrics | None = None
 
     @property
     def mode(self) -> str:
@@ -1145,6 +1173,7 @@ class Night:
             log.say("suspicion score")
             self.tracker("suspect", "score")
         self.metrics = self.take_metrics()
+        self.first_metrics = self.metrics
 
         try:
             for number in range(1, o.rounds + 1):
@@ -1243,6 +1272,8 @@ class Night:
 
         if self.director is not None and not self.fell_back:
             self.check_accuracy()
+        elif self.director is None:
+            self.watch_accuracy()
         if self.stop_why:
             log.say(f"{DIRECTOR_STOPPED}: {self.stop_why}")
             return True
@@ -1455,21 +1486,31 @@ class Night:
             if self.shadow is not None and i % CHECK_IN_EVERY == 0:
                 self.shadow_check_in(number, plan[i:], at_start=i == 0)
             ceiling, why = None, ""
+            if step.kind in self.paused:
+                who = f"{step.kind} {step.group}".strip()
+                self.log.line(f"    {who}: not run — paused tonight: {self.paused[step.kind]}")
+                continue
             if step.kind in steps_mod.FILL:
                 kept, kinds = self.reserve(plan[i + 1 :])
                 if kept > 0:
                     ceiling = round(float(self.cny_cap) - kept, 2)
                     names = ", ".join(kinds)
+                    who = f"{step.kind} {step.group}".strip()
                     if round(self.spent().cny, 2) >= ceiling:
-                        who = f"{step.kind} {step.group}".strip()
                         self.log.line(
                             f"    {who}: not run — the ¥{kept:.2f} the night has left is kept "
                             f"for {names}"
+                        )
+                        self.kept.append(
+                            f"{who} in round {number}: not run, ¥{kept:.2f} kept for {names}"
                         )
                         continue
                     why = (
                         f"may spend to ¥{ceiling:.2f} of the night's ¥{self.cny_cap}, keeping "
                         f"¥{kept:.2f} for {names}"
+                    )
+                    self.kept.append(
+                        f"{who} in round {number}: held to ¥{ceiling:.2f}, ¥{kept:.2f} kept for {names}"
                     )
             if self.run_step(step, number, ceiling=ceiling, why=why):
                 return True
@@ -1768,26 +1809,99 @@ class Night:
             return (
                 f"{item.text} — no citation read tonight: a ruling, a merge or a re-derive moved it"
             )
-        for r in reversed(self.records):
+        r = self.step_of(item)
+        if r is None:
+            return f"{item.text} — read at {read:%H:%M} UTC, outside any step of tonight's"
+        kind = steps_mod.KINDS.get(r.kind)
+        if kind is not None and not kind.choosable:
+            who = "placed by the night; no director chooses it"
+        else:
+            who = {
+                "director": "a step you chose",
+                "floor": "a floor the referee added",
+                "fallback": "the fixed schedule",
+                "fixed": "the fixed schedule",
+            }.get(r.origin, r.origin)
+        step = f"{r.kind} {r.group}".strip()
+        return f"{item.text} — read by the {step} step, round {r.round} ({who})"
+
+    def step_of(self, item: Any) -> record_mod.StepRecord | None:
+        """Tonight's step that was running when the citation behind `item` was read.
+
+        Each step's own span first; then each span widened by a minute, for a reading
+        stamped just outside the step that made it. Widened first, the step after one
+        took a reading made in its predecessor's last minute.
+        """
+        read = getattr(item, "read_at", None)
+        if read is None:
+            return None
+        spans = []
+        for r in self.records:
             try:
                 start = dt.datetime.fromisoformat(r.started)
             except ValueError:
                 continue
             start = (start.astimezone(dt.UTC) if start.tzinfo else start).replace(tzinfo=None)
-            end = start + dt.timedelta(minutes=r.minutes + 1)
-            if start - dt.timedelta(minutes=1) <= read <= end:
-                kind = steps_mod.KINDS.get(r.kind)
-                if kind is not None and not kind.choosable:
-                    who = "placed by the night; no director chooses it"
-                else:
-                    who = {
-                        "director": "a step you chose",
-                        "floor": "a floor the referee added",
-                        "fallback": "the fixed schedule",
-                        "fixed": "the fixed schedule",
-                    }.get(r.origin, r.origin)
-                return f"{item.text} — read by the {r.kind} step, round {r.round} ({who})"
-        return f"{item.text} — read at {read:%H:%M} UTC, outside any step of tonight's"
+            spans.append((start, start + dt.timedelta(minutes=r.minutes), r))
+        for pad in (dt.timedelta(0), dt.timedelta(minutes=1)):
+            for start, end, r in reversed(spans):
+                if start - pad <= read <= end + pad:
+                    return r
+        return None
+
+    def watch_accuracy(self) -> None:
+        """After a fixed round: the free accuracy check, and a pause for a search pass
+        whose reading lost an answer.
+
+        Replaces the director's hand-back on nights code plans. That counted answers
+        lost by anything, and on 6 of 17 fixed nights from 11-15 to 12-17 it would have
+        fired on churn no step chose. This acts only on an answer the answer key held
+        right that a search pass's reading made wrong tonight: that kind of pass does
+        not run again tonight, in either test group. On 12-02 an investment fill put a
+        wrong $15.3 billion on a campus, and the reaction then was to stop those fills;
+        this makes that reaction a rule. The other steps are left alone: their readings
+        are the news and the rulings, which every night needs.
+        """
+        if self.guard is None or self.first_snapshot is None:
+            return
+        try:
+            found = self.guard(self.first_snapshot)
+        except Exception as exc:
+            self.log.line(f"{ACCURACY_LINE}could not be checked: {exc}")
+            return
+        self.log.line(f"{ACCURACY_LINE}{found.summary()}")
+        for item in getattr(found, "items", ()):
+            if item.kind != "lost":
+                continue
+            r = self.step_of(item)
+            if r is None or r.kind not in steps_mod.SELECTING or r.kind in self.paused:
+                continue
+            self.paused[r.kind] = item.text
+            self.log.line(
+                f"    paused for the rest of the night: {r.kind} — an answer it read went "
+                f"wrong: {item.text}"
+            )
+
+    def brief(self) -> list[str]:
+        """The night in a few lines, for a person who reads nothing else of the report."""
+        out = []
+        s = self.spent()
+        ran = len(self.records)
+        failed = sum(1 for r in self.records if r.failed)
+        out.append(
+            f"    {ran} step(s), ¥{s.cny:.2f} of the night's ¥{self.cny_cap}"
+            + (f"; {failed} failed" if failed else "")
+        )
+        first, last = self.first_metrics, self.metrics
+        if first is not None and last is not None:
+            out.append(
+                f"    values on the fields a reader acts on: {first.acton} -> {last.acton} "
+                f"({last.acton - first.acton:+d}); rows below T2: {first.below} -> {last.below} "
+                f"({last.below - first.below:+d})"
+            )
+        out += [f"    kept for upkeep: {line}" for line in self.kept]
+        out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
+        return out
 
     def progressed(self, now: Counts) -> bool:
         """Whether any count fell below the lowest it has been tonight; lowers those
@@ -1837,6 +1951,9 @@ class Night:
         # from cache. A phase whose hit rate falls is one whose prompt prefix is being
         # disturbed.
         for line in self.spend_report():
+            log.line(line)
+        log.say("the night in brief")
+        for line in self.brief():
             log.line(line)
 
         # How the news came in: per source, what was seen, kept, read, failed to load,
