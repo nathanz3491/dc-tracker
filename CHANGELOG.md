@@ -93,6 +93,18 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **Bounds for what the morning analyst may change on its own word.** Three small
+  changes: leave out or move up rows of one kind in group A's search order, size an
+  upkeep step between its nightly minimum and one and a half times its default, and
+  attach a note for the search agents chosen by number from a library a person keeps
+  (never new text, which could carry web text into the agents' prompts). None of it
+  applies unless a person has said they review weekly: of about 495 values drawn for a
+  person to judge since 11-17, 5 were judged, and a change nobody looks at is one
+  nobody can catch. Each change expires after three nights unless confirmed,
+  submitting it again does not extend it, and code reverts it when group A falls
+  behind group B since the change was made, or when an answer is lost on a row a step
+  it shapes read. (`tracker/night/powers.py`)
+
 - **A sandbox for read-only `tracker` commands, for the morning analyst.** A model
   that may run commands needs more than a read-only flag: on 12-19 the design review
   found that SQLite's `VACUUM INTO` writes a file even from a read-only connection,
