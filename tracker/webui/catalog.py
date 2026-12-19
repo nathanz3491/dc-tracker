@@ -137,6 +137,18 @@ BLOCKED: dict[str, str] = {
     "director plan": "it reads the director's files on the host — run it there",
     "director guard": "it compares snapshots on the host — run it there",
     "director backfill": "it rewrites the loop's record on the host — run it there",
+    # The morning analyst's files live beside the loop's log on the host, `run` and
+    # `backtest` spend money, and switching on its changes, confirming or reverting
+    # one, or adding to its note library steers what the night does: decisions for
+    # somebody at a terminal on the host, like the director's note.
+    "analyst run": "it spends on the host's plan — the night runs it after the report",
+    "analyst backtest": "it spends on the host's plan — run it there",
+    "analyst show": "it reads the analyst's files on the host — run it there",
+    "analyst changes": "it reads the analyst's files on the host — run it there",
+    "analyst review": "it switches the analyst's changes on — a decision at a terminal",
+    "analyst confirm": "it keeps a change to the night — a decision at a terminal",
+    "analyst revert": "it stops a change to the night — run it on the host",
+    "analyst notes": "the note library steers the search agents — edit it at a terminal",
     # The status page shows the same thing to anybody, and a note on it is public
     # text: written at a terminal, by whoever runs the tracker.
     "status": "it is the public status page",
