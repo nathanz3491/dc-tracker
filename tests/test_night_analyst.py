@@ -128,7 +128,7 @@ def _reader(db, **kw) -> analyst.Reader:
     return analyst.Reader(db, today=dt.date(2026, 12, 21), **kw)
 
 
-def _analyst(model, db, *, briefing="BRIEFING [n1] [a1]", spent=lambda: 0.0, flags=5):
+def _analyst(model, db, *, briefing="BRIEFING [n1] [a1]", spent=lambda: 0.0, flags=5, sleep=None):
     return analyst.Analyst(
         extractor=model,
         system="SYSTEM",
@@ -137,7 +137,7 @@ def _analyst(model, db, *, briefing="BRIEFING [n1] [a1]", spent=lambda: 0.0, fla
         flags=flags,
         spent=spent,
         night=NIGHT,
-        sleep=lambda _s: None,
+        sleep=sleep or (lambda _s: None),
         clock=lambda: dt.datetime(2026, 12, 20, 20, 30, tzinfo=dt.UTC),
     )
 
@@ -412,6 +412,41 @@ def test_a_retry_that_is_cut_off_too_ends_the_review_with_what_it_has(tmp_path, 
         "no answer: a reply was cut off at the length limit, and the reasoning-off retry "
         "was cut off too"
     )
+
+
+def test_a_reply_that_runs_past_its_time_is_a_cut_off_too_and_is_not_asked_again(
+    tmp_path, migrated_copy
+):
+    """A reply allowed 65,536 tokens can reason past the client's whole-reply deadline;
+    asking again would ask for the same long reply, so it is retried with reasoning off."""
+    import httpx
+
+    from tracker.llm import LLMError, assemble_stream
+
+    with pytest.raises(httpx.ReadTimeout, match=analyst._PAST_DEADLINE):
+        assemble_stream(iter(["data: {}"]), deadline=0.0, clock=lambda: 1.0)
+    late = LLMError(
+        "LLM request failed after 3 attempts: ReadTimeout the reply ran past its deadline"
+    )
+    waited: list[float] = []
+    model = _Model(late, _answer(), _answer("b"))
+    review = _analyst(model, _db(tmp_path, migrated_copy), sleep=waited.append).run()
+    assert waited == [] and len(model.calls) == 2 and model.calls[1]["effort"] is None
+    assert "ran past the time a reply may take" in model.calls[1]["messages"][-1]["content"]
+    assert review.outcome.startswith("answered, with reasoning off")
+
+
+def test_a_provider_that_fails_is_asked_again_after_a_wait(tmp_path, migrated_copy):
+    from tracker.llm import LLMError
+
+    db = _db(tmp_path, migrated_copy)
+    waited: list[float] = []
+    model = _Model(LLMError("HTTP 429: at capacity"), _answer())
+    review = _analyst(model, db, sleep=waited.append).run()
+    assert waited == [30] and review.outcome == "answered"
+    model = _Model(*[LLMError("HTTP 503") for _ in range(3)])
+    review = _analyst(model, db, sleep=waited.append).run()
+    assert waited == [30, 30, 60] and review.outcome == "no answer: the model failed: HTTP 503"
 
 
 def test_text_instead_of_an_answer_is_nudged_once_then_retried_without_reasoning(

@@ -85,7 +85,8 @@ reply comes back empty and marked as cut off. So a reply here may use 65,536 tok
 
 A reply cut off at the limit, or empty with no tool call, is asked once more **with
 reasoning switched off**, offered only the three answering tools; then the review ends
-with whatever it has. A bigger limit alone does not stop a model that keeps reasoning:
+with whatever it has. So is a reply that runs past the ten minutes the client allows
+one reply: asked again, it would reason at the same length, and each attempt is billed. A bigger limit alone does not stop a model that keeps reasoning:
 in September a turn cut off at 20,000 was retried at 50,000 and used all of that too.
 Reasoning off is the fix the rest of the code already uses.
 
