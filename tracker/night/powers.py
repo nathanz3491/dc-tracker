@@ -6,7 +6,9 @@ never group B's, so each is measured against rows it did not touch; upkeep is no
 split by group, so an upkeep size acts on the whole night and is bounded instead:
 
 * **segments**: leave out, or move up, rows of one kind in group A's search order (by
-  stage, a missing field, company type or state);
+  stage, a missing field, company type or state): a segment weighs a row's score in the
+  ranking table, so it acts only on passes the table orders (`enrich --rank table
+  --segment`);
 * **upkeep sizes**: run an upkeep step (duplicates, audit, risks, logic, suspects,
   tranches, re-read, recheck) at a size between its nightly minimum and one and a half
   times its default;
@@ -16,7 +18,10 @@ split by group, so an upkeep size acts on the whole night and is bounded instead
 
 **None of it applies unless a person has said they review weekly** (`review on`),
 because a change nobody looks at is a change nobody can catch. Without that the
-analyst still proposes; nothing it proposes runs.
+analyst still proposes; nothing it proposes runs. Segments and notes also wait for
+group A's passes to be ranked by the table, a week after the groups were drawn
+(`groups.Draw.ranked`): that first week runs both groups alike to measure how far they
+drift apart by chance, and a change on group A would spoil the measure.
 
 Every change expires three nights after it was made unless the person confirms it,
 and submitting it again does not extend it. Code reverts a change by itself when
@@ -32,10 +37,12 @@ import dataclasses
 import datetime as dt
 import json
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+
+from tracker.night.outcomes import COMPANY_TYPES
 
 #: Beside the night's logs.
 CHANGES_FILE: Final = "analyst-changes.json"
@@ -50,7 +57,10 @@ UPKEEP_MAX: Final = 1.5
 #: Nights both groups must have run since a change before its yield can revert it.
 REVERT_AFTER_NIGHTS: Final = 3
 SEGMENT_ACTIONS: Final = ("exclude", "boost")
-COMPANY_TYPES: Final = ("hyperscaler", "developer", "ai_cloud", "other")
+#: What a segment may name a row by, in the order its text spells them.
+SEGMENT_KEYS: Final = ("stage", "field", "company_type", "state")
+#: A boosted row's score is multiplied by this, once per segment that boosts it.
+BOOST: Final = 2.0
 NOTE_CHARS: Final = 300
 
 
@@ -146,31 +156,59 @@ def add_note(directory: Path, text: str) -> str:
 # --- the bounds -------------------------------------------------------------------------
 
 
+def segment(params: dict[str, Any]) -> dict[str, str]:
+    """A segment's parameters as they will apply, or :class:`Refused`."""
+    from tracker.night.record import ACT_ON
+    from tracker.vocab import PHASES
+
+    action = params.get("action")
+    if action not in SEGMENT_ACTIONS:
+        raise Refused(f"a segment either {' or '.join(SEGMENT_ACTIONS)}s rows")
+    keys = {k: params[k] for k in SEGMENT_KEYS if params.get(k)}
+    if not keys:
+        raise Refused(f"a segment names at least one of {', '.join(SEGMENT_KEYS)}")
+    if "stage" in keys and keys["stage"] not in PHASES:
+        raise Refused(f"no stage {keys['stage']!r}; stages are {', '.join(PHASES)}")
+    if "field" in keys and keys["field"] not in ACT_ON:
+        raise Refused(f"a segment's field is one a reader acts on: {', '.join(ACT_ON)}")
+    if "company_type" in keys and keys["company_type"] not in COMPANY_TYPES:
+        raise Refused(f"company types are {', '.join(COMPANY_TYPES)}")
+    if "state" in keys and not (isinstance(keys["state"], str) and len(keys["state"]) == 2):
+        raise Refused("a state is its two-letter code")
+    return {"action": str(action), **{k: str(v) for k, v in keys.items()}}
+
+
+def segment_text(params: dict[str, Any]) -> str:
+    """A segment as the search pass is given it: `boost:stage=construction,state=TX`."""
+    return f"{params['action']}:" + ",".join(
+        f"{k}={params[k]}" for k in SEGMENT_KEYS if params.get(k)
+    )
+
+
+def parse_segment(text: str) -> dict[str, str]:
+    """`segment_text` read back, and checked as a proposal is; or :class:`Refused`."""
+    action, _, rest = text.partition(":")
+    params: dict[str, Any] = {"action": action.strip()}
+    for part in filter(None, (p.strip() for p in rest.split(","))):
+        key, eq, value = part.partition("=")
+        if not eq or key.strip() not in SEGMENT_KEYS:
+            raise Refused(
+                f"a segment reads ACTION:KEY=VALUE,..., the keys {', '.join(SEGMENT_KEYS)}; "
+                f"got {text!r}"
+            )
+        params[key.strip()] = value.strip()
+    return segment(params)
+
+
 def check(kind: str, params: dict[str, Any], directory: Path) -> dict[str, Any]:
     """The change's parameters as they will apply, or :class:`Refused`."""
-    from tracker.night.record import ACT_ON
     from tracker.night.steps import FILL
     from tracker.night.steps import KINDS as STEP_KINDS
-    from tracker.vocab import PHASES
 
     if kind not in KINDS:
         raise Refused(f"the analyst may change {', '.join(KINDS)}, not {kind!r}")
     if kind == "segment":
-        action = params.get("action")
-        if action not in SEGMENT_ACTIONS:
-            raise Refused(f"a segment either {' or '.join(SEGMENT_ACTIONS)}s rows")
-        keys = {k: params[k] for k in ("stage", "field", "company_type", "state") if params.get(k)}
-        if not keys:
-            raise Refused("a segment names at least one of stage, field, company_type, state")
-        if "stage" in keys and keys["stage"] not in PHASES:
-            raise Refused(f"no stage {keys['stage']!r}; stages are {', '.join(PHASES)}")
-        if "field" in keys and keys["field"] not in ACT_ON:
-            raise Refused(f"a segment's field is one a reader acts on: {', '.join(ACT_ON)}")
-        if "company_type" in keys and keys["company_type"] not in COMPANY_TYPES:
-            raise Refused(f"company types are {', '.join(COMPANY_TYPES)}")
-        if "state" in keys and not (isinstance(keys["state"], str) and len(keys["state"]) == 2):
-            raise Refused("a state is its two-letter code")
-        return {"action": action, **{k: str(v) for k, v in keys.items()}}
+        return segment(params)
     if kind == "upkeep":
         step = params.get("kind")
         found = STEP_KINDS.get(str(step))
@@ -318,15 +356,26 @@ def note_for_group_a(changes: Iterable[Change], directory: Path) -> str:
     return " ".join(chosen)[:NOTE_CHARS]
 
 
-def segment_score(row: dict[str, Any], changes: Iterable[Change]) -> float | None:
+def segments_for_group_a(changes: Iterable[Change]) -> tuple[str, ...]:
+    """The segments in force, as group A's ranked passes are given them."""
+    return tuple(segment_text(c.params) for c in changes if c.kind == "segment")
+
+
+def segment_score(
+    row: Mapping[str, Any], segments: Iterable[Change | Mapping[str, Any]]
+) -> float | None:
     """How a row moves in group A's search order: None to leave it out, else a
-    multiplier (boosted segments double a row's score). `row` carries its stage,
-    missing act-on fields, company type and state."""
+    multiplier (each segment that boosts it multiplies its score by :data:`BOOST`).
+    `row` carries its stage, missing act-on fields, company type and state; `segments`
+    are changes, or a segment's parameters as `parse_segment` reads them."""
     score = 1.0
-    for c in changes:
-        if c.kind != "segment":
-            continue
-        p = c.params
+    for c in segments:
+        if isinstance(c, Change):
+            if c.kind != "segment":
+                continue
+            p = c.params
+        else:
+            p = c
         matches = all(
             (
                 p.get("stage") in (None, row.get("stage")),
@@ -339,17 +388,20 @@ def segment_score(row: dict[str, Any], changes: Iterable[Change]) -> float | Non
             continue
         if p["action"] == "exclude":
             return None
-        score *= 2.0
+        score *= BOOST
     return score
 
 
 __all__ = [
+    "BOOST",
     "CHANGES_FILE",
     "COMPANY_TYPES",
     "KINDS",
     "LIBRARY_FILE",
     "LIFETIME_NIGHTS",
     "REVIEW_FILE",
+    "SEGMENT_ACTIONS",
+    "SEGMENT_KEYS",
     "UPKEEP_MAX",
     "Change",
     "Refused",
@@ -361,11 +413,15 @@ __all__ = [
     "library",
     "load",
     "note_for_group_a",
+    "parse_segment",
     "propose",
     "revert",
     "review_weekly",
     "save",
+    "segment",
     "segment_score",
+    "segment_text",
+    "segments_for_group_a",
     "set_review",
     "upkeep_sizes",
 ]

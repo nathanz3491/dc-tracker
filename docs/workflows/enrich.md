@@ -149,6 +149,16 @@ order of the ranking table (`tracker/night/ranking.py`) instead of the pass's ow
   and says so, and a log line in a shape the code cannot read is left out of it: the
   ranking is an experiment on half the rows, never worth the night's pass.
 
+**`--segment ACTION:KEY=VALUE,...` weighs the order by one of the morning analyst's
+segments** (repeatable, with `--rank table` only): `exclude` leaves out the rows it names
+and `boost` doubles their score in the table's order; the keys are `stage`, `field` (a
+missing one), `company_type` and `state`, held to the same bounds as the analyst's
+proposal (`tracker/night/powers.py`). The night gives group A's ranked passes the
+segments in force, and only when a person reviews the analyst weekly; group B's never
+([The morning analyst](../morning-analyst.md)). A boost multiplies the table's score, so
+a row the table expects nothing of stays where it was, and the random tenth is drawn
+from the rows left in.
+
 `tracker director ranking` prints the table; `--row ID --kind pipeline` (or `enrich`)
 explains one row's score field by field, with every level each chance borrows from. The
 outcome log marks each pick `table` or `random`, with the values the table expected of
@@ -540,7 +550,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Options, defaults, target defaulting, lock | `tracker/cli/enrich.py` — `enrich` |
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
-| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--group`, `--draw`), `_ranked`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
+| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |

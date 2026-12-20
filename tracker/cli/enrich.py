@@ -210,6 +210,20 @@ def enrich(
             show_default=False,
         ),
     ] = None,
+    segment: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--segment",
+            help=(
+                "With --rank table, repeatable: weigh the table's order by one of the "
+                "morning analyst's segments, ACTION:KEY=VALUE,... `exclude` leaves out "
+                "the rows it names and `boost` doubles their score; the keys are stage, "
+                "field, company_type and state. The overnight loop gives group A's ranked "
+                "passes the segments in force (`tracker analyst changes`)."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     reread: Annotated[
         bool,
         typer.Option(
@@ -329,6 +343,18 @@ def enrich(
                 "--rank table orders a test group's --pipeline or --t2 pass: pass it with "
                 "--select N, one of those, and --group A --draw SALT"
             )
+            return
+    segments: list[dict[str, str]] = []
+    if segment:
+        if rank is None:
+            _fail("--segment weighs the ranking table's order: pass it with --rank table")
+            return
+        from tracker.night import powers
+
+        try:
+            segments = [powers.parse_segment(text) for text in segment]
+        except powers.Refused as exc:
+            _fail(f"--segment: {exc}")
             return
     if pipeline and (t2 or basics or fields):
         _fail(
@@ -458,7 +484,7 @@ def enrich(
                 )
                 if rank:
                     chosen, picks = _ranked(
-                        session, chosen, kind, None if enrich_all else select, group
+                        session, chosen, kind, None if enrich_all else select, group, segments
                     )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
@@ -491,7 +517,7 @@ def enrich(
                 )
                 if rank:
                     chosen, picks = _ranked(
-                        session, chosen, kind, None if enrich_all else select, group
+                        session, chosen, kind, None if enrich_all else select, group, segments
                     )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
@@ -626,9 +652,17 @@ def _chosen(session, wanted: list[int], kind: str, fields: tuple[str, ...] | Non
 
 
 def _ranked(
-    session, candidates: list[int], kind: str, limit: int | None, group: str
+    session,
+    candidates: list[int],
+    kind: str,
+    limit: int | None,
+    group: str,
+    segments: list[dict[str, str]] | None = None,
 ) -> tuple[list[int], dict]:
     """`--rank table`: the candidates the pass's filters left, in the table's order.
+
+    With `segments` (`--segment`, the morning analyst's), a row one of them excludes is
+    left out, and each one that boosts a row doubles its score (`powers.segment_score`).
 
     The table is read from the outcome log and the survival verdicts beside the night's
     step record, the cost per row from the record itself (`tracker.night.ranking`). The
@@ -639,16 +673,31 @@ def _ranked(
     A table that cannot be read or applied leaves the pass its own order and says so:
     the ranking is an experiment on half the rows, never worth the night's pass.
     """
-    from tracker.night import outcomes, ranking
+    from tracker.night import outcomes, powers, ranking
 
     try:
         ledger = get_settings().spend_ledger
         where = outcomes.directory(_db_path(), ledger)
-        rows = [
-            outcomes.chosen(session, project, kind)
-            for project in (session.get(Project, pid) for pid in candidates)
-            if project is not None
-        ]
+        rows, weights, left_out = [], {}, 0
+        for project in (session.get(Project, pid) for pid in candidates):
+            if project is None:
+                continue
+            row = outcomes.chosen(session, project, kind)
+            if segments:
+                weight = powers.segment_score(
+                    {
+                        "stage": row.stage,
+                        "missing": row.missing,
+                        "company_type": row.company,
+                        "state": project.state,
+                    },
+                    segments,
+                )
+                if weight is None:
+                    left_out += 1
+                    continue
+                weights[row.project_id] = weight
+            rows.append(row)
         picked = ranking.choose(
             rows,
             kind=kind,
@@ -656,6 +705,7 @@ def _ranked(
             seed=f"{outcomes.night_of(ledger)}:{group}:{kind}",
             table=ranking.load(where),
             cost=ranking.cost_per_row(where, kind),
+            weights=weights,
         )
     except Exception as exc:
         err.print(
@@ -663,6 +713,12 @@ def _ranked(
             "the pass keeps its own order[/yellow]"
         )
         return (candidates if limit is None else candidates[:limit]), {}
+    if segments:
+        moved = sum(1 for w in weights.values() if w > 1)
+        console.print(
+            f"the analyst's {len(segments)} segment(s): {left_out} row(s) left out, "
+            f"{moved} moved up"
+        )
     return (
         [got.project_id for got, _ in picked],
         {got.project_id: (how, got.expected) for got, how in picked},

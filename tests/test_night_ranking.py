@@ -155,6 +155,27 @@ def test_an_empty_table_keeps_the_passs_own_order_but_for_the_draw():
     assert ranking.show(ranking.Table())[-1].startswith("nothing recorded yet")
 
 
+def test_a_boosted_row_moves_up_past_one_that_scores_alike():
+    lines = [_line(i, company="developer", gained=("mw_planned",)) for i in range(10)] + [
+        _line(100 + i, company="other", gained=("mw_planned",)) for i in range(10)
+    ]
+    found, hold = ranking.trials(lines, [])
+    table = ranking.Table.build(found, hold)
+    rows = [
+        Chosen(1, "construction", "developer", ("mw_planned",)),
+        Chosen(2, "construction", "other", ("mw_planned",)),
+    ]
+
+    def order(weights=None):
+        got = ranking.choose(
+            rows, kind="pipeline", limit=2, seed="s", table=table, cost=None, weights=weights
+        )
+        return [score.project_id for score, _ in got]
+
+    assert order() == [1, 2], "alike, they keep the order they came in"
+    assert order({2: 2.0}) == [2, 1]
+
+
 # --- the command line ----------------------------------------------------------------------
 
 
@@ -203,6 +224,41 @@ def test_a_ranked_pass_takes_what_has_yielded_first(db, monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen == [(developers + others)[:4]], "the developers first, as the table says"
     assert "in the ranking table's order, 0 of them drawn at random" in result.output
+
+
+def test_the_analysts_segment_leaves_out_the_rows_it_names(db, monkeypatch):
+    from tracker.ingest import enrich as enrich_mod
+
+    developers, others = _group_a(db, 24)
+    seen: list[list[int]] = []
+
+    def run_many(session, project_ids, **kwargs):
+        seen.append(list(project_ids))
+        return enrich_mod.BatchReport()
+
+    monkeypatch.setattr(enrich_mod, "run_many", run_many)
+    result = invoke(
+        db, "enrich", "--select", "4", "--pipeline", "--group", "A", "--draw", "s",
+        "--no-agent", "--rank", "table", "--segment", "exclude:company_type=developer",
+    )  # fmt: skip
+
+    assert result.exit_code == 0, result.output
+    assert seen == [others[:4]], "no developer, though the table puts them first"
+    assert f"{len(developers)} row(s) left out, 0 moved up" in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--select", "4", "--pipeline", "--group", "A", "--draw", "s", "--segment",
+         "exclude:stage=announced"),
+        ("--select", "4", "--pipeline", "--group", "A", "--draw", "s", "--rank", "table",
+         "--segment", "exclude:colour=red"),
+    ],
+    ids=["no ranking", "a key it does not know"],
+)  # fmt: skip
+def test_a_segment_given_wrongly_is_refused(db, args):
+    assert invoke(db, "enrich", *args).exit_code == 2
 
 
 @pytest.mark.parametrize(

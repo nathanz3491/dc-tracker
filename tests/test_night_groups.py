@@ -311,3 +311,40 @@ def test_the_report_says_from_which_night_group_a_is_ranked():
     assert "A less B, per yuan, over 6 night(s): +3.17" in text
     assert "A less B, before A was ranked, per yuan, over 3 night(s): +1.67" in text
     assert "A less B, since A was ranked, per yuan, over 3 night(s): +4.67" in text
+
+
+@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
+def test_the_analysts_segment_and_note_reach_group_a_only_once_it_is_ranked(
+    tmp_path, drawn, ranked
+):
+    """A week after the draw group A's passes take the segment and the note; group B's
+    never do, and in the first week neither group does: it measures chance alone."""
+    from tracker.night import powers
+
+    run = make(tmp_path)
+    run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
+    run.night.record_path = tmp_path / "steps.jsonl"
+    today = dt.date(2026, 10, 29)  # the stub night's date
+    powers.set_review(tmp_path, True, today)
+    number = powers.add_note(tmp_path, "Look for the county's rezoning minutes.")
+    for kind, params in (
+        ("segment", {"action": "exclude", "stage": "announced"}),
+        ("note", {"note": number}),
+    ):
+        powers.propose(tmp_path, kind, params, reason="r", records=[], today=today)
+    go(run)
+
+    passes = [
+        (c, env) for c, env in zip(run.stub.calls, run.stub.envs, strict=True)
+        if c[:2] == ("enrich", "--select")
+    ]  # fmt: skip
+    a = [(c, env) for c, env in passes if c[c.index("--group") + 1] == "A"]
+    b = [(c, env) for c, env in passes if c[c.index("--group") + 1] == "B"]
+    assert a and b
+    assert not any("--segment" in c or steps.NOTE_ENV in env for c, env in b)
+    for c, env in a:
+        assert ("--segment" in c) == ranked
+        assert (env.get(steps.NOTE_ENV) == "Look for the county's rezoning minutes.") == ranked
+    if ranked:
+        c = a[0][0]
+        assert c[c.index("--segment") + 1] == "exclude:stage=announced"

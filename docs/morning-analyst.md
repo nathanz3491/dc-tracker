@@ -144,9 +144,15 @@ changes by itself, each applied from the next night (`tracker/night/powers.py`):
 
 | Change | Bounds |
 | --- | --- |
-| leave out (`exclude`) or move up (`boost`) rows of one kind in group A's search order, by stage, missing field, company type or state | group A only, so each is measured against group B, which never carries one |
+| leave out (`exclude`) or move up (`boost`) rows of one kind in group A's search order, by stage, missing field, company type or state | group A only, so each is measured against group B, which never carries one; it weighs the ranking table's scores (a boost doubles a row's), so it acts only once group A is ranked |
 | run an upkeep step at another size | between its nightly minimum and 1.5 times its default; upkeep is not split by group, so this one acts on the whole night |
 | attach a note for the search agents to group A's passes | chosen by number from the person's library (`tracker analyst notes --add`); never new text, which could carry web text into the agents' prompts |
+
+Segments and notes reach group A's passes only from the night those are ranked by the
+table, a week after the test groups were drawn ([enrich](workflows/enrich.md)): that
+first week runs both groups alike, to measure how far they drift apart by chance, and a
+change on group A would spoil the measure. A segment reaches the pass as checked
+parameters (`enrich --segment exclude:stage=announced`), never as the analyst's words.
 
 Each change lasts three nights unless the person confirms it, and making it again does
 not extend it. Code reverts one by itself at the end of a night when group A has found
@@ -164,8 +170,10 @@ it. The morning report's brief lists the changes in force and any reverted.
 - **Read-only by construction, not by promise.** Every lookup opens its own session
   with SQLite's own read-only mode, and the review runs after the night's last write. A
   test runs every lookup and checks the database file is byte for byte the same.
-- **Nothing it writes reaches a prompt or a command.** Its flags, proposals and note
-  go to a file and the log. A proposal that changes anything is built by a person.
+- **Nothing it writes in its own words reaches a prompt or a command.** Its flags,
+  proposals and note go to a file and the log, and a proposal that changes anything is
+  built by a person. Its three changes reach the night only as bounded parameters and
+  the person's own note text.
 
 ## Commands
 

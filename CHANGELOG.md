@@ -103,6 +103,18 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **The morning analyst's segments now reach group A's ranked search passes.** A
+  segment could be proposed and stored but nothing read it. The night now hands those in
+  force to group A's passes once the ranking table orders them (`enrich --rank table
+  --segment exclude:stage=announced`): `exclude` leaves out the rows it names, `boost`
+  doubles their score in the table's order. The same goes for the library note, which
+  had reached group A from the first night; both now wait out the first week after the
+  draw, which runs both groups alike to measure how far they drift apart by chance.
+  Group B never carries either, and none of it applies until a person turns on weekly
+  review. (`tracker/night/powers.py`, `tracker/cli/enrich.py`, `tracker/night/ranking.py`,
+  `tracker/night/steps.py`, `tracker/overnight.py`, `docs/morning-analyst.md`,
+  `docs/workflows/enrich.md`)
+
 - **A proposed rule now shows what it would fix, lose and empty before it is
   adopted.** On
   2026-11-11 a check that fixed 7 of the 13 wrong investment figures on the answer

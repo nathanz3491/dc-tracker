@@ -81,6 +81,19 @@ def test_a_segment_moves_rows_in_group_as_search_order(tmp_path):
     assert powers.segment_score({"stage": "construction", "missing": ["city"]}, live) == 1.0
 
 
+def test_a_segment_reaches_the_search_pass_as_text_it_reads_back():
+    """The night hands a segment to `enrich --segment` as text; read back, it is the same
+    segment, held to the same bounds as a proposal."""
+    params = powers.segment({"action": "boost", "state": "TX", "stage": "construction"})
+    text = powers.segment_text(params)
+    assert text == "boost:stage=construction,state=TX"
+    assert powers.parse_segment(text) == params
+    assert powers.segment_score({"stage": "construction", "state": "TX"}, [params]) == 2.0
+    for bad in ("raise:stage=construction", "boost:", "boost:colour=red", "boost:state=Texas"):
+        with pytest.raises(powers.Refused):
+            powers.parse_segment(bad)
+
+
 def _night(night: str, group: str, cny: float, found: int) -> StepRecord:
     return StepRecord(
         night=night, mode="fixed", round=1, index=1, kind="enrich", origin="fixed", size=37,
@@ -131,7 +144,8 @@ def test_the_night_runs_the_analysts_changes_only_on_group_a(tmp_path):
                    today=started)  # fmt: skip
     run = make(tmp_path)
     run.night.record_path = tmp_path / "steps.jsonl"
-    run.night.draw = groups.Draw(salt="s", drawn="2026-10-29")
+    # Drawn nine days before: group A's passes are ranked, so the note reaches them.
+    run.night.draw = groups.Draw(salt="s", drawn="2026-10-20")
     go(run)
     assert ("logic", "resolve", "--limit", "80") in run.stub.calls
     noted = {

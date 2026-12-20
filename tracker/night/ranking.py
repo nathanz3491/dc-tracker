@@ -298,17 +298,24 @@ def choose(
     seed: str,
     table: Table,
     cost: float | None,
+    weights: Mapping[int, float] | None = None,
 ) -> list[tuple[Score, str]]:
     """A pass's rows in the order it takes them, each marked `table` or `random`.
 
     The best per yuan first; rows that score alike keep the order they came in (the
-    pass's own rule), so an empty table changes nothing but the draw. A tenth of the
+    pass's own rule), so an empty table changes nothing but the draw. `weights`
+    multiplies a row's score for the order by its id: the morning analyst's boosted
+    segments (`powers.segment_score`); a row with none counts once. A tenth of the
     picks are drawn at random from the rows the table left out, seeded by `seed` (the
     night, the group and the pass), and every tenth place goes to one of them, so a
     pass the money cuts short still has its share.
     """
     scored = [score(table, row, kind, cost) for row in rows]
-    ordered = sorted(range(len(scored)), key=lambda i: -scored[i].per_yuan)
+    weight = weights or {}
+    ordered = sorted(
+        range(len(scored)),
+        key=lambda i: -scored[i].per_yuan * weight.get(scored[i].project_id, 1.0),
+    )
     n = len(ordered) if limit is None else min(limit, len(ordered))
     explore = round(n * EXPLORE)
     top, rest = ordered[: n - explore], ordered[n - explore :]

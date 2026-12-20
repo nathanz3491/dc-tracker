@@ -1495,18 +1495,31 @@ class Night:
             return []
 
     def apply_changes(self, plan: list[Step]) -> None:
-        """The analyst's upkeep sizes, and its library note on group A's search passes.
-        Group B never carries a note: it is what the note is measured against."""
+        """The analyst's upkeep sizes, and its segments and library note on group A's
+        search passes.
+
+        Group B never carries either: it is what they are measured against. Nor does
+        group A until its passes are ranked by the table (`groups.Draw.ranked`), a week
+        after the draw: that first week runs both groups alike to measure how far they
+        drift apart by chance, and a segment weighs the table's scores, so it has
+        nothing to act on before.
+        """
         changes = self.changes()
         if not changes:
             return
         sizes = powers_mod.upkeep_sizes(changes)
         note = powers_mod.note_for_group_a(changes, self.runs_dir())
+        segments = powers_mod.segments_for_group_a(changes)
         for step in plan:
             if step.kind in sizes and step.origin == "fixed":
                 step.size = sizes[step.kind]
-            if note and step.group == "A" and step.kind in steps_mod.SELECTING:
-                step.note = note
+            if (
+                step.group == "A"
+                and step.kind in steps_mod.SELECTING
+                and step.policy == steps_mod.RANKED
+            ):
+                step.note = note or step.note
+                step.segments = segments
 
     def group_order(self) -> tuple[str, ...]:
         """Tonight's test groups, in the order their passes run; () with no draw."""

@@ -370,11 +370,15 @@ class Step:
     #: How a group's search pass orders its rows: :data:`RANKED` by the ranking table
     #: (`enrich --rank table`), or "" for the pass's own order.
     policy: str = ""
+    #: The morning analyst's segments, weighing a ranked pass's rows
+    #: (`powers.segment_text`, `enrich --segment`); group A's ranked passes only.
+    segments: tuple[str, ...] = ()
 
     def as_json(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
         out["rows"] = list(self.rows)
         out["fields"] = list(self.fields)
+        out["segments"] = list(self.segments)
         return {k: v for k, v in out.items() if v not in ((), [], "", None, {}) or k == "kind"}
 
     @classmethod
@@ -383,6 +387,7 @@ class Step:
         kept = {k: v for k, v in data.items() if k in names}
         kept["rows"] = tuple(int(r) for r in kept.get("rows") or ())
         kept["fields"] = tuple(str(f) for f in kept.get("fields") or ())
+        kept["segments"] = tuple(str(s) for s in kept.get("segments") or ())
         return cls(**kept)
 
 
@@ -440,6 +445,8 @@ def label(step: Step, c: Context) -> str:
     group = f", group {step.group}" if step.group else ""
     if step.policy == RANKED:
         group += ", ranked by the table"
+        if step.segments:
+            group += f" with {len(step.segments)} of the analyst's segment(s)"
     if k == "pipeline":
         return (
             f"enrich — {n} campus(es) being built or permitted with no date or capacity, "
@@ -465,6 +472,8 @@ def commands(step: Step, c: Context) -> list[Command]:
         fresh += ("--group", step.group, "--draw", c.draw)
         if step.policy == RANKED:
             fresh += ("--rank", "table")
+            for text in step.segments:
+                fresh += ("--segment", text)
     if k == "news":
         return [
             Command(("discover", "--no-show")),
