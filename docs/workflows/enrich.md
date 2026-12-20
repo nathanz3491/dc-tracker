@@ -138,7 +138,9 @@ table` then takes the group's rows in the order of the ranking table
   seeded by the night, the group and the pass, so a night run again draws the same
   rows. Without the draw the table would only learn about the rows it already favours.
   Rows that score alike keep the pass's own order, so an empty table changes nothing
-  but the draw.
+  but the draw. A table that cannot be read or applied leaves the pass its own order
+  and says so, and a log line in a shape the code cannot read is left out of it: the
+  ranking is an experiment on half the rows, never worth the night's pass.
 
 `tracker director ranking` prints the table; `--row ID --kind pipeline` (or `enrich`)
 explains one row's score field by field, with every level each chance borrows from. The

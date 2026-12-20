@@ -80,7 +80,8 @@ initial build of the v1 PRD.
   measured hold rate, and investment scores nothing. `enrich --rank table` (with
   `--group` and `--pipeline` or `--t2`) takes the group's rows by values expected per
   yuan, with a tenth of the picks drawn at random so the table keeps learning about
-  rows it does not favour; `tracker director ranking` prints the table and, with
+  rows it does not favour, and a table that cannot be read leaves the pass its own
+  order rather than stopping it; `tracker director ranking` prints the table and, with
   `--row ID`, why a row scores what it does. (`tracker/night/ranking.py`,
   `tracker/cli/enrich.py`, `tracker/cli/director.py`, `docs/workflows/enrich.md`)
 

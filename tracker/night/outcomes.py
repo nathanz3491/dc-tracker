@@ -288,23 +288,32 @@ class Find:
 
 
 def finds(lines: Iterable[Mapping[str, Any]], night: str) -> list[Find]:
-    """The values the passes of `night` found on the fields a ruling can reach, once each."""
+    """The values the passes of `night` found on the fields a ruling can reach, once each.
+
+    A line in a shape this code cannot read is left out, never the night's step.
+    """
     seen: set[tuple[str, int, str]] = set()
     out = []
     for line in lines:
         if str(line.get("night", "")) != night:
             continue
-        values = line.get("values") or {}
-        for name in line.get("gained") or ():
-            find = Find(
-                night,
-                str(line.get("kind", "")),
-                str(line.get("group", "")),
-                int(line.get("project_id", 0)),
-                str(name),
-                values.get(name),
-            )
-            if name in REREADABLE and find.key() not in seen:
+        try:
+            values = dict(line.get("values") or {})
+            found = [
+                Find(
+                    night,
+                    str(line.get("kind", "")),
+                    str(line.get("group", "")),
+                    int(line.get("project_id", 0)),
+                    str(name),
+                    values.get(name),
+                )
+                for name in line.get("gained") or ()
+            ]
+        except (TypeError, ValueError):
+            continue
+        for find in found:
+            if find.field in REREADABLE and find.key() not in seen:
                 seen.add(find.key())
                 out.append(find)
     return out
@@ -312,11 +321,11 @@ def finds(lines: Iterable[Mapping[str, Any]], night: str) -> list[Find]:
 
 def previous_night(lines: Iterable[Mapping[str, Any]], tonight: str) -> str:
     """The latest night before `tonight` whose passes found a re-readable value, or ""."""
-    nights = {
-        str(line.get("night", ""))
-        for line in lines
-        if any(name in REREADABLE for name in line.get("gained") or ())
-    }
+    nights = set()
+    for line in lines:
+        gained = line.get("gained") or ()
+        if isinstance(gained, (list, tuple)) and any(name in REREADABLE for name in gained):
+            nights.add(str(line.get("night", "")))
     earlier = sorted(n for n in nights if n and n < tonight)
     return earlier[-1] if earlier else ""
 
@@ -340,10 +349,12 @@ def sample(
     night = previous_night(lines, tonight)
     if not night or n <= 0:
         return []
-    done = {
-        (str(v.get("gained_night", "")), int(v.get("project_id", 0)), str(v.get("field", "")))
-        for v in verdicts
-    }
+    done = set()
+    for v in verdicts:
+        try:
+            done.add((str(v.get("gained_night", "")), int(v.get("project_id", 0)), str(v["field"])))
+        except (KeyError, TypeError, ValueError):
+            continue
     pool: dict[str, list[Find]] = defaultdict(list)
     for find in finds(lines, night):
         if find.key() not in done:

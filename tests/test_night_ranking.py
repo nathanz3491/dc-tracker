@@ -230,3 +230,42 @@ def test_the_table_and_a_rows_score_can_be_read(db):
     assert explained.exit_code == 0, explained.output
     assert f"#{developers[0]}: construction, developer" in explained.output
     assert "expected" in explained.output and "every field" in explained.output
+
+
+# --- a log it cannot read --------------------------------------------------------------------
+
+
+def test_a_line_it_cannot_read_is_left_out_not_fatal():
+    bad = [
+        {"night": "20261219", "project_id": "abc", "missing": ["mw_planned"]},
+        {"night": "20261219", "project_id": 2, "missing": ["mw_planned"], "attempts": "x"},
+        {"night": "20261219", "project_id": 3, "gained": 7, "values": None},
+    ]
+    found, _ = ranking.trials([*bad, _line(4, gained=("mw_planned",))], [{"field": None}])
+    assert {t.field for t in found} == {"mw_planned", "expected_online"}
+    assert outcomes.sample(bad, [{"project_id": "x"}], tonight="20261220", n=4) == []
+
+
+def test_a_table_that_cannot_be_applied_leaves_the_pass_its_own_order(db, monkeypatch):
+    from tracker.ingest import enrich as enrich_mod
+
+    developers, others = _group_a(db, 24)
+    seen: list[list[int]] = []
+
+    def run_many(session, project_ids, **kwargs):
+        seen.append(list(project_ids))
+        return enrich_mod.BatchReport()
+
+    def broken(where):
+        raise ValueError("a torn line")
+
+    monkeypatch.setattr(enrich_mod, "run_many", run_many)
+    monkeypatch.setattr(ranking, "load", broken)
+    result = invoke(
+        db, "enrich", "--select", "4", "--pipeline", "--group", "A", "--draw", "s",
+        "--no-agent", "--rank", "table",
+    )  # fmt: skip
+
+    assert result.exit_code == 0, result.output
+    assert seen == [sorted(developers + others)[:4]], "the pass's own order: by id"
+    assert "could not be applied" in result.output

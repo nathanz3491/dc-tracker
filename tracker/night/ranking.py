@@ -127,39 +127,55 @@ class HoldRates:
 def trials(
     lines: Iterable[Mapping[str, Any]], verdicts: Sequence[Mapping[str, Any]]
 ) -> tuple[list[Trial], HoldRates]:
-    """Every field of every outcome line, with how far it came to a value that held."""
+    """Every field of every outcome line, with how far it came to a value that held.
+
+    A line in a shape this code cannot read is left out rather than stopping the pass
+    that asked: a ranking built without it is still a ranking.
+    """
     hold = HoldRates.of(verdicts)
-    known = {
-        (str(v.get("gained_night", "")), int(v.get("project_id", 0)), str(v.get("field", ""))): (
-            v.get("verdict") == outcomes.HELD
-        )
-        for v in verdicts
-    }
-    out = []
+    known: dict[tuple[str, int, str], bool] = {}
+    for v in verdicts:
+        try:
+            key = (str(v.get("gained_night", "")), int(v.get("project_id", 0)), str(v["field"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        known[key] = v.get("verdict") == outcomes.HELD
+    out: list[Trial] = []
     for line in lines:
-        night, pid = str(line.get("night", "")), int(line.get("project_id", 0))
-        gained = set(line.get("gained") or ())
-        tries = line.get("attempts") or {}
-        for name in line.get("missing") or ():
-            if name not in ACT_ON:
-                continue
-            if name in gained:
-                held = known.get((night, pid, name))
-                success = hold.rate(name) if held is None else float(held)
-            else:
-                success = 0.0
-            out.append(
-                Trial(
-                    kind=str(line.get("kind", "")),
-                    stage=str(line.get("stage", "")),
-                    field=name,
-                    attempts=bucket(int(tries.get(name, 0) or 0)),
-                    new_citation=bool(line.get("new_citation")),
-                    company=str(line.get("company", "")),
-                    success=success,
-                )
-            )
+        try:
+            out += _trials_of(line, known, hold)
+        except (AttributeError, TypeError, ValueError):
+            continue
     return out, hold
+
+
+def _trials_of(
+    line: Mapping[str, Any], known: Mapping[tuple[str, int, str], bool], hold: HoldRates
+) -> list[Trial]:
+    night, pid = str(line.get("night", "")), int(line.get("project_id", 0))
+    gained = set(line.get("gained") or ())
+    tries = line.get("attempts") or {}
+    out = []
+    for name in line.get("missing") or ():
+        if name not in ACT_ON:
+            continue
+        if name in gained:
+            held = known.get((night, pid, name))
+            success = hold.rate(name) if held is None else float(held)
+        else:
+            success = 0.0
+        out.append(
+            Trial(
+                kind=str(line.get("kind", "")),
+                stage=str(line.get("stage", "")),
+                field=name,
+                attempts=bucket(int(tries.get(name, 0) or 0)),
+                new_citation=bool(line.get("new_citation")),
+                company=str(line.get("company", "")),
+                success=success,
+            )
+        )
+    return out
 
 
 @dataclass(frozen=True)

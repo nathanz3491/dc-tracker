@@ -635,24 +635,34 @@ def _ranked(
     random tenth is seeded by the night, the group and the pass, so the night draws
     the same rows if it runs again. Returns the ids to work, and for each whether the
     table chose it or the draw did, with the values the table expected of it.
+
+    A table that cannot be read or applied leaves the pass its own order and says so:
+    the ranking is an experiment on half the rows, never worth the night's pass.
     """
     from tracker.night import outcomes, ranking
 
-    ledger = get_settings().spend_ledger
-    where = outcomes.directory(_db_path(), ledger)
-    rows = [
-        outcomes.chosen(session, project, kind)
-        for project in (session.get(Project, pid) for pid in candidates)
-        if project is not None
-    ]
-    picked = ranking.choose(
-        rows,
-        kind=kind,
-        limit=limit,
-        seed=f"{outcomes.night_of(ledger)}:{group}:{kind}",
-        table=ranking.load(where),
-        cost=ranking.cost_per_row(where, kind),
-    )
+    try:
+        ledger = get_settings().spend_ledger
+        where = outcomes.directory(_db_path(), ledger)
+        rows = [
+            outcomes.chosen(session, project, kind)
+            for project in (session.get(Project, pid) for pid in candidates)
+            if project is not None
+        ]
+        picked = ranking.choose(
+            rows,
+            kind=kind,
+            limit=limit,
+            seed=f"{outcomes.night_of(ledger)}:{group}:{kind}",
+            table=ranking.load(where),
+            cost=ranking.cost_per_row(where, kind),
+        )
+    except Exception as exc:
+        err.print(
+            f"[yellow]the ranking table could not be applied ({escape(str(exc))}); "
+            "the pass keeps its own order[/yellow]"
+        )
+        return (candidates if limit is None else candidates[:limit]), {}
     return (
         [got.project_id for got, _ in picked],
         {got.project_id: (how, got.expected) for got, how in picked},
@@ -660,6 +670,8 @@ def _ranked(
 
 
 def _ranked_words(picks: dict) -> str:
+    if not picks:
+        return "in its own order, the ranking table being unreadable"
     drawn = sum(1 for how, _ in picks.values() if how == "random")
     return f"in the ranking table's order, {drawn} of them drawn at random"
 
