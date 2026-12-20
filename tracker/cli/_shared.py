@@ -167,8 +167,9 @@ loop_app = typer.Typer(name="loop", invoke_without_command=True)
 app.add_typer(loop_app)
 
 #: The loop director (`tracker.night`): `note` steers the next directed night; `steps`,
-#: `prices`, `plan` and `guard` read what nights did; `backfill` rebuilds the record
-#: for nights before it existed.
+#: `prices`, `plan` and `guard` read what nights did; `ranking` shows the table group
+#: A's search passes order their rows by; `backfill` rebuilds the record for nights
+#: before it existed.
 director_app = typer.Typer(
     name="director", help="The nightly loop's director and its record.", no_args_is_help=True
 )

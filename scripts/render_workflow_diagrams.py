@@ -330,15 +330,15 @@ def enrich() -> Canvas:
     basc = c.box(48, 358, 186, 50, "--basics", ["every row short of a", "field that defines it"], role="teal", title_size=11.5, sub_size=9)
 
     order = c.box(
-        278, 196, 178, 234, "Rows, ordered",
-        ["closest to the target first,", "capacity breaks the tie;", "finished rows, and rows with", "nothing fillable left to ask,", "are passed over", "", "--basics: fewest defining", "fields missing first", "--t2: fewest T2 gaps first", "--pipeline: being built, no", "date or MW, largest first", "--fresh: none asked today", "--budget is the real ceiling"],
+        278, 196, 178, 270, "Rows, ordered",
+        ["closest to the target first,", "capacity breaks the tie;", "finished rows, and rows with", "nothing fillable left to ask,", "are passed over", "", "--basics: fewest defining", "fields missing first", "--t2: fewest T2 gaps first", "--pipeline: being built, no", "date or MW, largest first", "--fresh: none asked today", "--group A: that test group", "--rank table: what rows like", "each yielded per yuan first,", "a tenth drawn at random", "--budget is the real ceiling"],
         role="cool2",
     )
     for b in (ids, sel, allr, basc):
         c.arrow([b.right(), (278, b.cy)])
 
     derive = c.box(
-        278, 458, 178, 78, "1 · derive",
+        278, 482, 178, 78, "1 · derive",
         ["county, lat, lon from Census.", "Free and certain, so these", "fields are never searched for"],
         role="teal",
     )

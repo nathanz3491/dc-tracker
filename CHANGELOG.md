@@ -59,6 +59,21 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **A search pass can take its rows in the order of what rows like them have yielded.**
+  The nightly passes chose rows by a fixed rule — the largest campuses first, or the
+  rows fewest fields short of T2 — that never asked whether a search there was likely
+  to find anything. A ranking table, built from the outcome log, now estimates for
+  each missing field the chance that a search adds a cited value that holds, by pass,
+  stage, field, looks so far, whether an article came out since, and the kind of
+  company; a thin cell borrows from its parents with the weight of five trials. A find
+  the survival check ruled out counts as a failure, one nobody re-read at its field's
+  measured hold rate, and investment scores nothing. `enrich --rank table` (with
+  `--group` and `--pipeline` or `--t2`) takes the group's rows by values expected per
+  yuan, with a tenth of the picks drawn at random so the table keeps learning about
+  rows it does not favour; `tracker director ranking` prints the table and, with
+  `--row ID`, why a row scores what it does. (`tracker/night/ranking.py`,
+  `tracker/cli/enrich.py`, `tracker/cli/director.py`, `docs/workflows/enrich.md`)
+
 - **Each night re-reads a sample of the night before's finds, to learn which held.**
   Nothing re-read a value the search passes found unless a check flagged it, so every
   find counted as right for good. In round 1, right after the suspects, the logic
