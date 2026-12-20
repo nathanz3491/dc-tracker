@@ -9,6 +9,9 @@ page's source map means updating the page in the same commit (`CLAUDE.md` §7).
 from __future__ import annotations
 
 import atexit
+from dataclasses import dataclass
+from dataclasses import field as dc_field
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -441,6 +444,25 @@ def logic_resolve(
             "most likely wrong tonight, a fifth of them drawn at random (`tracker suspect`).",
         ),
     ] = 0,
+    survival: Annotated[
+        int,
+        typer.Option(
+            "--survival",
+            help="Instead of the findings, re-read N of the previous night's search finds "
+            "(fill-outcomes.jsonl), drawn at random and split between the test groups, and "
+            "file whether each held (survival.jsonl): what the ranking of the search "
+            "passes learns from.",
+        ),
+    ] = 0,
+    values: Annotated[
+        str | None,
+        typer.Option(
+            "--values",
+            help="Instead of the findings, re-read these values, ID:FIELD,ID:FIELD, as "
+            "--survival does. Files nothing.",
+            show_default=False,
+        ),
+    ] = None,
     again: Annotated[
         bool,
         again_flag(
@@ -511,6 +533,16 @@ def logic_resolve(
 
     from tracker import logic as logic_mod
 
+    if survival or values:
+        if survival and values:
+            _fail("pass --survival or --values, not both")
+        if suspects or code or auto_only or llm or not agent:
+            _fail(
+                "--survival and --values put values to the agent: pass them without "
+                "--suspects, --code, --auto, --llm or --no-agent"
+            )
+    named = _parse_values(values) if values else []
+
     path = _db_path()
     if not path.is_file():
         _fail(f"database not found: {path}\nRun `tracker init` first.")
@@ -560,6 +592,7 @@ def logic_resolve(
 
     with _explain_db_locks(), session_scope(engine, commit=writing) as session:
         repairs = logic_mod.resolve_drift(session, apply=writing)
+        rereads = None
         if suspects:
             # The ranking's values, put to the same agent as a finding is: it re-reads
             # the sources and keeps the value or rules out the claims behind it, and
@@ -567,6 +600,11 @@ def logic_resolve(
             from tracker import suspect as suspect_mod
 
             findings = suspect_mod.suspects(path, suspects, session=session, again=again)
+        elif survival or named:
+            # Values the search passes found, put to the same agent the same way, so
+            # the ranking of those passes learns which finds hold.
+            rereads = _rereads(session, path, survival=survival, named=named)
+            findings = rereads.findings
         else:
             report = logic_mod.review(session)
             findings = [f for f in report.findings if not code or f.code == code]
@@ -714,7 +752,7 @@ def logic_resolve(
             # path below: the limit is a budget for *calls*, and slicing before the
             # unanswerable ones are removed spends it on findings that will never
             # reach a model.
-            _triage_by_agent(
+            got = _triage_by_agent(
                 session,
                 findings,
                 extractor,
@@ -723,6 +761,8 @@ def logic_resolve(
                 again=again,
                 workers=_workers("agent"),
             )
+            if rereads is not None:
+                _file_rereads(session, rereads, got)
             return
 
         if llm:
@@ -774,8 +814,11 @@ def _triage_by_agent(
     limit: int = 30,
     again: bool = False,
     workers: int = 1,
-) -> None:
+):
     """Let a model read the sources and rule wrong claims out, one finding at a time.
+
+    Returns the pass's `judged.Run`, whose results say what came of each finding, or
+    None when nothing reached the model.
 
     Prints what each run *looked at* as well as what it concluded. That is not
     decoration: the difference between "declined after reading three articles" and
@@ -828,7 +871,7 @@ def _triage_by_agent(
         )
     if not findings:
         console.print("[yellow]nothing here a ruling could answer[/yellow]")
-        return
+        return None
 
     # `stood` is a ruling that struck the citation stating the row's value while
     # another citation states it too, so the value did not move: "construction ->
@@ -885,7 +928,7 @@ def _triage_by_agent(
         on_start=started,
     )
     if not got.results and not got.ceiling:
-        return
+        return got
     _print_ceiling(got)
     if got.retried:
         console.print(
@@ -916,6 +959,139 @@ def _triage_by_agent(
         "finding left alone is not recorded on the row; it is asked again when its "
         "citations change or a month passes.[/dim]"
     )
+    return got
+
+
+# --- re-reading what the search passes found ----------------------------------------
+
+
+@dataclass
+class _Rereads:
+    """What `--survival` or `--values` puts to the agent, and where its verdicts go."""
+
+    #: (project, field) -> the find (`outcomes.Find`) asked about.
+    finds: dict = dc_field(default_factory=dict)
+    findings: list = dc_field(default_factory=list)
+    #: The directory of survival.jsonl, or None to print the verdicts and file nothing.
+    where: Path | None = None
+    tonight: str = ""
+
+
+def _parse_values(text: str) -> list[tuple[int, str]]:
+    """`--values`: `ID:FIELD` pairs, each field one a ruling can reach."""
+    from tracker.triage import RULEABLE_FIELDS
+
+    out = []
+    for part in (p.strip() for p in text.split(",")):
+        if not part:
+            continue
+        pid, _, name = part.partition(":")
+        if not pid.strip().isdigit() or name.strip() not in RULEABLE_FIELDS:
+            _fail(
+                f"--values takes ID:FIELD pairs, the field one of "
+                f"{', '.join(sorted(RULEABLE_FIELDS))}; got {part!r}"
+            )
+        out.append((int(pid), name.strip()))
+    return out
+
+
+def _rereads(session, path, *, survival: int, named: list[tuple[int, str]]) -> _Rereads:
+    """The values to re-read, as findings for the agent.
+
+    `--survival`: a random `survival` of the previous night's finds, split between the
+    test groups (`outcomes.sample`). A find whose value is already gone — emptied, or
+    changed to another value since — did not hold, and is filed so now, free; one whose
+    row is gone (merged or removed) is not judged at all. `--values`: the named values,
+    as they stand.
+    """
+    from tracker.night import outcomes
+
+    ledger = get_settings().spend_ledger
+    where = outcomes.directory(path, ledger)
+    out = _Rereads(where=where if survival else None, tonight=outcomes.night_of(ledger))
+    if survival:
+        finds = outcomes.sample(
+            outcomes.read(where),
+            outcomes.read(where, outcomes.SURVIVAL),
+            tonight=out.tonight,
+            n=survival,
+        )
+        if not finds:
+            console.print(
+                "[dim]no find from an earlier night's search passes left to re-read[/dim]"
+            )
+    else:
+        finds = []
+        for pid, name in named:
+            project = session.get(Project, pid)
+            value = getattr(project, name, None) if project is not None else None
+            if value is None:
+                console.print(f"[dim]#{pid} {name}: no value to re-read[/dim]")
+                continue
+            finds.append(outcomes.Find("", "", "", pid, name, outcomes.plain(value)))
+    gone = []
+    for find in finds:
+        project = session.get(Project, find.project_id)
+        if project is None:
+            console.print(f"[dim]#{find.project_id}: merged or removed since; not judged[/dim]")
+            continue
+        now = getattr(project, find.field, None)
+        if not outcomes.same(now, find.value):
+            how = "emptied since" if now is None else f"changed since, to {outcomes.plain(now)}"
+            gone.append(outcomes.verdict(find, held=False, how=how, tonight=out.tonight))
+            console.print(
+                f"#{find.project_id} {find.field} {escape(str(find.value))}: "
+                f"[yellow]did not hold[/yellow] [dim]— {escape(how)}[/dim]"
+            )
+            continue
+        out.finds[(find.project_id, find.field)] = find
+        out.findings.append(outcomes.reread_finding(session, find))
+    if out.where is not None:
+        outcomes.append(out.where, outcomes.SURVIVAL, gone)
+    return out
+
+
+def _file_rereads(session, rereads: _Rereads, got) -> None:
+    """What the agent made of each re-read value: held, or ruled out.
+
+    Ruled out when the value moved under the ruling; held when the agent kept it, or
+    struck one citation while another still states it. A run that ended without an
+    answer, a ruling the rails refused, or a value never asked (held back, past the
+    limit, or the money ran out) is no verdict, and is filed as none.
+    """
+    from tracker.night import outcomes
+
+    asked = {}
+    for result in got.results if got is not None else ():
+        finding = getattr(result, "finding", None)
+        if finding is not None and finding.fields:
+            asked[(finding.project_id, finding.fields[0])] = result.outcome
+    session.expire_all()
+    lines = []
+    for key, find in rereads.finds.items():
+        outcome = asked.get(key)
+        project = session.get(Project, find.project_id)
+        if outcome is None or project is None:
+            continue
+        now = getattr(project, find.field, None)
+        if not outcomes.same(now, find.value):
+            held, how = False, "ruled out on re-reading"
+        elif outcome.verdict == "ruled":
+            held, how = True, "one citation struck, another still states it"
+        elif outcome.verdict == "left" and outcome.ended == "leave_alone":
+            held, how = True, "kept: the sources state it"
+        else:
+            continue
+        lines.append(outcomes.verdict(find, held=held, how=how, tonight=rereads.tonight))
+    kept = sum(1 for line in lines if line["verdict"] == outcomes.HELD)
+    console.print(
+        f"\nof {len(rereads.finds)} value(s) put to the agent: [bold]{kept}[/bold] held, "
+        f"[bold]{len(lines) - kept}[/bold] ruled out, {len(rereads.finds) - len(lines)} "
+        "not decided"
+        + (" — filed in survival.jsonl" if rereads.where is not None and lines else "")
+    )
+    if rereads.where is not None:
+        outcomes.append(rereads.where, outcomes.SURVIVAL, lines)
 
 
 def _triage_by_model(session, findings: list, logic_mod, extractor, *, limit: int = 30) -> None:

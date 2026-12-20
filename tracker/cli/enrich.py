@@ -197,6 +197,19 @@ def enrich(
             show_default=False,
         ),
     ] = None,
+    rank: Annotated[
+        str | None,
+        typer.Option(
+            "--rank",
+            help=(
+                "With --group and --pipeline or --t2: `table` takes the group's rows in "
+                "order of the values rows like them have yielded per yuan (the ranking "
+                "table, `tracker director ranking`), a tenth of the picks drawn at random. "
+                "Without it, the pass's own order."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     reread: Annotated[
         bool,
         typer.Option(
@@ -307,6 +320,16 @@ def enrich(
         if group not in ("A", "B") or not draw:
             _fail("--group takes A or B, with the draw it refers to: --group A --draw SALT")
             return
+    if rank is not None:
+        if rank != "table":
+            _fail("--rank takes `table`: the order of the values rows like each have yielded")
+            return
+        if group is None or not (pipeline or t2):
+            _fail(
+                "--rank table orders a test group's --pipeline or --t2 pass: pass it with "
+                "--select N, one of those, and --group A --draw SALT"
+            )
+            return
     if pipeline and (t2 or basics or fields):
         _fail(
             "--pipeline chooses its own rows and fields; pass it without --t2, --basics or --fields"
@@ -398,6 +421,14 @@ def enrich(
         def keep(project_id: int) -> bool:
             return group_of(project_id, draw) == group
 
+    # The kind of search pass this is, as the outcome log knows it
+    # (`tracker.night.outcomes`); None for a run that chose its rows another way.
+    kind = "pipeline" if pipeline else "enrich" if t2 else "rows" if project_ids else None
+    chosen_rows: dict = {}
+    #: With `--rank table`: each pick, chosen by the table or at random, and the values
+    #: the table expected of it (`ranking.choose`).
+    picks: dict = {}
+
     census = _db_path().parent / "raw" / "census"
     try:
         with _explain_db_locks(), session_scope(engine, commit=not dry_run) as session:
@@ -419,11 +450,16 @@ def enrich(
             elif pipeline:
                 chosen = enrich_mod.select_pipeline(
                     session,
-                    None if enrich_all else select,
+                    # Ranked, every candidate the filters leave: the table picks from them.
+                    None if enrich_all or rank else select,
                     max_attempts=max_attempts,
                     skip_asked_since=asked_since,
                     keep=keep,
                 )
+                if rank:
+                    chosen, picks = _ranked(
+                        session, chosen, kind, None if enrich_all else select, group
+                    )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
                     console.print(
@@ -433,7 +469,8 @@ def enrich(
                     return
                 console.print(
                     f"selected {len(chosen)} campus(es) being built or permitted with no "
-                    "online date or capacity, largest first"
+                    "online date or capacity, "
+                    + (_ranked_words(picks) if rank else "largest first")
                 )
             elif select or enrich_all:
                 # --all is --select with no cap: same query, same ordering, and
@@ -441,7 +478,7 @@ def enrich(
                 # target, so "all" never wastes budget on finished rows.
                 chosen = enrich_mod.select_projects(
                     session,
-                    None if enrich_all else select,
+                    None if enrich_all or rank else select,
                     # `--target 0` means "no target", which for *selection* means
                     # every project short of all twelve rather than none of them.
                     target=target_fields or len(TRACKED_FIELDS),
@@ -452,6 +489,10 @@ def enrich(
                     skip_asked_since=asked_since,
                     keep=keep,
                 )
+                if rank:
+                    chosen, picks = _ranked(
+                        session, chosen, kind, None if enrich_all else select, group
+                    )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
                     console.print(
@@ -463,10 +504,17 @@ def enrich(
                     )
                     return
                 console.print(
-                    f"selected {len(chosen)} project(s) below T2, fewest missing fields first"
+                    f"selected {len(chosen)} project(s) below T2, "
+                    + (_ranked_words(picks) if rank else "fewest missing fields first")
                     if t2
                     else f"selected {len(chosen)} project(s), closest to target first"
                 )
+
+            # What each row was like before the run touched it: the half of the
+            # outcome log the run cannot reconstruct afterwards, since a fruitless
+            # look moves the row's attempt count.
+            if kind and not dry_run:
+                chosen_rows = _chosen(session, wanted, kind, agent_fields)
 
             batch = enrich_mod.run_many(
                 session,
@@ -550,12 +598,111 @@ def enrich(
                 if project is not None:
                     report.remeasure(session, project, landed.get(report.project_id, ()))
 
+    if chosen_rows:
+        _record_outcomes(kind, group or "", chosen_rows, batch.reports, picks)
+
     if len(batch.reports) == 1:
         _render_enrich(batch.reports[0], dry_run=dry_run)
         return
     # With no target enforced, still measure against the PRD's nine: it is the bar
     # a reader cares about even when the run was told not to stop there.
     _render_batch(batch, target=target_fields or enrich_mod.DEFAULT_TARGET_FIELDS, dry_run=dry_run)
+
+
+def _chosen(session, wanted: list[int], kind: str, fields: tuple[str, ...] | None) -> dict:
+    """Each wanted row as the pass chose it (`outcomes.chosen`), or nothing at all when
+    that cannot be read: the outcome log is never worth the run."""
+    from tracker.night import outcomes
+
+    try:
+        return {
+            project.id: outcomes.chosen(session, project, kind, fields=fields)
+            for project in (session.get(Project, pid) for pid in wanted)
+            if project is not None
+        }
+    except Exception as exc:
+        err.print(f"[yellow]the outcome log is skipped: {escape(str(exc))}[/yellow]")
+        return {}
+
+
+def _ranked(
+    session, candidates: list[int], kind: str, limit: int | None, group: str
+) -> tuple[list[int], dict]:
+    """`--rank table`: the candidates the pass's filters left, in the table's order.
+
+    The table is read from the outcome log and the survival verdicts beside the night's
+    step record, the cost per row from the record itself (`tracker.night.ranking`). The
+    random tenth is seeded by the night, the group and the pass, so the night draws
+    the same rows if it runs again. Returns the ids to work, and for each whether the
+    table chose it or the draw did, with the values the table expected of it.
+
+    A table that cannot be read or applied leaves the pass its own order and says so:
+    the ranking is an experiment on half the rows, never worth the night's pass.
+    """
+    from tracker.night import outcomes, ranking
+
+    try:
+        ledger = get_settings().spend_ledger
+        where = outcomes.directory(_db_path(), ledger)
+        rows = [
+            outcomes.chosen(session, project, kind)
+            for project in (session.get(Project, pid) for pid in candidates)
+            if project is not None
+        ]
+        picked = ranking.choose(
+            rows,
+            kind=kind,
+            limit=limit,
+            seed=f"{outcomes.night_of(ledger)}:{group}:{kind}",
+            table=ranking.load(where),
+            cost=ranking.cost_per_row(where, kind),
+        )
+    except Exception as exc:
+        err.print(
+            f"[yellow]the ranking table could not be applied ({escape(str(exc))}); "
+            "the pass keeps its own order[/yellow]"
+        )
+        return (candidates if limit is None else candidates[:limit]), {}
+    return (
+        [got.project_id for got, _ in picked],
+        {got.project_id: (how, got.expected) for got, how in picked},
+    )
+
+
+def _ranked_words(picks: dict) -> str:
+    if not picks:
+        return "in its own order, the ranking table being unreadable"
+    drawn = sum(1 for how, _ in picks.values() if how == "random")
+    return f"in the ranking table's order, {drawn} of them drawn at random"
+
+
+def _record_outcomes(kind: str, group: str, rows: dict, reports: list, picks: dict) -> None:
+    """One line per row the run worked on, beside the night's step record
+    (`fill-outcomes.jsonl`): what it lacked when chosen and what it held at the end.
+
+    Measured on each row's report, which the agent pass has measured again, so a field
+    either rung filled counts. Never fails the run.
+    """
+    from tracker.gaps import FILLED
+    from tracker.night import outcomes
+
+    try:
+        ledger = get_settings().spend_ledger
+        held = {
+            report.project_id: {s.field: s.value for s in report.after if s.status == FILLED}
+            for report in reports
+        }
+        lines = outcomes.outcome_lines(
+            night=outcomes.night_of(ledger),
+            kind=kind,
+            group=group,
+            rows=rows,
+            held=held,
+            picks=picks,
+        )
+        outcomes.append(outcomes.directory(_db_path(), ledger), outcomes.OUTCOMES, lines)
+    except Exception as exc:
+        err.print(f"[yellow]could not write the outcome log: {escape(str(exc))}[/yellow]")
 
 
 def _gapfill_batch(

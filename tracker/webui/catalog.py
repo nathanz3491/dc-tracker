@@ -134,6 +134,7 @@ BLOCKED: dict[str, str] = {
     "director note": "it steers the nightly loop — set it on the host, at a terminal",
     "director steps": "it reads the loop's record on the host — run it there",
     "director prices": "it reads the loop's record on the host — run it there",
+    "director ranking": "it reads the loop's record on the host — run it there",
     "director plan": "it reads the director's files on the host — run it there",
     "director guard": "it compares snapshots on the host — run it there",
     "director backfill": "it rewrites the loop's record on the host — run it there",

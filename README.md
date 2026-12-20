@@ -260,16 +260,23 @@ director](docs/loop-director.md).
 **Each search pass runs once per test group of rows** (since 2026-12-20), so a change
 to a pass can run on group A while group B keeps today's rule; the morning report's
 "the test groups" section compares the two on values found per yuan, night by night.
-A pass is held below the night's money ceiling by what the re-read after it needs, and
-a pass whose reading made a verified answer wrong stops for the rest of the night. See
-the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
+Each pass records which rows its finds came from (`fill-outcomes.jsonl`); the next
+night a random sample of those finds is re-read to see which held (`survival.jsonl`);
+and from a week after the groups were drawn, group A's passes take their rows in the
+order of what rows like them have yielded per yuan, while group B's keep their own
+(`tracker director ranking` shows the table). A pass is held below the night's money
+ceiling by what the re-read after it needs, and a pass whose reading made a verified
+answer wrong stops for the rest of the night. See [enrich](docs/workflows/enrich.md)
+and the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
 `tracker/overnight.py`'s docstring.
 
 **A model reviews each night after it ends.** After the morning report it reads what
 the night did — each step's cost and result, the accuracy check, the audit's findings,
 the spot checks a person judged — and writes a note of five to ten sentences, flags
 five values for a person to check, and may propose rules. It reads the database
-read-only and changes nothing, on ¥1 a night of its own (`--no-review` turns it off).
+read-only, on ¥1 a night of its own (`--no-review` turns it off), and changes nothing
+unless a person has said they review its work weekly (`tracker analyst review on`):
+then it may make three small changes that expire after three nights unless confirmed.
 `tracker analyst show` prints the latest review; see [The morning
 analyst](docs/morning-analyst.md).
 
@@ -447,7 +454,7 @@ This file is the tour. The detail lives in [`docs/`](docs/README.md):
 | [The terminal interface](docs/tui.md) | `tracker tui` — the six panes, why the run pane cannot fall behind the CLI, verifying it over ssh |
 | [The console, and exporting](docs/console-and-export.md) | The live console, accounts (sign-up, invites, approval), driving it without a browser, publishing it, the reader documentation it serves, the public API, the status page |
 | [The loop director](docs/loop-director.md) | The model that chose every other night's steps until 2026-12-20, off by default since and why: what it may and may not do when asked for, the referee's rules, how it fails safe, and the per-step record every night keeps |
-| [The morning analyst](docs/morning-analyst.md) | The model that reads each night after it ends and changes nothing: what it reads, what it may do, how its flags are checked without a person, and the three past incidents it must diagnose before it is trusted |
+| [The morning analyst](docs/morning-analyst.md) | The model that reads each night after it ends: what it reads, what it may do and the three small changes it may make once a person reviews weekly, how its flags are checked without a person, and the three past incidents it must diagnose before it is trusted |
 | [Command workflows](docs/workflows/README.md) | The four commands that are pipelines, not operations — `enrich`, `sync`, `duplicates`, `logic` — each with a full-page diagram of its stages |
 | [Architecture](docs/architecture.md) | How the CLI, the database and the console fit together |
 | [Design decisions](docs/design-decisions.md) | Why it works the way it does, and where it diverges from the PRD |

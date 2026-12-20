@@ -215,6 +215,24 @@ KINDS: Final[dict[str, Kind]] = {
             result="values",
         ),
         Kind(
+            "survival",
+            "values",
+            "the logic agent re-reads a random sample of the previous night's search "
+            "finds, half per test group, and files which held: what the ranking of the "
+            "search passes learns from. Once a night.",
+            paid=True,
+            ruling=True,
+            effort_env=AGENT_EFFORT,
+            once=True,
+            lo=0,
+            hi=40,
+            default=20,
+            # The ranking's only check on what the passes found (`tracker.night.outcomes`):
+            # without it a find would count as right for good. About ¥0.7 a night.
+            floor=20,
+            result="values",
+        ),
+        Kind(
             "tranches",
             "campuses",
             "a model nests the tranches of campuses whose megawatts are counted twice.",
@@ -313,11 +331,13 @@ FILL: Final = frozenset({"pipeline", "enrich", "rows"})
 #: The kinds that read a row the duplicate pass may fold, so it goes before them in a
 #: round; and the kinds the tranche review reads the result of.
 AFTER_DUPLICATES: Final = frozenset(
-    {"audit", "risks", "logic", "suspects", "tranches", "pipeline", "enrich", "rows"}
+    {"audit", "risks", "logic", "suspects", "survival", "tranches", "pipeline", "enrich", "rows"}
 )
 AFTER_LOGIC: Final = frozenset({"tranches"})
 #: The enrich passes that pick their own rows: a second one the same night is `--fresh`.
 SELECTING: Final = frozenset({"pipeline", "enrich"})
+#: A group's search pass whose rows the ranking table orders (`Step.policy`).
+RANKED: Final = "ranked"
 
 
 @dataclass
@@ -347,6 +367,9 @@ class Step:
     #: The test group whose rows a search pass is restricted to (`tracker.night.groups`),
     #: or "" for a step over every row.
     group: str = ""
+    #: How a group's search pass orders its rows: :data:`RANKED` by the ranking table
+    #: (`enrich --rank table`), or "" for the pass's own order.
+    policy: str = ""
 
     def as_json(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
@@ -410,9 +433,13 @@ def label(step: Step, c: Context) -> str:
         )
     if k == "suspects":
         return f"suspects — a model re-reads the {n} likeliest-wrong value(s)"
+    if k == "survival":
+        return f"survival — a model re-reads {n} of last night's search finds, drawn at random"
     if k == "tranches":
         return f"tranches — a model nests the tranches of {n} campus(es) that do not add up"
     group = f", group {step.group}" if step.group else ""
+    if step.policy == RANKED:
+        group += ", ranked by the table"
     if k == "pipeline":
         return (
             f"enrich — {n} campus(es) being built or permitted with no date or capacity, "
@@ -436,6 +463,8 @@ def commands(step: Step, c: Context) -> list[Command]:
     fresh = ("--fresh",) if step.fresh else ()
     if step.group and c.draw:
         fresh += ("--group", step.group, "--draw", c.draw)
+        if step.policy == RANKED:
+            fresh += ("--rank", "table")
     if k == "news":
         return [
             Command(("discover", "--no-show")),
@@ -524,6 +553,8 @@ def commands(step: Step, c: Context) -> list[Command]:
         return [Command(args)]
     if k == "suspects":
         return [Command(("logic", "resolve", "--suspects", str(n), "--limit", str(n)))]
+    if k == "survival":
+        return [Command(("logic", "resolve", "--survival", str(n), "--limit", str(n)))]
     if k == "tranches":
         return [Command(("tranches", "review", "--limit", str(n)))]
     if k == "pipeline":
@@ -604,35 +635,46 @@ FIXED_PASSES: Final = 6
 SECOND_SUSPECTS: Final = 2
 
 
-def split(step: Step, order: tuple[str, ...]) -> list[Step]:
+def split(step: Step, order: tuple[str, ...], ranked: frozenset[str] = frozenset()) -> list[Step]:
     """One search pass as one pass per test group, in `order`: each takes its share of
-    the rows and of the articles, the first group the odd one over."""
+    the rows and of the articles, the first group the odd one over. A group in
+    `ranked` takes its rows in the ranking table's order (:data:`RANKED`)."""
     out = []
     for i, group in enumerate(order):
         size = step.size // len(order) + (1 if i < step.size % len(order) else 0)
         budget = step.budget // len(order) + (1 if i < step.budget % len(order) else 0)
+        policy = RANKED if group in ranked else ""
         if size > 0:
-            out.append(dataclasses.replace(step, size=size, budget=budget, group=group))
+            out.append(
+                dataclasses.replace(step, size=size, budget=budget, group=group, policy=policy)
+            )
     return out
 
 
 def fixed_round(
-    o: Any, number: int, paid: frozenset[str] = frozenset(), order: tuple[str, ...] = ()
+    o: Any,
+    number: int,
+    paid: frozenset[str] = frozenset(),
+    order: tuple[str, ...] = (),
+    ranked: frozenset[str] = frozenset(),
 ) -> list[Step]:
     """The fixed schedule's round `number`, step by step — `Night.run_round` as it was.
 
     With `order` (the night's test groups, `tracker.night.groups.order`), each search
     pass runs once per group on its share of the rows: the comparison between groups
-    is how a change to a pass is measured.
+    is how a change to a pass is measured. The groups in `ranked`
+    (`groups.Draw.ranked`: group A, from a week after the draw) take their rows in the
+    ranking table's order; the others keep the pass's own.
 
     The order is the argument the `tracker.overnight` docstring makes: the news first
     (round 1), the rule reader right after it (round 1: it reads the pages the news
     just saved), the twin pass, the free phase, duplicates ahead of every phase that
     pays to read a row, audit, risks, logic, the suspects (rounds 1 and
-    :data:`SECOND_SUSPECTS`), tranches, the enrich passes (the first `enrich_rounds`
-    rounds, `--fresh` after the first, and after those while `paid` names the kind:
-    its last pass tonight filled :data:`PASS_YIELD` values), then reread and recheck
-    (round 1).
+    :data:`SECOND_SUSPECTS`), the survival re-read of last night's finds (round 1,
+    ahead of tonight's searches, which cannot then spend its money), tranches, the
+    enrich passes (the first `enrich_rounds` rounds, `--fresh` after the first, and
+    after those while `paid` names the kind: its last pass tonight filled
+    :data:`PASS_YIELD` values), then reread and recheck (round 1).
 
     The rule reader has its own switch (`--conditions`), not the news's: it reads the
     pages saved over the last two days, so a night without discovery still has
@@ -662,6 +704,8 @@ def fixed_round(
     out.append(Step("logic", size=o.findings))
     if number in (1, SECOND_SUSPECTS) and o.suspects > 0:
         out.append(Step("suspects", size=o.suspects))
+    if first and o.survival > 0:
+        out.append(Step("survival", size=o.survival))
     out.append(Step("tranches", size=o.nest))
     fresh = number > 1
     busy = number <= o.enrich_rounds
@@ -671,7 +715,7 @@ def fixed_round(
     if o.do_enrich and (busy or "enrich" in paid):
         passes.append(Step("enrich", size=o.enrich, budget=o.enrich_budget, fresh=fresh))
     for step in passes:
-        out += split(step, order) if order else [step]
+        out += split(step, order, ranked) if order else [step]
     if number == 1 and o.reread > 0:
         out.append(Step("reread", size=o.reread))
     if number == 1 and o.recheck > 0:
@@ -695,6 +739,7 @@ def defaults_per_night(o: Any) -> dict[str, int]:
         "risks": o.risks * 2,
         "logic": o.findings * 2,
         "suspects": o.suspects * 2,
+        "survival": o.survival,
         "tranches": o.nest * 2,
         "pipeline": o.pipeline * rounds,
         "enrich": o.enrich * rounds,
@@ -740,6 +785,7 @@ __all__ = [
     "NOTE_CHARS",
     "NOTE_ENV",
     "PASS_YIELD",
+    "RANKED",
     "SEARCHES_KEPT",
     "SECOND_SUSPECTS",
     "SELECTING",

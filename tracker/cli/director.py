@@ -14,7 +14,15 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from tracker.cli._shared import _db_path, _fail, console, director_app, emit, json_mode
+from tracker.cli._shared import (
+    _db_path,
+    _fail,
+    _read_engine,
+    console,
+    director_app,
+    emit,
+    json_mode,
+)
 from tracker.night import record as record_mod
 
 
@@ -110,6 +118,62 @@ def prices_cmd(
         return
     for price in prices.values():
         console.print(escape(price.line()))
+
+
+@director_app.command("ranking")
+def ranking_cmd(
+    row: Annotated[
+        int | None,
+        typer.Option(
+            "--row",
+            help="Explain one row's score: each field's chance and the levels it borrows from.",
+            show_default=False,
+        ),
+    ] = None,
+    kind: Annotated[
+        str,
+        typer.Option(
+            "--kind", help="The pass a row is scored for: pipeline, or enrich (the T2 pass)."
+        ),
+    ] = "enrich",
+    top: Annotated[int, typer.Option("--top", help="Cells to list.")] = 15,
+) -> None:
+    """The ranking table group A's search passes order their rows by. Reads only.
+
+    Built from what each search pass found on each row it chose (`fill-outcomes.jsonl`)
+    and whether a sample of those finds held when re-read (`survival.jsonl`); see
+    `tracker/night/ranking.py`.
+    """
+    from tracker.config import get_settings
+    from tracker.night import outcomes, ranking
+
+    if kind not in ("pipeline", "enrich"):
+        _fail("--kind is pipeline or enrich")
+    where = outcomes.directory(_db_path(), get_settings().spend_ledger)
+    table = ranking.load(where)
+    if row is None:
+        lines = ranking.show(table, top=top)
+        if json_mode():
+            emit({"trials": table.trials, "nights": table.nights, "lines": lines})
+            return
+        for line in lines:
+            console.print(escape(line))
+        return
+
+    from tracker.db import session_scope
+    from tracker.models import Project
+
+    with session_scope(_read_engine(), commit=False) as session:
+        project = session.get(Project, row)
+        if project is None:
+            _fail(f"no row #{row}")
+        chosen = outcomes.chosen(session, project, kind)
+    lines = ranking.explain(table, chosen, kind, ranking.cost_per_row(where, kind))
+    if json_mode():
+        emit({"row": row, "kind": kind, "lines": lines})
+        return
+    for line in lines:
+        console.print(escape(line))
 
 
 @director_app.command("backfill")

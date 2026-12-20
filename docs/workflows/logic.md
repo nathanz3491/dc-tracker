@@ -547,6 +547,40 @@ key and the passes' own verdicts (`docs/data-quality.md`, "The suspicion score")
 Stages and first-announced dates are not ranked: the score finds their errors no
 better than chance.
 
+### `--survival N` and `--values`: did what the searches found hold?
+
+The nightly search passes record which rows their finds came from
+(`fill-outcomes.jsonl`; [enrich](enrich.md#what-a-search-pass-records-about-each-row)),
+but nothing re-reads a found value that no rule flags, so without a check every find
+would count as right for good. `--survival N` puts N of the previous night's finds to
+the same agent, drawn at random and split evenly between the test groups, as findings
+coded `survival_<field>` that ask what a suspect is asked: what the figure is of, with
+the citations that state it. Each verdict goes to `survival.jsonl`, beside the outcome
+log:
+
+* **held** — the agent kept the value, or struck one citation while another still
+  states it;
+* **ruled out** — the value moved under its ruling. A find whose value had already gone
+  before the re-read — emptied, or changed to another value — is filed as ruled out
+  without asking, which costs nothing; one on a row merged away since is not judged.
+
+A run that ends without an answer, or a ruling the rails refuse, files nothing. Only
+planned and built megawatts and the two dates are drawn: a city is never overwritten
+once set, so no ruling could take a wrong one back. Each group's share is drawn on its
+own and seeded by the night, so a night run again draws the same values, and a find
+already judged is never drawn again. `--values ID:FIELD,…` re-reads named values the
+same way and files nothing.
+
+**This is the loop judging itself.** The agent re-reading a find is the same kind of
+model that found it, so "held" means a second look agreed with the first, not that a
+person confirmed it. The verdicts teach the ranking of the search passes which kinds of
+row yield values that last ([enrich](enrich.md)); they never promote a model, a prompt
+or a rule.
+
+The nightly loop runs `logic resolve --survival 20` once, in round 1 right after the
+suspects and ahead of the night's searches, about ¥0.7 a night (`--survival N` on
+`overnight.sh`; 0 turns it off).
+
 ### Two things a model may never do
 
 * It cannot mark a row **verified**. That means "an operator says this is right",
@@ -708,7 +742,8 @@ A ruling made before 2026-11-14 has no date and counts as made that day
 
 On a directed night ([The loop director](../loop-director.md)) the director sizes the
 logic step, never below 60 findings a night, with the suspect re-read at 25 (floors
-since 2026-11-07: the first directed night ran six findings and no suspects), and may
+since 2026-11-07: the first directed night ran six findings and no suspects) and the
+survival re-read at 20, and may
 narrow it: one kind of finding (`--code`) and the rows to work
 (`--project N`, repeatable — findings on any other row are not offered). The agent
 always runs at today's effort or above, because its rulings change published values.
@@ -738,6 +773,7 @@ Touching any of these means the poster is in scope. Re-render with
 | The fixed menu and the keyboard walk | `tracker/logic.py` — `decide`, `TRIAGE_MIN_CONFIDENCE`; `tracker/cli/logic.py` — `_triage_by_agent`, `_triage_by_model`, `_triage` |
 | Settled-finding bookkeeping | `tracker/audit.py` — `settled_codes`, `_no_change`, `left_as_it_was`, `free_answer`, `fmt_value`; `tracker/cli/quality.py` — `_print_resolution_summary`; `tracker/changes.py` — `render` |
 | Suspects: the values the score ranks, as findings | `tracker/suspect.py` — `suspects`, `_still_open`, `_carriers`, `ranked`, `score`, `signals`, `SCORED`, `RANDOM_SHARE`, `record_outcomes`; `tracker/declines.py` — `value_evidence`, `field_citations`; `tracker/triage.py` — `finding_evidence`; `tracker/cli/logic.py` — `logic_resolve` (`--suspects`, `--project`), `_suspicion_by_field`, `_suspicion_of`; `tracker/agent.py` — `_director_note`; `tracker/overnight.py` — `Options.suspects` |
+| Survival: re-reading what the searches found | `tracker/night/outcomes.py` — `sample`, `finds`, `previous_night`, `reread_finding`, `verdict`, `REREADABLE`, `CODE_PREFIX`, `HELD`, `RULED_OUT`; `tracker/cli/logic.py` — `logic_resolve` (`--survival`, `--values`), `_rereads`, `_file_rereads`, `_parse_values`, `_triage_by_agent` (the run it returns); `tracker/night/steps.py` — `KINDS` (`survival`), `fixed_round`, `commands`; `tracker/night/referee.py` — `Rules.floor`; `tracker/overnight.py` — `Options.survival` |
 | How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
 | CLI | `tracker/cli/logic.py` — `logic_check`, `logic_conflicts`, `logic_resolve`, `logic_rule_out`, `_rule_out_blocks`, `logic_expire`; `tracker/blocks.py` — `RULED_OUT`, `rule_out`, `ruled_out`, `blocks_by_key`; `tracker/upsert.py` — `_carried_reasons`, `_same_claim` |
 

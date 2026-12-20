@@ -13,6 +13,8 @@ from __future__ import annotations
 import datetime as dt
 import types
 
+import pytest
+
 from tests.test_enrich import add_project
 from tests.test_fixed_nights import _options
 from tests.test_overnight import go, make
@@ -234,3 +236,78 @@ def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):
         in brief
     )
     assert "paused: enrich — #42 investment_usd stopped being right" in brief
+
+
+# --- group A ranked by the table, a week after the draw ---------------------------------------
+
+
+def test_group_a_is_ranked_from_a_week_after_the_draw():
+    """The first week runs both groups alike: their difference is then chance alone."""
+    draw = groups.Draw(salt="s", drawn="2026-12-20")
+    assert draw.ranked(dt.date(2026, 12, 26)) == frozenset()
+    assert draw.ranked(dt.date(2026, 12, 27)) == {"A"}
+    assert groups.Draw(salt="s", drawn="not a date").ranked(dt.date(2030, 1, 1)) == frozenset()
+
+
+def test_a_ranked_group_asks_for_the_tables_order_and_the_other_does_not():
+    plan = steps.fixed_round(_options(), 2, order=("B", "A"), ranked=frozenset({"A"}))
+    passes = [s for s in plan if s.kind in steps.SELECTING]
+    assert [(s.kind, s.group, s.policy) for s in passes] == [
+        ("pipeline", "B", ""),
+        ("pipeline", "A", "ranked"),
+        ("enrich", "B", ""),
+        ("enrich", "A", "ranked"),
+    ]
+    context = steps.Context(types.SimpleNamespace(), 2, "", draw="salt")
+    (b,) = steps.commands(passes[2], context)
+    (a,) = steps.commands(passes[3], context)
+    assert a.args[-7:] == ("--fresh", "--group", "A", "--draw", "salt", "--rank", "table")
+    assert "--rank" not in b.args
+    assert "group A, ranked by the table" in steps.label(passes[3], context)
+    assert "ranked" not in steps.label(passes[2], context)
+
+
+@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
+def test_a_night_ranks_group_as_passes_once_the_week_is_over(tmp_path, drawn, ranked):
+    """The night of 2026-10-29: nine days after a draw, and four."""
+    run = make(tmp_path)
+    run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
+    run.night.record_path = tmp_path / "steps.jsonl"
+    go(run)
+
+    passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select")]
+    with_rank = [c[c.index("--group") + 1] for c in passes if "--rank" in c]
+    assert set(with_rank) == ({"A"} if ranked else set())
+    policies = {(r.group, r.policy) for r in run.night.records if r.kind in steps.SELECTING}
+    assert policies == ({("A", "ranked"), ("B", "")} if ranked else {("A", ""), ("B", "")})
+    kept = record.read(tmp_path / "steps.jsonl")
+    assert {r.policy for r in kept if r.group == "A"} == ({"ranked"} if ranked else {""})
+
+
+def _night(night: str, group: str, before: int, after: int, policy: str = "") -> StepRecord:
+    return StepRecord(
+        night=night, mode="fixed", round=1, index=1, kind="enrich", origin="fixed", size=37,
+        started="", cny=1.0, group=group, before={"acton": before}, after={"acton": after},
+        policy=policy,
+    )  # fmt: skip
+
+
+def test_the_report_says_from_which_night_group_a_is_ranked():
+    same = [
+        _night(f"202612{day}-180100", group, 100, 100 + found)
+        for day, a, b in (("20", 6, 4), ("21", 5, 5), ("22", 7, 4))
+        for group, found in (("A", a), ("B", b))
+    ]
+    text = "\n".join(record.group_report(same, "2026-12-20", "20261222-180100"))
+    assert "group A is ranked by the table from 2026-12-27" in text
+
+    ranked = same + [
+        _night(f"202612{day}-180100", group, 100, 100 + found, "ranked" if group == "A" else "")
+        for day, a, b in (("27", 9, 4), ("28", 8, 5), ("29", 10, 4))
+        for group, found in (("A", a), ("B", b))
+    ]
+    text = "\n".join(record.group_report(ranked, "2026-12-20", "20261229-180100"))
+    assert "group A ranked by the table since 2026-12-27" in text
+    assert "A less B, per yuan, over 6 night(s): +3.17" in text
+    assert "A less B, before A was ranked, per yuan, over 3 night(s): +1.67" in text
+    assert "A less B, since A was ranked, per yuan, over 3 night(s): +4.67" in text

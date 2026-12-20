@@ -11,6 +11,12 @@ and measures it:
   ranges, floors, drift, effort, the rows it may name;
 * :mod:`tracker.night.record` — one line per step run, on every night: cost (from the
   spend ledger), time, exit status, and the counts before and after;
+* :mod:`tracker.night.groups` — the two test groups of rows each search pass runs
+  once per, so a change can be measured on one against the other;
+* :mod:`tracker.night.outcomes` — what each search pass found on each row it chose,
+  and whether a sample of those finds held when re-read the next night;
+* :mod:`tracker.night.ranking` — the table those two logs make, by which group A's
+  search passes take their rows;
 * :mod:`tracker.night.guard` — the accuracy check: answers in the key that the night
   turned wrong, values flipped back within a week, values with nothing behind them;
 * :mod:`tracker.night.briefing` — what the director is told, and the read-only

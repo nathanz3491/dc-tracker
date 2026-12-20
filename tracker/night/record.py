@@ -282,6 +282,9 @@ class StepRecord:
     #: The yuan the step's commands could spend up to, when it was held below the
     #: night's ceiling to keep money for the upkeep after it; None when it was not.
     ceiling: float | None = None
+    #: How a group's pass ordered its rows: "ranked" by the ranking table, or "" for
+    #: the pass's own order (`steps.Step.policy`).
+    policy: str = ""
 
     @property
     def failed(self) -> bool:
@@ -630,16 +633,64 @@ def _rate(found: float, cny: float) -> str:
     return f"{found / cny:.1f} per yuan" if cny > 0 else "n/a per yuan"
 
 
+def _difference(pairs: Sequence[float], when: str = "") -> str:
+    """Group A's values per yuan less group B's, averaged over nights (`when` says
+    which), with a rough 80% interval once there are enough nights for one."""
+    lead = f"    A less B, {when}" if when else "    A less B"
+    if len(pairs) >= GROUP_NIGHTS_FOR_INTERVAL:
+        mean = statistics.mean(pairs)
+        half = Z80 * statistics.stdev(pairs) / len(pairs) ** 0.5
+        return (
+            f"{lead}, per yuan, over {len(pairs)} night(s): {mean:+.2f} "
+            f"(80% interval {mean - half:+.2f} to {mean + half:+.2f}, rough)"
+        )
+    return (
+        f"{lead}: {len(pairs)} night(s) with both groups measured; "
+        f"an interval needs {GROUP_NIGHTS_FOR_INTERVAL}"
+    )
+
+
+def ranked_since(records: Sequence[StepRecord], drawn: str) -> str:
+    """The night (`YYYYMMDD`) group A's passes were first ranked by the table since
+    the draw, or "" while they have not been."""
+    since = drawn.replace("-", "")
+    nights = sorted(
+        r.night[:8]
+        for r in records
+        if r.group == "A" and r.policy == "ranked" and r.night[: len(since)] >= since
+    )
+    return nights[0] if nights else ""
+
+
 def group_report(records: Sequence[StepRecord], drawn: str, night: str) -> list[str]:
     """The test groups' search passes side by side, tonight and since the draw.
 
     Each night's difference is group A's values per yuan less group B's, paired by
-    night so the news and the money move both alike. Until a change is chosen for
-    group A, both run the same rule, and the difference shows how far two groups
-    drift apart by chance alone: the yardstick any change is then held to.
+    night so the news and the money move both alike. For the first week after the draw
+    both groups run the same rule, and the difference shows how far two groups drift
+    apart by chance alone: the yardstick the change is then held to. From then on group
+    A's passes take their rows in the ranking table's order (`groups.Draw.ranked`), and
+    the report gives the difference before and since apart.
     """
+    from tracker.night.groups import RANK_AFTER_DAYS
+
     rows = group_nights(records, drawn.replace("-", ""))
     out = [f"    drawn {drawn}; group A takes a change under test, group B keeps today's rule"]
+    since = ranked_since(records, drawn)
+    if since:
+        out.append(
+            f"    group A ranked by the table since {since[:4]}-{since[4:6]}-{since[6:]}; "
+            "the nights before, both groups ran today's rule"
+        )
+    else:
+        try:
+            start = (dt.date.fromisoformat(drawn) + dt.timedelta(days=RANK_AFTER_DAYS)).isoformat()
+        except ValueError:
+            start = f"{RANK_AFTER_DAYS} days after the draw"
+        out.append(
+            f"    group A is ranked by the table from {start}; until then both groups run "
+            "today's rule, which measures chance alone"
+        )
     tonight = [g for g in rows if g.night == night]
     for g in tonight:
         out.append(
@@ -661,26 +712,18 @@ def group_report(records: Sequence[StepRecord], drawn: str, night: str) -> list[
         out.append(
             f"    since the draw {group}: ¥{cny:.2f}, {int(found)} value(s), {_rate(found, cny)}"
         )
-    pairs = [
-        a.per_cny - b.per_cny
+    paired = [
+        (n, a.per_cny - b.per_cny)
         for n in nights
         if (a := by_night[n].get("A")) is not None
         and (b := by_night[n].get("B")) is not None
         and a.per_cny is not None
         and b.per_cny is not None
     ]
-    if len(pairs) >= GROUP_NIGHTS_FOR_INTERVAL:
-        mean = statistics.mean(pairs)
-        half = Z80 * statistics.stdev(pairs) / len(pairs) ** 0.5
-        out.append(
-            f"    A less B, per yuan, over {len(pairs)} night(s): {mean:+.2f} "
-            f"(80% interval {mean - half:+.2f} to {mean + half:+.2f}, rough)"
-        )
-    else:
-        out.append(
-            f"    A less B: {len(pairs)} night(s) with both groups measured; "
-            f"an interval needs {GROUP_NIGHTS_FOR_INTERVAL}"
-        )
+    out.append(_difference([d for _, d in paired]))
+    if since:
+        out.append(_difference([d for n, d in paired if n[:8] < since], "before A was ranked"))
+        out.append(_difference([d for n, d in paired if n[:8] >= since], "since A was ranked"))
     return out
 
 
@@ -705,6 +748,7 @@ __all__ = [
     "per_night",
     "prices",
     "probe",
+    "ranked_since",
     "read",
     "recent",
     "result",

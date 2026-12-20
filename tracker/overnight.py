@@ -76,6 +76,16 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             One call per finding on the fixed-menu path, so it is also cheap.
   risks     reads the article behind each unquoted obstacle. Also T3, also cheap.
   logic     the agent: reads sources, rules wrong claims out of the merge.
+  survival  first round only, after the suspects: the logic agent re-reads 20 values
+            the previous night's search passes found, drawn at random and half per
+            test group (`logic resolve --survival`), and files whether each held
+            (`data/runs/survival.jsonl`). Without it a find would count as right for
+            good, since nothing else re-reads a value no check flags; with it the
+            ranking of the search passes learns which finds hold
+            (`tracker.night.ranking`). About ¥0.7 a night, and ahead of tonight's
+            searches, so they cannot spend its money. It is the loop judging itself —
+            the same kind of model re-reading what one found — so its verdicts rank
+            rows and nothing more: they never promote a model, a prompt or a rule.
   tranches  since 2026-10-21: one call per campus whose tranches still count the
             same megawatts twice (`tracker tranches review`), worst first, `--nest`
             a round. The model rules which tranche is part of which, the same as
@@ -100,6 +110,12 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             It picks rows with `--t2` — the ones below T2 for missing fields,
             fewest missing first — where `--target 0` alone had sorted the
             FULLEST rows first and spent every round on rows already past the bar.
+            Each pass runs once per test group (`tracker.night.groups`). From a
+            week after the groups were drawn, group A's passes take their rows in
+            the ranking table's order instead (`enrich --rank table`: what rows
+            like each have yielded per yuan, a tenth drawn at random;
+            `tracker.night.ranking`) while group B's keep the order above, and the
+            morning report compares the two night by night.
   reread    first round only: re-reads, from the cache, up to `--reread` articles
             that a superseded extraction prompt last read, oldest vintage first, so
             a tightened gate reaches rows written before it. Existing rows only.
@@ -426,6 +442,11 @@ class Options:
     # fifth. Each answer lands in the verdict log the score is retrained from. A fixed
     # night re-reads the next batch in round 2 (`steps.SECOND_SUSPECTS`).
     suspects: int = 25
+    # The previous night's search finds the logic agent re-reads in round 1 (`logic
+    # resolve --survival`), drawn at random, half per test group: whether each held is
+    # what the ranking of the search passes learns from (`tracker.night.ranking`).
+    # About ¥0.7 a night. It is the loop judging itself, so it only ranks rows.
+    survival: int = 20
     # The first enrich pass: campuses being built or permitted that lack an online
     # date or planned capacity, largest first, asked only those two fields (`enrich
     # --pipeline`). On 10-26, 111 of 258 under construction and 135 of 169 in
@@ -561,6 +582,13 @@ def parser() -> argparse.ArgumentParser:
         default=d.suspects,
         help="values the suspicion score ranks most likely wrong, re-read in round 1 "
         "and, on a fixed night, the next batch in round 2 (default 25; 0 turns it off)",
+    )
+    a(
+        "--survival",
+        type=int,
+        default=d.survival,
+        help="the previous night's search finds to re-read in round 1, at random and half "
+        "per test group, to learn which held (default 20; 0 turns it off)",
     )
     a(
         "--nest",
@@ -1429,6 +1457,7 @@ class Night:
             stopped=stopped,
             group=step.group,
             ceiling=ceiling,
+            policy=step.policy,
         )
         self.records.append(made)
         if self.record_path is not None:
@@ -1440,7 +1469,11 @@ class Night:
 
     def fixed_round(self, number: int) -> bool:
         plan = steps_mod.fixed_round(
-            self.options, number, paid=self.paying(), order=self.group_order()
+            self.options,
+            number,
+            paid=self.paying(),
+            order=self.group_order(),
+            ranked=self.ranked_groups(),
         )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
@@ -1480,6 +1513,13 @@ class Night:
         if self.draw is None:
             return ()
         return groups_mod.order(self.started.date())
+
+    def ranked_groups(self) -> frozenset[str]:
+        """The test groups whose search passes take their rows in the ranking table's
+        order tonight: group A, from a week after the draw (`groups.Draw.ranked`)."""
+        if self.draw is None:
+            return frozenset()
+        return self.draw.ranked(self.started.date())
 
     def paying(self) -> frozenset[str]:
         """The enrich kinds whose last pass tonight filled enough values to earn another.
@@ -1597,7 +1637,9 @@ class Night:
         ran = {r.kind for r in self.records if r.round == number}
         plan = [
             s
-            for s in steps_mod.fixed_round(self.options, number, order=self.group_order())
+            for s in steps_mod.fixed_round(
+                self.options, number, order=self.group_order(), ranked=self.ranked_groups()
+            )
             if s.kind not in ran and self.fixed_allowed(s, fallback=True)
         ]
         return self.run_fixed(plan, number)

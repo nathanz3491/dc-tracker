@@ -121,6 +121,47 @@ nights before stopped at their fixed point with 4-5 hours and up to ¥6 unspent 
 second passes that had filled 5, 17 and 34 values. A pass that fills fewer ends it, and
 the rounds after it go stale and stop the night as before.
 
+**`--rank table` orders a test group's rows by what rows like them have yielded.**
+With `--group` (above) and `--pipeline` or `--t2`, it takes the group's rows in the
+order of the ranking table (`tracker/night/ranking.py`) instead of the pass's own rule:
+
+* **What the table estimates.** From the outcome log ([below](#what-a-search-pass-records-about-each-row)),
+  the chance that a search adds a cited value that holds, for each field the row lacks,
+  in cells by the pass, the row's stage, the field, how often the field had been looked
+  for in vain (never, once, twice or more), whether an article came out since the last
+  look, and the kind of company that runs the row. A cell seen a handful of times is
+  mostly noise, so each borrows from the cell above it with the weight of five trials:
+  pass, stage and field; pass and field; the field alone; every field together.
+* **Held, not merely found.** A find the next night's survival check ruled out counts
+  as a failure, and one nobody re-read counts at the share of its field's re-read finds
+  that held. Investment scores nothing: it is not a field a reader acts on, and the
+  search agent's own investment figures are never set.
+* **The score** is the sum of those chances over the fields the pass would ask the row
+  for, divided by what the pass has cost a row over recent nights (the step record's
+  median): values expected per yuan.
+* **The order.** The pass's own filters run first — rows with something left worth
+  asking, `--fresh`, the group — and the best-scoring rows are taken, except that a
+  tenth of the picks are drawn at random from the rest and given every tenth place,
+  seeded by the night, the group and the pass, so a night run again draws the same
+  rows. Without the draw the table would only learn about the rows it already favours.
+  Rows that score alike keep the pass's own order, so an empty table changes nothing
+  but the draw. A table that cannot be read or applied leaves the pass its own order
+  and says so, and a log line in a shape the code cannot read is left out of it: the
+  ranking is an experiment on half the rows, never worth the night's pass.
+
+`tracker director ranking` prints the table; `--row ID --kind pipeline` (or `enrich`)
+explains one row's score field by field, with every level each chance borrows from. The
+outcome log marks each pick `table` or `random`, with the values the table expected of
+it, so its forecasts can be checked against what the runs found.
+
+**The nightly loop ranks group A only, and only from a week after the draw.** For the
+first seven days both groups' passes keep their own order, so the difference between
+the groups measures chance alone; from then on group A's passes run with `--rank
+table` and group B's without (`groups.Draw.ranked`, `steps.split`). The step record
+marks a ranked pass (`policy: ranked`), and the morning report's test-group lines say
+from which night group A has been ranked and give the difference between the groups
+before and since.
+
 ## `--basics`: the fields that say what a project is
 
 A modifier rather than a fourth way of choosing rows — it changes which *fields* are
@@ -424,6 +465,39 @@ among them — and not one of them was in it. Each row is now measured again aft
 pass (`EnrichReport.remeasure`), the harvest's gains and the agent's are listed in
 columns of their own, and the closing line says how many fields the agent filled.
 
+## What a search pass records about each row
+
+A run that chooses its rows the way the nightly passes do — `--pipeline`, `--t2` — or
+is given them by id writes one line per row it worked on to `fill-outcomes.jsonl`,
+beside the night's step record (the directory of `TRACKER_SPEND_LEDGER`, else
+`data/runs/`). The step record already says what each pass cost and how many values it
+found; this says which rows the finds came from, which is what choosing better rows
+needs. Each line describes the row as the pass found it, and what the run did:
+
+* the night, the pass (`pipeline`, `enrich` for the T2 pass, `rows` for rows named by
+  id) and the test group, when the pass ran on one;
+* the row's stage, and the kind of company that runs it: a hyperscaler, a developer or
+  colocation landlord, an AI cloud or former miner, or other. The kind comes from the
+  company registry and the operator roster (`seed/operators.toml`), the same list
+  capex reads, and a company filed under a parent takes the parent's kind;
+* the fields a reader acts on that the pass asked for and the row lacked — planned and
+  built megawatts, the online date, the first-announced date, the city; never
+  investment — with how many times each had been looked for without success, and
+  whether an article had come out since the last look;
+* which of those fields held a value when the run ended, and the values. Every value a
+  pass stores rests on a quoted citation, so a field that went from empty to held is a
+  cited find.
+
+A row the article budget or the money never reached gets no line, and neither does a
+dry run or a run that chose its rows by closeness to the nine-field bar. Writing the
+log can never fail the run: a line that cannot be written is lost, never the run's work.
+
+**Whether a find held is checked the next night.** Nothing else re-reads a value no
+rule flags, so in round 1 the nightly loop puts a random 20 of the previous night's
+finds, half from each test group, back to the logic agent and files whether each held
+or was ruled out (`logic resolve --survival`, `survival.jsonl`; [logic](logic.md)). It
+is the loop judging itself, so the verdicts only rank rows.
+
 ## Two failures the comments record
 
 Both invisible from the outside, and both shaped the current call:
@@ -466,6 +540,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Options, defaults, target defaulting, lock | `tracker/cli/enrich.py` — `enrich` |
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
+| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--group`, `--draw`), `_ranked`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |
@@ -479,6 +554,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Not asking twice | `tracker/attempts.py` — `exhausted`, `published_since`, `record`, `evidence_count` |
 | Parties and the megawatt basis | inherited: the harvesters run the crawl reader, so a citation from this command carries both. The agent pass builds its own citation and derives the basis, whether a figure is one building's, and how precisely a date was stated, itself (`gapfill._fact_axes`, `normalize.precision_in_quote`) — but unlike the crawl reader it does not move a month, quarter or half written as 1 January to its first day (`normalize.period_named_in_quote`); such a date reads as its year until `backfill precision` moves it; its parties come from `parties._inferred_parties`, which reads any citation's own claims |
 | Scoring and reporting | `tracker/ingest/enrich.py` — `report_score`, `EnrichReport` (`remeasure`, `harvested`, `agent_gained`), `BatchReport` (`agent_filled`); `tracker/cli/enrich.py` — `_render_enrich`, `_render_batch` |
+| The outcome log | `tracker/night/outcomes.py` — `chosen`, `asked`, `company_type`, `company_type_of`, `outcome_lines` (`picks`), `append`, `directory`, `night_of`; `tracker/cli/enrich.py` — `_chosen`, `_record_outcomes`; `tracker/night/record.py` — `ACT_ON` |
 
 See also: [sync](sync.md), whose phase 5 is this command with `--enrich-budget` in
 place of `--budget`; and [logic](logic.md), whose `conflicts` command is the settle

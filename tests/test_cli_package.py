@@ -147,6 +147,7 @@ COMMANDS = {
     "director note",
     "director plan",
     "director prices",
+    "director ranking",
     "director steps",
     "conditions",
     "conditions drop",
