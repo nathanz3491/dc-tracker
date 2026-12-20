@@ -124,8 +124,9 @@ fixed`, the default, runs no model at all.
 - **The menu only.** Unknown steps and the frame's steps (the news, the rule reader,
   the twins, the free phase) are refused. The plan's schema does not offer the rule
   reader, and the referee refuses it if a plan names it anyway.
-- **Once a night**: the news, the rule reader, the twins, the suspects, reread,
-  recheck. A frame step that has already run is not placed again. (A fixed night
+- **Once a night**: the news, the rule reader, the twins, the suspects, the survival
+  re-read of last night's finds, reread, recheck. A frame step that has already run is
+  not placed again. (A fixed night
   re-reads a second batch of suspects in round 2, and a night that falls back to the
   fixed schedule may too, up to what a fixed night runs.)
 - **Ranges.** Every size and budget is clamped to its kind's range
@@ -135,8 +136,10 @@ fixed`, the default, runs no model at all.
   asks of it: the median over the record's fixed nights once there are three, the
   fixed schedule's sizes until then. One night's odd result cannot swing the plan.
 - **Floors**, added to round 1 when the plan leaves a kind short: duplicates 20
-  pairs, audit 30, risks 20, logic 60 findings, the suspects 25, tranches 10, reread
-  and recheck 180 each (their backlogs at the fixed pace until empty). A floor the
+  pairs, audit 30, risks 20, logic 60 findings, the suspects 25, the survival re-read
+  20 values (the ranking of the search passes learns from it which finds hold;
+  [logic](workflows/logic.md)), tranches 10, reread and recheck 180 each (their
+  backlogs at the fixed pace until empty). A floor the
   night's options turned off is not added. A revised plan that drops a floor step gets
   it back. Logic and the suspects have floors since 2026-11-07: the first directed night
   ran six findings and no suspects, and open findings rose by 17 against 6 the fixed

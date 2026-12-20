@@ -782,7 +782,7 @@ def duplicates() -> Canvas:
 
 
 def logic() -> Canvas:
-    c = Canvas(1500, 1400)
+    c = Canvas(1500, 1440)
     c.title(
         "tracker logic — do the supported values agree?",
         "Every other check asks whether a value is cited. These ask whether the cited values contradict "
@@ -855,8 +855,8 @@ def logic() -> Canvas:
         role="teal", title_size=13, align="left", sub_size=10.2,
     )
     c.box(
-        736, 792, 380, 250, "logic resolve · settles what it can, then asks",
-        ["1  drift repair, free. A row whose stored value its own sources no", "   longer support: re-running the declared policy is arithmetic, not", "   an opinion. The only mechanical fix in the whole report.", "", "2  answered by comparison, free. A read of data already stored,", "   never a judgement between two sourced figures. Five codes clear", "   that bar; three were 448 of 536 resolvable findings.", "", "3  what is left goes to the agent (default), the older fixed menu", "   (--llm), or to you at the keyboard, the likeliest-wrong values", "   first (tracker suspect). --auto stops after step 2.", "", "A finding answered on its row is not offered again; one the agent", "could not settle waits until its citations change. A ruling must move", "the row's value: X -> X is reported apart, and reopens.", "", "--suspects N: instead of findings, the N values the suspicion score", "ranks likeliest wrong tonight, a fifth drawn at random; a value", "already judged waits until the citations claiming it change."],
+        736, 792, 380, 306, "logic resolve · settles what it can, then asks",
+        ["1  drift repair, free. A row whose stored value its own sources no", "   longer support: re-running the declared policy is arithmetic, not", "   an opinion. The only mechanical fix in the whole report.", "", "2  answered by comparison, free. A read of data already stored,", "   never a judgement between two sourced figures. Five codes clear", "   that bar; three were 448 of 536 resolvable findings.", "", "3  what is left goes to the agent (default), the older fixed menu", "   (--llm), or to you at the keyboard, the likeliest-wrong values", "   first (tracker suspect). --auto stops after step 2.", "", "A finding answered on its row is not offered again; one the agent", "could not settle waits until its citations change. A ruling must move", "the row's value: X -> X is reported apart, and reopens.", "", "--suspects N: instead of findings, the N values the suspicion score", "ranks likeliest wrong tonight, a fifth drawn at random; a value", "already judged waits until the citations claiming it change.", "--survival N: N of last night's search finds, at random per test", "group, filed as held or ruled out to teach the search ranking."],
         role="orange", title_size=13, align="left", sub_size=10.2,
     )
     c.box(
@@ -865,20 +865,20 @@ def logic() -> Canvas:
         role="red", title_size=13, align="left", sub_size=10.2,
     )
 
-    c.rule(1092)
-    c.section(48, 1128, "logic expire", "how long a decision holds. Free, nightly, before the re-derive")
+    c.rule(1132)
+    c.section(48, 1168, "logic expire", "how long a decision holds. Free, nightly, before the re-derive")
     c.box(
-        48, 1162, 440, 172, "A report that the figure changed reopens it",
+        48, 1202, 440, 172, "A report that the figure changed reopens it",
         ["A live, first-hand sentence for the whole campus,", "dated after the decision, saying the figure moved:", "'from $12 billion to $18 billion', 'raised to $50", "billion', 'delayed to 2028', or a later stage.", "", "Every ruling now carries when and by whom; one made", "before 2026-11-14 counts as made that day."],
         role="teal", title_size=13, align="left", sub_size=10.2,
     )
     c.box(
-        512, 1162, 440, 172, "What reopening does",
+        512, 1202, 440, 172, "What reopening does",
         ["An answer: no longer scored or applied, and its own", "citation set aside as superseded, so the merge decides", "between what is left. answers load --replace re-checks it.", "", "A superseded ruling the report goes back to: lifted.", "", "An answer's claim is dated the day it was recorded,", "so it grows stale beside a source a year newer."],
         role="orange", title_size=13, align="left", sub_size=10.2,
     )
     c.box(
-        976, 1162, 476, 172, "What never ends one",
+        976, 1202, 476, 172, "What never ends one",
         ["Not a timer, and not a repeat. Of 627 rulings whose", "figure was printed again, the forty read were echoes:", "Hyperion's 2024 '$10 billion' in a November 2026", "article. A possibility ('could grow to') is a ceiling.", "", "A misread never lifts, and a later citation repeating", "its MW or dollar figure is ruled misread with it unless", "it reports a change (11-30: 33 repeats, answer key +8)."],
         role="red", title_size=13, align="left", sub_size=10.2,
     )

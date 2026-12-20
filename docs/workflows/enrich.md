@@ -441,6 +441,12 @@ A row the article budget or the money never reached gets no line, and neither do
 dry run or a run that chose its rows by closeness to the nine-field bar. Writing the
 log can never fail the run: a line that cannot be written is lost, never the run's work.
 
+**Whether a find held is checked the next night.** Nothing else re-reads a value no
+rule flags, so in round 1 the nightly loop puts a random 20 of the previous night's
+finds, half from each test group, back to the logic agent and files whether each held
+or was ruled out (`logic resolve --survival`, `survival.jsonl`; [logic](logic.md)). It
+is the loop judging itself, so the verdicts only rank rows.
+
 ## Two failures the comments record
 
 Both invisible from the outside, and both shaped the current call:

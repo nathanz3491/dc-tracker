@@ -59,6 +59,20 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **Each night re-reads a sample of the night before's finds, to learn which held.**
+  Nothing re-read a value the search passes found unless a check flagged it, so every
+  find counted as right for good. In round 1, right after the suspects, the logic
+  agent now re-reads 20 of the previous night's finds, drawn at random and half per
+  test group, and files whether each held or was ruled out in `survival.jsonl`; a find
+  already emptied or changed since is filed as ruled out without asking. About ¥0.7 a
+  night; it runs ahead of the night's searches, so they cannot spend its money, and a
+  directed night gets it as a floor. It is the loop judging itself
+  — the same kind of model re-reading what one found — so the verdicts only rank rows
+  for the searches; they never promote a model, a prompt or a rule. `logic resolve
+  --survival N` runs it, `--values ID:FIELD,…` re-reads named values the same way, and
+  `--survival 0` on `overnight.sh` turns it off. (`tracker/night/outcomes.py`,
+  `tracker/cli/logic.py`, `tracker/night/steps.py`, `docs/workflows/logic.md`)
+
 - **Each nightly search records which rows it found values on.** The step record says
   what a whole search pass cost and found, not which rows the finds came from, so
   nothing could say which kinds of row reward a search. `tracker enrich` now writes one

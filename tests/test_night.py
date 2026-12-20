@@ -308,6 +308,7 @@ def test_round_one_adds_whatever_the_plan_leaves_short_of_a_floor():
         ("risks", 20),
         ("logic", 60),
         ("suspects", 25),
+        ("survival", 20),
         ("tranches", 10),
         ("reread", 180),
         ("recheck", 180),
@@ -328,11 +329,14 @@ def test_a_floor_the_options_turned_off_is_not_added():
     rules = _rules(_options("--reread", "0", "--recheck", "0"))
     got = _review([], rules, first_round=True)
     assert {s.kind for s in got.steps} == {
-        "duplicates", "audit", "risks", "logic", "suspects", "tranches"
+        "duplicates", "audit", "risks", "logic", "suspects", "survival", "tranches"
     }  # fmt: skip
     rules = _rules(
-        _options("--findings", "0", "--suspects", "0", "--reread", "0", "--recheck", "0")
-    )
+        _options(
+            "--findings", "0", "--suspects", "0", "--survival", "0", "--reread", "0",
+            "--recheck", "0",
+        )
+    )  # fmt: skip
     assert {s.kind for s in _review([], rules, first_round=True).steps} == {
         "duplicates", "audit", "risks", "tranches"
     }  # fmt: skip

@@ -1,15 +1,26 @@
-"""What each search pass did to each row it chose.
+"""What each search pass did to each row it chose, and whether what it found held.
 
 The step record (`steps.jsonl`) says what a whole pass cost and found. Choosing rows
 better needs to know which rows it found it on, and what those rows were like when
-they were chosen. `fill-outcomes.jsonl`, beside the step record, says so: `tracker
-enrich` writes it whenever it chose its rows the way a search pass does (`--pipeline`,
-`--t2`) or was given them by id, one JSON line per row it worked on. What the row was
-like when it was chosen — its stage, what kind of company runs it, which of the fields
-a reader acts on it lacked, how often each had been looked for in vain, whether an
-article had come out since the last look — and which of those fields held a value when
-the run ended. Every value a search pass stores rests on a quoted citation (the quote
-gate), so a field that went from empty to held gained a cited value.
+they were chosen. Two logs beside the step record, one JSON line each, say so:
+
+* **fill-outcomes.jsonl**, written by `tracker enrich` whenever it chose its rows the
+  way a search pass does (`--pipeline`, `--t2`) or was given them by id: one line per
+  row it worked on. What the row was like when it was chosen — its stage, what kind of
+  company runs it, which of the fields a reader acts on it lacked, how often each had
+  been looked for in vain, whether an article had come out since the last look — and
+  which of those fields held a value when the run ended. Every value a search pass
+  stores rests on a quoted citation (the quote gate), so a field that went from empty
+  to held gained a cited value.
+* **survival.jsonl**, written by `tracker logic resolve --survival`: each night the
+  logic agent re-reads a random sample of the previous night's finds, per test group,
+  and files whether each one held or was ruled out. Without it every find would count
+  as right for good, because nothing else re-reads a value no check flags.
+
+**The second log is the loop judging itself.** The agent that re-reads a find is the
+same kind of model that found it, so "held" means a second look agreed with the first,
+not that a person confirmed it. Its verdicts rank rows for the search passes and
+nothing more: they never promote a model, a prompt or a rule (`tracker.night.ranking`).
 
 Nothing here may fail a run. A log that cannot be written loses its lines, never the
 run's work.
@@ -21,7 +32,9 @@ import datetime as dt
 import json
 import logging
 import math
+import random
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +45,7 @@ from tracker.night.record import ACT_ON
 log = logging.getLogger(__name__)
 
 OUTCOMES: Final = "fill-outcomes.jsonl"
+SURVIVAL: Final = "survival.jsonl"
 
 #: Where a line comes from: the night's two selecting passes (`enrich --pipeline`,
 #: `enrich --t2`) and rows named by id (`enrich ID ...`).
@@ -39,12 +53,25 @@ KINDS: Final = ("pipeline", "enrich", "rows")
 
 COMPANY_TYPES: Final = ("hyperscaler", "developer", "ai_cloud", "other")
 
+#: The fields the survival check can re-read: the ones a reader acts on that a ruling
+#: can take a claim out of (`triage.RULEABLE_FIELDS`). Not the city, which is never
+#: overwritten once set, so no ruling could undo a wrong one; its finds count at the
+#: share of re-read finds that held (`ranking.HoldRates`).
+REREADABLE: Final = ("mw_planned", "mw_built", "expected_online", "first_announced")
+
+#: A re-read's finding code, `survival_<field>`, as a suspect's is `suspect_<field>`:
+#: what the decline memory and the row's notes file the question under.
+CODE_PREFIX: Final = "survival_"
+
+HELD: Final = "held"
+RULED_OUT: Final = "ruled out"
+
 #: The night a ledger is named for: `overnight.ledger_name`.
 _NIGHT: Final = re.compile(r"overnight-(\d{8})-\d{6}")
 
 
 def directory(db_path: Path | str, ledger: Path | str | None = None) -> Path:
-    """Where the log lives: beside the step record and the spend ledger when a ledger
+    """Where both logs live: beside the step record and the spend ledger when a ledger
     is named (`TRACKER_SPEND_LEDGER`, as the nightly loop names one), else the
     database's own `runs` directory, which is the same place on the host."""
     return Path(ledger).parent if ledger else Path(db_path).parent / "runs"
@@ -242,7 +269,147 @@ def outcome_lines(
     return out
 
 
-# --- the log ----------------------------------------------------------------------------
+# --- whether a find held ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Find:
+    """One value a search pass found, as the survival check re-reads it."""
+
+    night: str
+    kind: str
+    group: str
+    project_id: int
+    field: str
+    value: Any
+
+    def key(self) -> tuple[str, int, str]:
+        return (self.night, self.project_id, self.field)
+
+
+def finds(lines: Iterable[Mapping[str, Any]], night: str) -> list[Find]:
+    """The values the passes of `night` found on the fields a ruling can reach, once each."""
+    seen: set[tuple[str, int, str]] = set()
+    out = []
+    for line in lines:
+        if str(line.get("night", "")) != night:
+            continue
+        values = line.get("values") or {}
+        for name in line.get("gained") or ():
+            find = Find(
+                night,
+                str(line.get("kind", "")),
+                str(line.get("group", "")),
+                int(line.get("project_id", 0)),
+                str(name),
+                values.get(name),
+            )
+            if name in REREADABLE and find.key() not in seen:
+                seen.add(find.key())
+                out.append(find)
+    return out
+
+
+def previous_night(lines: Iterable[Mapping[str, Any]], tonight: str) -> str:
+    """The latest night before `tonight` whose passes found a re-readable value, or ""."""
+    nights = {
+        str(line.get("night", ""))
+        for line in lines
+        if any(name in REREADABLE for name in line.get("gained") or ())
+    }
+    earlier = sorted(n for n in nights if n and n < tonight)
+    return earlier[-1] if earlier else ""
+
+
+def sample(
+    lines: Sequence[Mapping[str, Any]],
+    verdicts: Sequence[Mapping[str, Any]],
+    *,
+    tonight: str,
+    n: int,
+) -> list[Find]:
+    """`n` of the previous night's finds, drawn at random and split evenly per group.
+
+    The test groups' finds only, when the passes ran in groups: finds from rows named by
+    hand that night are left out of a sample meant to compare the groups. Each group's
+    share is drawn on its own, seeded by tonight and the group, so a night run again
+    draws the same values, and a group with few finds does not hand its share to the
+    other — each group's verdicts stay a sample of its own finds. A find already judged
+    is not drawn again.
+    """
+    night = previous_night(lines, tonight)
+    if not night or n <= 0:
+        return []
+    done = {
+        (str(v.get("gained_night", "")), int(v.get("project_id", 0)), str(v.get("field", "")))
+        for v in verdicts
+    }
+    pool: dict[str, list[Find]] = defaultdict(list)
+    for find in finds(lines, night):
+        if find.key() not in done:
+            pool[find.group].append(find)
+    groups = sorted(g for g in pool if g) or sorted(pool)
+    out: list[Find] = []
+    for i, group in enumerate(groups):
+        share = n // len(groups) + (1 if i < n % len(groups) else 0)
+        mine = sorted(pool[group], key=lambda f: (f.project_id, f.field))
+        out += random.Random(f"{tonight}:{group}").sample(mine, min(share, len(mine)))
+    return out
+
+
+def reread_finding(session: Any, find: Find) -> Any:
+    """A find as a question for the logic agent, worded as a suspect's is
+    (`suspect.suspects`): what the figure is of, and the citations that state it."""
+    from tracker.logic import Finding
+    from tracker.suspect import _carriers
+
+    carriers = _carriers(session, {"project_id": find.project_id, "field": find.field})
+    stated_by = (
+        f" The citation(s) stating it: {', '.join(str(i) for i in carriers)} — "
+        f"`list_sources` with field={find.field} shows each one's sentence."
+        if carriers
+        else ""
+    )
+    why = (
+        f"a search pass found this row's {find.field} ({find.value}) on the night of "
+        f"{find.night}, and it is one of a random sample re-read to learn which finds hold."
+        if find.night
+        else f"this row's {find.field} ({find.value}) is to be re-read."
+    )
+    return Finding(
+        project_id=find.project_id,
+        code=CODE_PREFIX + find.field,
+        severity="warning",
+        summary=(
+            f"{why} Re-read what the figure is of: this campus or another, the whole plan "
+            "or one phase, the data center or its power plant, a stated plan or a "
+            f"potential.{stated_by}"
+        ),
+        fields=(find.field,),
+        remedy="keep it if the sources state it for this campus; otherwise rule out the "
+        "claims behind it",
+    )
+
+
+def verdict(find: Find, *, held: bool, how: str, tonight: str) -> dict[str, Any]:
+    """One survival.jsonl line: whether a find held, how that was known, and when."""
+    from tracker.models import utcnow
+
+    return {
+        "night": tonight,
+        "at": utcnow().isoformat(timespec="seconds"),
+        "gained_night": find.night,
+        "kind": find.kind,
+        "group": find.group,
+        "project_id": find.project_id,
+        "field": find.field,
+        "value": plain(find.value),
+        "verdict": HELD if held else RULED_OUT,
+        "how": how,
+    }
+
+
+# --- the logs ---------------------------------------------------------------------------
 
 
 def append(where: Path, name: str, lines: Sequence[dict[str, Any]]) -> int:
@@ -278,19 +445,30 @@ def read(where: Path, name: str = OUTCOMES) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "CODE_PREFIX",
     "COMPANY_TYPES",
+    "HELD",
     "KINDS",
     "OUTCOMES",
+    "REREADABLE",
+    "RULED_OUT",
+    "SURVIVAL",
     "Chosen",
+    "Find",
     "append",
     "asked",
     "chosen",
     "company_type",
     "company_type_of",
     "directory",
+    "finds",
     "night_of",
     "outcome_lines",
     "plain",
+    "previous_night",
     "read",
+    "reread_finding",
     "same",
+    "sample",
+    "verdict",
 ]

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1400" viewBox="0 0 1500 1400" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue','DejaVu Sans',Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1440" viewBox="0 0 1500 1440" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue','DejaVu Sans',Arial,sans-serif">
 <defs><marker id="a5C6B73" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#5C6B73"/></marker></defs>
-<rect width="1500" height="1400" fill="#FFFFFF"/>
+<rect width="1500" height="1440" fill="#FFFFFF"/>
 <g font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue','DejaVu Sans',Arial,sans-serif" xml:space="preserve">
 <text x="48.0" y="54.0" font-size="25" fill="#16242E" text-anchor="start" font-weight="700">tracker logic — do the supported values agree?</text>
 <text x="48.0" y="82.0" font-size="13" fill="#5C6B73" text-anchor="start">Every other check asks whether a value is cited. These ask whether the cited values contradict each other, which a perfectly sourced row can still do.</text>
@@ -149,27 +149,29 @@
 <text x="426.0" y="956.3" font-size="10.2" fill="#5C6B73" text-anchor="left">A refusal writes nothing and is a recorded answer:</text>
 <text x="426.0" y="969.9" font-size="10.2" fill="#5C6B73" text-anchor="left">the disagreement stays disclosed in the notes with</text>
 <text x="426.0" y="983.5" font-size="10.2" fill="#5C6B73" text-anchor="left">both citations intact.</text>
-<rect x="736.0" y="792.0" width="380.0" height="250.0" rx="7" fill="#FBF2E4" stroke="#D9891F" stroke-width="1.3"/>
-<text x="750.0" y="792.3" font-size="13" fill="#16242E" text-anchor="left" font-weight="700">logic resolve · settles what it can, then asks</text>
-<text x="750.0" y="809.3" font-size="10.2" fill="#5C6B73" text-anchor="left">1  drift repair, free. A row whose stored value its own sources no</text>
-<text x="750.0" y="822.9" font-size="10.2" fill="#5C6B73" text-anchor="left">   longer support: re-running the declared policy is arithmetic, not</text>
-<text x="750.0" y="836.5" font-size="10.2" fill="#5C6B73" text-anchor="left">   an opinion. The only mechanical fix in the whole report.</text>
-<text x="750.0" y="850.1" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="750.0" y="863.7" font-size="10.2" fill="#5C6B73" text-anchor="left">2  answered by comparison, free. A read of data already stored,</text>
-<text x="750.0" y="877.3" font-size="10.2" fill="#5C6B73" text-anchor="left">   never a judgement between two sourced figures. Five codes clear</text>
-<text x="750.0" y="890.9" font-size="10.2" fill="#5C6B73" text-anchor="left">   that bar; three were 448 of 536 resolvable findings.</text>
-<text x="750.0" y="904.5" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="750.0" y="918.1" font-size="10.2" fill="#5C6B73" text-anchor="left">3  what is left goes to the agent (default), the older fixed menu</text>
-<text x="750.0" y="931.7" font-size="10.2" fill="#5C6B73" text-anchor="left">   (--llm), or to you at the keyboard, the likeliest-wrong values</text>
-<text x="750.0" y="945.3" font-size="10.2" fill="#5C6B73" text-anchor="left">   first (tracker suspect). --auto stops after step 2.</text>
-<text x="750.0" y="958.9" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="750.0" y="972.5" font-size="10.2" fill="#5C6B73" text-anchor="left">A finding answered on its row is not offered again; one the agent</text>
-<text x="750.0" y="986.1" font-size="10.2" fill="#5C6B73" text-anchor="left">could not settle waits until its citations change. A ruling must move</text>
-<text x="750.0" y="999.7" font-size="10.2" fill="#5C6B73" text-anchor="left">the row's value: X -&gt; X is reported apart, and reopens.</text>
-<text x="750.0" y="1013.3" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="750.0" y="1026.9" font-size="10.2" fill="#5C6B73" text-anchor="left">--suspects N: instead of findings, the N values the suspicion score</text>
-<text x="750.0" y="1040.5" font-size="10.2" fill="#5C6B73" text-anchor="left">ranks likeliest wrong tonight, a fifth drawn at random; a value</text>
-<text x="750.0" y="1054.1" font-size="10.2" fill="#5C6B73" text-anchor="left">already judged waits until the citations claiming it change.</text>
+<rect x="736.0" y="792.0" width="380.0" height="306.0" rx="7" fill="#FBF2E4" stroke="#D9891F" stroke-width="1.3"/>
+<text x="750.0" y="806.7" font-size="13" fill="#16242E" text-anchor="left" font-weight="700">logic resolve · settles what it can, then asks</text>
+<text x="750.0" y="823.7" font-size="10.2" fill="#5C6B73" text-anchor="left">1  drift repair, free. A row whose stored value its own sources no</text>
+<text x="750.0" y="837.3" font-size="10.2" fill="#5C6B73" text-anchor="left">   longer support: re-running the declared policy is arithmetic, not</text>
+<text x="750.0" y="850.9" font-size="10.2" fill="#5C6B73" text-anchor="left">   an opinion. The only mechanical fix in the whole report.</text>
+<text x="750.0" y="864.5" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="750.0" y="878.1" font-size="10.2" fill="#5C6B73" text-anchor="left">2  answered by comparison, free. A read of data already stored,</text>
+<text x="750.0" y="891.7" font-size="10.2" fill="#5C6B73" text-anchor="left">   never a judgement between two sourced figures. Five codes clear</text>
+<text x="750.0" y="905.3" font-size="10.2" fill="#5C6B73" text-anchor="left">   that bar; three were 448 of 536 resolvable findings.</text>
+<text x="750.0" y="918.9" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="750.0" y="932.5" font-size="10.2" fill="#5C6B73" text-anchor="left">3  what is left goes to the agent (default), the older fixed menu</text>
+<text x="750.0" y="946.1" font-size="10.2" fill="#5C6B73" text-anchor="left">   (--llm), or to you at the keyboard, the likeliest-wrong values</text>
+<text x="750.0" y="959.7" font-size="10.2" fill="#5C6B73" text-anchor="left">   first (tracker suspect). --auto stops after step 2.</text>
+<text x="750.0" y="973.3" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="750.0" y="986.9" font-size="10.2" fill="#5C6B73" text-anchor="left">A finding answered on its row is not offered again; one the agent</text>
+<text x="750.0" y="1000.5" font-size="10.2" fill="#5C6B73" text-anchor="left">could not settle waits until its citations change. A ruling must move</text>
+<text x="750.0" y="1014.1" font-size="10.2" fill="#5C6B73" text-anchor="left">the row's value: X -&gt; X is reported apart, and reopens.</text>
+<text x="750.0" y="1027.7" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="750.0" y="1041.3" font-size="10.2" fill="#5C6B73" text-anchor="left">--suspects N: instead of findings, the N values the suspicion score</text>
+<text x="750.0" y="1054.9" font-size="10.2" fill="#5C6B73" text-anchor="left">ranks likeliest wrong tonight, a fifth drawn at random; a value</text>
+<text x="750.0" y="1068.5" font-size="10.2" fill="#5C6B73" text-anchor="left">already judged waits until the citations claiming it change.</text>
+<text x="750.0" y="1082.1" font-size="10.2" fill="#5C6B73" text-anchor="left">--survival N: N of last night's search finds, at random per test</text>
+<text x="750.0" y="1095.7" font-size="10.2" fill="#5C6B73" text-anchor="left">group, filed as held or ruled out to teach the search ranking.</text>
 <rect x="1140.0" y="792.0" width="312.0" height="276.0" rx="7" fill="#F7EBE9" stroke="#A83E33" stroke-width="1.3"/>
 <text x="1154.0" y="812.1" font-size="13" fill="#A83E33" text-anchor="left" font-weight="700">Why an agent, and its limits</text>
 <text x="1154.0" y="829.1" font-size="10.2" fill="#5C6B73" text-anchor="left">The fixed menu could only answer with a key from</text>
@@ -190,39 +192,39 @@
 <text x="1154.0" y="1033.1" font-size="10.2" fill="#5C6B73" text-anchor="left">It may never mark a row verified: that means an</text>
 <text x="1154.0" y="1046.7" font-size="10.2" fill="#5C6B73" text-anchor="left">operator says so, and it feeds confidence. And its</text>
 <text x="1154.0" y="1060.3" font-size="10.2" fill="#5C6B73" text-anchor="left">edits are recorded as 'agent', never as 'operator'.</text>
-<line x1="48" y1="1092" x2="1452" y2="1092" stroke="#B9C6CC" stroke-width="1"/>
-<text x="48.0" y="1128.0" font-size="10.5" fill="#5C6B73" text-anchor="start" font-weight="700" letter-spacing="2.4">LOGIC EXPIRE</text>
-<text x="183.5" y="1128.0" font-size="11" fill="#5C6B73" text-anchor="start">how long a decision holds. Free, nightly, before the re-derive</text>
-<rect x="48.0" y="1162.0" width="440.0" height="172.0" rx="7" fill="#E7F0F0" stroke="#0F6E75" stroke-width="1.3"/>
-<text x="62.0" y="1204.9" font-size="13" fill="#0F6E75" text-anchor="left" font-weight="700">A report that the figure changed reopens it</text>
-<text x="62.0" y="1221.9" font-size="10.2" fill="#5C6B73" text-anchor="left">A live, first-hand sentence for the whole campus,</text>
-<text x="62.0" y="1235.5" font-size="10.2" fill="#5C6B73" text-anchor="left">dated after the decision, saying the figure moved:</text>
-<text x="62.0" y="1249.1" font-size="10.2" fill="#5C6B73" text-anchor="left">'from $12 billion to $18 billion', 'raised to $50</text>
-<text x="62.0" y="1262.7" font-size="10.2" fill="#5C6B73" text-anchor="left">billion', 'delayed to 2028', or a later stage.</text>
-<text x="62.0" y="1276.3" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="62.0" y="1289.9" font-size="10.2" fill="#5C6B73" text-anchor="left">Every ruling now carries when and by whom; one made</text>
-<text x="62.0" y="1303.5" font-size="10.2" fill="#5C6B73" text-anchor="left">before 2026-11-14 counts as made that day.</text>
-<rect x="512.0" y="1162.0" width="440.0" height="172.0" rx="7" fill="#FBF2E4" stroke="#D9891F" stroke-width="1.3"/>
-<text x="526.0" y="1198.1" font-size="13" fill="#16242E" text-anchor="left" font-weight="700">What reopening does</text>
-<text x="526.0" y="1215.1" font-size="10.2" fill="#5C6B73" text-anchor="left">An answer: no longer scored or applied, and its own</text>
-<text x="526.0" y="1228.7" font-size="10.2" fill="#5C6B73" text-anchor="left">citation set aside as superseded, so the merge decides</text>
-<text x="526.0" y="1242.3" font-size="10.2" fill="#5C6B73" text-anchor="left">between what is left. answers load --replace re-checks it.</text>
-<text x="526.0" y="1255.9" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="526.0" y="1269.5" font-size="10.2" fill="#5C6B73" text-anchor="left">A superseded ruling the report goes back to: lifted.</text>
-<text x="526.0" y="1283.1" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="526.0" y="1296.7" font-size="10.2" fill="#5C6B73" text-anchor="left">An answer's claim is dated the day it was recorded,</text>
-<text x="526.0" y="1310.3" font-size="10.2" fill="#5C6B73" text-anchor="left">so it grows stale beside a source a year newer.</text>
-<rect x="976.0" y="1162.0" width="476.0" height="172.0" rx="7" fill="#F7EBE9" stroke="#A83E33" stroke-width="1.3"/>
-<text x="990.0" y="1198.1" font-size="13" fill="#A83E33" text-anchor="left" font-weight="700">What never ends one</text>
-<text x="990.0" y="1215.1" font-size="10.2" fill="#5C6B73" text-anchor="left">Not a timer, and not a repeat. Of 627 rulings whose</text>
-<text x="990.0" y="1228.7" font-size="10.2" fill="#5C6B73" text-anchor="left">figure was printed again, the forty read were echoes:</text>
-<text x="990.0" y="1242.3" font-size="10.2" fill="#5C6B73" text-anchor="left">Hyperion's 2024 '$10 billion' in a November 2026</text>
-<text x="990.0" y="1255.9" font-size="10.2" fill="#5C6B73" text-anchor="left">article. A possibility ('could grow to') is a ceiling.</text>
-<text x="990.0" y="1269.5" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
-<text x="990.0" y="1283.1" font-size="10.2" fill="#5C6B73" text-anchor="left">A misread never lifts, and a later citation repeating</text>
-<text x="990.0" y="1296.7" font-size="10.2" fill="#5C6B73" text-anchor="left">its MW or dollar figure is ruled misread with it unless</text>
-<text x="990.0" y="1310.3" font-size="10.2" fill="#5C6B73" text-anchor="left">it reports a change (11-30: 33 repeats, answer key +8).</text>
-<line x1="48" y1="1338" x2="1452" y2="1338" stroke="#B9C6CC" stroke-width="1"/>
-<text x="48.0" y="1366.0" font-size="12.5" fill="#16242E" text-anchor="start">The layers are ordered by cost, and the free ones are not a warm-up: rules and collisions settle most of what is wrong, and only what survives them is worth a model call.</text>
+<line x1="48" y1="1132" x2="1452" y2="1132" stroke="#B9C6CC" stroke-width="1"/>
+<text x="48.0" y="1168.0" font-size="10.5" fill="#5C6B73" text-anchor="start" font-weight="700" letter-spacing="2.4">LOGIC EXPIRE</text>
+<text x="183.5" y="1168.0" font-size="11" fill="#5C6B73" text-anchor="start">how long a decision holds. Free, nightly, before the re-derive</text>
+<rect x="48.0" y="1202.0" width="440.0" height="172.0" rx="7" fill="#E7F0F0" stroke="#0F6E75" stroke-width="1.3"/>
+<text x="62.0" y="1244.9" font-size="13" fill="#0F6E75" text-anchor="left" font-weight="700">A report that the figure changed reopens it</text>
+<text x="62.0" y="1261.9" font-size="10.2" fill="#5C6B73" text-anchor="left">A live, first-hand sentence for the whole campus,</text>
+<text x="62.0" y="1275.5" font-size="10.2" fill="#5C6B73" text-anchor="left">dated after the decision, saying the figure moved:</text>
+<text x="62.0" y="1289.1" font-size="10.2" fill="#5C6B73" text-anchor="left">'from $12 billion to $18 billion', 'raised to $50</text>
+<text x="62.0" y="1302.7" font-size="10.2" fill="#5C6B73" text-anchor="left">billion', 'delayed to 2028', or a later stage.</text>
+<text x="62.0" y="1316.3" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="62.0" y="1329.9" font-size="10.2" fill="#5C6B73" text-anchor="left">Every ruling now carries when and by whom; one made</text>
+<text x="62.0" y="1343.5" font-size="10.2" fill="#5C6B73" text-anchor="left">before 2026-11-14 counts as made that day.</text>
+<rect x="512.0" y="1202.0" width="440.0" height="172.0" rx="7" fill="#FBF2E4" stroke="#D9891F" stroke-width="1.3"/>
+<text x="526.0" y="1238.1" font-size="13" fill="#16242E" text-anchor="left" font-weight="700">What reopening does</text>
+<text x="526.0" y="1255.1" font-size="10.2" fill="#5C6B73" text-anchor="left">An answer: no longer scored or applied, and its own</text>
+<text x="526.0" y="1268.7" font-size="10.2" fill="#5C6B73" text-anchor="left">citation set aside as superseded, so the merge decides</text>
+<text x="526.0" y="1282.3" font-size="10.2" fill="#5C6B73" text-anchor="left">between what is left. answers load --replace re-checks it.</text>
+<text x="526.0" y="1295.9" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="526.0" y="1309.5" font-size="10.2" fill="#5C6B73" text-anchor="left">A superseded ruling the report goes back to: lifted.</text>
+<text x="526.0" y="1323.1" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="526.0" y="1336.7" font-size="10.2" fill="#5C6B73" text-anchor="left">An answer's claim is dated the day it was recorded,</text>
+<text x="526.0" y="1350.3" font-size="10.2" fill="#5C6B73" text-anchor="left">so it grows stale beside a source a year newer.</text>
+<rect x="976.0" y="1202.0" width="476.0" height="172.0" rx="7" fill="#F7EBE9" stroke="#A83E33" stroke-width="1.3"/>
+<text x="990.0" y="1238.1" font-size="13" fill="#A83E33" text-anchor="left" font-weight="700">What never ends one</text>
+<text x="990.0" y="1255.1" font-size="10.2" fill="#5C6B73" text-anchor="left">Not a timer, and not a repeat. Of 627 rulings whose</text>
+<text x="990.0" y="1268.7" font-size="10.2" fill="#5C6B73" text-anchor="left">figure was printed again, the forty read were echoes:</text>
+<text x="990.0" y="1282.3" font-size="10.2" fill="#5C6B73" text-anchor="left">Hyperion's 2024 '$10 billion' in a November 2026</text>
+<text x="990.0" y="1295.9" font-size="10.2" fill="#5C6B73" text-anchor="left">article. A possibility ('could grow to') is a ceiling.</text>
+<text x="990.0" y="1309.5" font-size="10.2" fill="#5C6B73" text-anchor="left"></text>
+<text x="990.0" y="1323.1" font-size="10.2" fill="#5C6B73" text-anchor="left">A misread never lifts, and a later citation repeating</text>
+<text x="990.0" y="1336.7" font-size="10.2" fill="#5C6B73" text-anchor="left">its MW or dollar figure is ruled misread with it unless</text>
+<text x="990.0" y="1350.3" font-size="10.2" fill="#5C6B73" text-anchor="left">it reports a change (11-30: 33 repeats, answer key +8).</text>
+<line x1="48" y1="1378" x2="1452" y2="1378" stroke="#B9C6CC" stroke-width="1"/>
+<text x="48.0" y="1406.0" font-size="12.5" fill="#16242E" text-anchor="start">The layers are ordered by cost, and the free ones are not a warm-up: rules and collisions settle most of what is wrong, and only what survives them is worth a model call.</text>
 </g>
 </svg>

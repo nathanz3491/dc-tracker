@@ -226,3 +226,121 @@ def test_the_log_is_read_back_line_by_line(tmp_path):
     assert outcomes.read(tmp_path) == [{"a": 1}, {"b": 2}]
     first = (tmp_path / outcomes.OUTCOMES).read_text(encoding="utf-8").splitlines()[0]
     assert json.loads(first) == {"a": 1}
+
+
+# --- whether a find held ------------------------------------------------------------------
+
+
+def _found(night: str, group: str, pid: int, **values) -> dict:
+    return {
+        "night": night,
+        "kind": "enrich",
+        "group": group,
+        "project_id": pid,
+        "gained": list(values),
+        "values": values,
+    }
+
+
+def test_the_sample_is_last_nights_finds_split_between_the_groups():
+    lines = [
+        _found("20261219", "A", 1, mw_planned=10.0),  # an older night: never drawn
+        *[_found("20261220", "A", pid, mw_planned=float(pid)) for pid in range(10, 16)],
+        *[_found("20261220", "B", pid, expected_online="2027-01-01") for pid in range(20, 26)],
+        _found("20261220", "", 30, mw_planned=5.0),  # a row named by hand that night
+        _found("20261220", "B", 40, city="Mesa"),  # no ruling reaches a city
+    ]
+    drawn = outcomes.sample(lines, [], tonight="20261221", n=4)
+
+    assert [f.group for f in drawn] == ["A", "A", "B", "B"]
+    assert {f.night for f in drawn} == {"20261220"}
+    assert drawn == outcomes.sample(lines, [], tonight="20261221", n=4), "a night draws once"
+    assert drawn != outcomes.sample(lines, [], tonight="20261222", n=4)
+
+    judged = [
+        {"gained_night": f.night, "project_id": f.project_id, "field": f.field} for f in drawn
+    ]
+    again = outcomes.sample(lines, judged, tonight="20261221", n=4)
+    assert not {f.key() for f in again} & {f.key() for f in drawn}, "nothing judged twice"
+
+
+def test_a_night_before_the_groups_samples_all_its_finds():
+    lines = [_found("20261218", "", pid, mw_planned=1.0) for pid in range(5)]
+    assert len(outcomes.sample(lines, [], tonight="20261219", n=3)) == 3
+    assert outcomes.sample(lines, [], tonight="20261218", n=3) == [], "only an earlier night"
+
+
+def _rows_with_finds(db: Path) -> dict[str, int]:
+    """Three rows a search pass filled the night of 2020-01-01: two still hold the value
+    it found, with a citation stating it; the third has been emptied since."""
+    from tracker.models import Source
+
+    engine, _ = init_db(db)
+    with session_scope(engine) as session:
+        ids = {}
+        for name, mw in (("ruled", 300.0), ("kept", 400.0), ("emptied", None)):
+            row = add_project(session, city=name.title(), phase="construction", mw_planned=mw)
+            if mw is not None:
+                session.add(
+                    Source(
+                        project_id=row.id,
+                        url=f"https://e.test/{name}",
+                        source_type="trade_press",
+                        claims=json.dumps({"mw_planned": mw}),
+                        quotes=json.dumps({"mw_planned": f"a {mw:.0f} MW campus"}),
+                        fields="mw_planned",
+                    )
+                )
+            ids[name] = row.id
+    lines = [
+        _found("20200101", "A", ids["ruled"], mw_planned=300.0),
+        _found("20200101", "A", ids["kept"], mw_planned=400.0),
+        _found("20200101", "B", ids["emptied"], mw_planned=50.0),
+    ]
+    outcomes.append(db.parent / "runs", outcomes.OUTCOMES, lines)
+    return ids
+
+
+def test_the_agent_rereads_last_nights_finds_and_files_which_held(db, monkeypatch):
+    from tracker import triage
+
+    ids = _rows_with_finds(db)
+
+    def decide(session, project, task, **_kw):
+        if project.id == ids["ruled"]:
+            project.mw_planned = None
+            return triage.Outcome(verdict="ruled", changes=["mw_planned 300 -> -"], confidence=0.9)
+        return triage.Outcome(verdict="left", ended="leave_alone", note="the sources state it")
+
+    monkeypatch.setattr("tracker.llm.agent_extractor", lambda settings: object())
+    monkeypatch.setattr("tracker.triage.investigate", lambda task, **kw: task)
+    monkeypatch.setattr("tracker.triage.conclude", decide)
+
+    result = invoke(db, "logic", "resolve", "--survival", "4", "--limit", "4")
+
+    assert result.exit_code == 0, result.output
+    filed = {
+        line["project_id"]: (line["verdict"], line["how"])
+        for line in outcomes.read(db.parent / "runs", outcomes.SURVIVAL)
+    }
+    assert filed == {
+        ids["emptied"]: ("ruled out", "emptied since"),
+        ids["ruled"]: ("ruled out", "ruled out on re-reading"),
+        ids["kept"]: ("held", "kept: the sources state it"),
+    }
+    assert "of 2 value(s) put to the agent: 1 held, 1 ruled out, 0 not decided" in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--values", "12:name"),
+        ("--values", "x:mw_planned"),
+        ("--survival", "4", "--suspects", "4"),
+        ("--survival", "4", "--values", "1:mw_planned"),
+        ("--survival", "4", "--auto"),
+    ],
+)
+def test_a_reread_asked_for_wrongly_is_refused(db, args):
+    result = invoke(db, "logic", "resolve", *args)
+    assert result.exit_code == 2, result.output

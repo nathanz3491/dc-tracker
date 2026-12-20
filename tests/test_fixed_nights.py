@@ -27,6 +27,7 @@ def _options(**over):
         "risks": 40,
         "findings": 60,
         "suspects": 25,
+        "survival": 0,
         "nest": 20,
         "enrich_rounds": 2,
         "pipeline": 45,
@@ -50,6 +51,16 @@ def test_a_fixed_night_rereads_a_second_batch_of_suspects_in_round_two():
     assert "suspects" in _kinds(steps.fixed_round(_options(), steps.SECOND_SUSPECTS))
     assert "suspects" not in _kinds(steps.fixed_round(_options(), 3))
     assert "suspects" not in _kinds(steps.fixed_round(_options(suspects=0), 2))
+
+
+def test_a_fixed_night_rereads_a_sample_of_last_nights_finds_in_round_one():
+    """Right after the suspects, ahead of tonight's searches, which cannot then spend
+    its money; once a night, since it reads the night before."""
+    one = _kinds(steps.fixed_round(_options(survival=20), 1))
+    assert one.index("survival") == one.index("suspects") + 1
+    assert one.index("survival") < one.index("pipeline")
+    assert "survival" not in _kinds(steps.fixed_round(_options(survival=20), 2))
+    assert "survival" not in _kinds(steps.fixed_round(_options(), 1)), "0 turns it off"
 
 
 def test_a_fixed_night_keeps_enriching_fresh_rows_while_a_pass_pays():

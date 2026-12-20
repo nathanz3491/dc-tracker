@@ -215,6 +215,24 @@ KINDS: Final[dict[str, Kind]] = {
             result="values",
         ),
         Kind(
+            "survival",
+            "values",
+            "the logic agent re-reads a random sample of the previous night's search "
+            "finds, half per test group, and files which held: what the ranking of the "
+            "search passes learns from. Once a night.",
+            paid=True,
+            ruling=True,
+            effort_env=AGENT_EFFORT,
+            once=True,
+            lo=0,
+            hi=40,
+            default=20,
+            # The ranking's only check on what the passes found (`tracker.night.outcomes`):
+            # without it a find would count as right for good. About ¥0.7 a night.
+            floor=20,
+            result="values",
+        ),
+        Kind(
             "tranches",
             "campuses",
             "a model nests the tranches of campuses whose megawatts are counted twice.",
@@ -313,7 +331,7 @@ FILL: Final = frozenset({"pipeline", "enrich", "rows"})
 #: The kinds that read a row the duplicate pass may fold, so it goes before them in a
 #: round; and the kinds the tranche review reads the result of.
 AFTER_DUPLICATES: Final = frozenset(
-    {"audit", "risks", "logic", "suspects", "tranches", "pipeline", "enrich", "rows"}
+    {"audit", "risks", "logic", "suspects", "survival", "tranches", "pipeline", "enrich", "rows"}
 )
 AFTER_LOGIC: Final = frozenset({"tranches"})
 #: The enrich passes that pick their own rows: a second one the same night is `--fresh`.
@@ -410,6 +428,8 @@ def label(step: Step, c: Context) -> str:
         )
     if k == "suspects":
         return f"suspects — a model re-reads the {n} likeliest-wrong value(s)"
+    if k == "survival":
+        return f"survival — a model re-reads {n} of last night's search finds, drawn at random"
     if k == "tranches":
         return f"tranches — a model nests the tranches of {n} campus(es) that do not add up"
     group = f", group {step.group}" if step.group else ""
@@ -524,6 +544,8 @@ def commands(step: Step, c: Context) -> list[Command]:
         return [Command(args)]
     if k == "suspects":
         return [Command(("logic", "resolve", "--suspects", str(n), "--limit", str(n)))]
+    if k == "survival":
+        return [Command(("logic", "resolve", "--survival", str(n), "--limit", str(n)))]
     if k == "tranches":
         return [Command(("tranches", "review", "--limit", str(n)))]
     if k == "pipeline":
@@ -629,10 +651,11 @@ def fixed_round(
     (round 1), the rule reader right after it (round 1: it reads the pages the news
     just saved), the twin pass, the free phase, duplicates ahead of every phase that
     pays to read a row, audit, risks, logic, the suspects (rounds 1 and
-    :data:`SECOND_SUSPECTS`), tranches, the enrich passes (the first `enrich_rounds`
-    rounds, `--fresh` after the first, and after those while `paid` names the kind:
-    its last pass tonight filled :data:`PASS_YIELD` values), then reread and recheck
-    (round 1).
+    :data:`SECOND_SUSPECTS`), the survival re-read of last night's finds (round 1,
+    ahead of tonight's searches, which cannot then spend its money), tranches, the
+    enrich passes (the first `enrich_rounds` rounds, `--fresh` after the first, and
+    after those while `paid` names the kind: its last pass tonight filled
+    :data:`PASS_YIELD` values), then reread and recheck (round 1).
 
     The rule reader has its own switch (`--conditions`), not the news's: it reads the
     pages saved over the last two days, so a night without discovery still has
@@ -662,6 +685,8 @@ def fixed_round(
     out.append(Step("logic", size=o.findings))
     if number in (1, SECOND_SUSPECTS) and o.suspects > 0:
         out.append(Step("suspects", size=o.suspects))
+    if first and o.survival > 0:
+        out.append(Step("survival", size=o.survival))
     out.append(Step("tranches", size=o.nest))
     fresh = number > 1
     busy = number <= o.enrich_rounds
@@ -695,6 +720,7 @@ def defaults_per_night(o: Any) -> dict[str, int]:
         "risks": o.risks * 2,
         "logic": o.findings * 2,
         "suspects": o.suspects * 2,
+        "survival": o.survival,
         "tranches": o.nest * 2,
         "pipeline": o.pipeline * rounds,
         "enrich": o.enrich * rounds,

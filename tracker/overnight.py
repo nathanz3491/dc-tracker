@@ -76,6 +76,16 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             One call per finding on the fixed-menu path, so it is also cheap.
   risks     reads the article behind each unquoted obstacle. Also T3, also cheap.
   logic     the agent: reads sources, rules wrong claims out of the merge.
+  survival  first round only, after the suspects: the logic agent re-reads 20 values
+            the previous night's search passes found, drawn at random and half per
+            test group (`logic resolve --survival`), and files whether each held
+            (`data/runs/survival.jsonl`). Without it a find would count as right for
+            good, since nothing else re-reads a value no check flags; with it the
+            ranking of the search passes learns which finds hold
+            (`tracker.night.ranking`). About ¥0.7 a night, and ahead of tonight's
+            searches, so they cannot spend its money. It is the loop judging itself —
+            the same kind of model re-reading what one found — so its verdicts rank
+            rows and nothing more: they never promote a model, a prompt or a rule.
   tranches  since 2026-10-21: one call per campus whose tranches still count the
             same megawatts twice (`tracker tranches review`), worst first, `--nest`
             a round. The model rules which tranche is part of which, the same as
@@ -403,6 +413,11 @@ class Options:
     # fifth. Each answer lands in the verdict log the score is retrained from. A fixed
     # night re-reads the next batch in round 2 (`steps.SECOND_SUSPECTS`).
     suspects: int = 25
+    # The previous night's search finds the logic agent re-reads in round 1 (`logic
+    # resolve --survival`), drawn at random, half per test group: whether each held is
+    # what the ranking of the search passes learns from (`tracker.night.ranking`).
+    # About ¥0.7 a night. It is the loop judging itself, so it only ranks rows.
+    survival: int = 20
     # The first enrich pass: campuses being built or permitted that lack an online
     # date or planned capacity, largest first, asked only those two fields (`enrich
     # --pipeline`). On 10-26, 111 of 258 under construction and 135 of 169 in
@@ -534,6 +549,13 @@ def parser() -> argparse.ArgumentParser:
         default=d.suspects,
         help="values the suspicion score ranks most likely wrong, re-read in round 1 "
         "and, on a fixed night, the next batch in round 2 (default 25; 0 turns it off)",
+    )
+    a(
+        "--survival",
+        type=int,
+        default=d.survival,
+        help="the previous night's search finds to re-read in round 1, at random and half "
+        "per test group, to learn which held (default 20; 0 turns it off)",
     )
     a(
         "--nest",
