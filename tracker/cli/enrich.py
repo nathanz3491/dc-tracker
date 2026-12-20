@@ -398,6 +398,11 @@ def enrich(
         def keep(project_id: int) -> bool:
             return group_of(project_id, draw) == group
 
+    # The kind of search pass this is, as the outcome log knows it
+    # (`tracker.night.outcomes`); None for a run that chose its rows another way.
+    kind = "pipeline" if pipeline else "enrich" if t2 else "rows" if project_ids else None
+    chosen_rows: dict = {}
+
     census = _db_path().parent / "raw" / "census"
     try:
         with _explain_db_locks(), session_scope(engine, commit=not dry_run) as session:
@@ -467,6 +472,12 @@ def enrich(
                     if t2
                     else f"selected {len(chosen)} project(s), closest to target first"
                 )
+
+            # What each row was like before the run touched it: the half of the
+            # outcome log the run cannot reconstruct afterwards, since a fruitless
+            # look moves the row's attempt count.
+            if kind and not dry_run:
+                chosen_rows = _chosen(session, wanted, kind, agent_fields)
 
             batch = enrich_mod.run_many(
                 session,
@@ -550,12 +561,55 @@ def enrich(
                 if project is not None:
                     report.remeasure(session, project, landed.get(report.project_id, ()))
 
+    if chosen_rows:
+        _record_outcomes(kind, group or "", chosen_rows, batch.reports)
+
     if len(batch.reports) == 1:
         _render_enrich(batch.reports[0], dry_run=dry_run)
         return
     # With no target enforced, still measure against the PRD's nine: it is the bar
     # a reader cares about even when the run was told not to stop there.
     _render_batch(batch, target=target_fields or enrich_mod.DEFAULT_TARGET_FIELDS, dry_run=dry_run)
+
+
+def _chosen(session, wanted: list[int], kind: str, fields: tuple[str, ...] | None) -> dict:
+    """Each wanted row as the pass chose it (`outcomes.chosen`), or nothing at all when
+    that cannot be read: the outcome log is never worth the run."""
+    from tracker.night import outcomes
+
+    try:
+        return {
+            project.id: outcomes.chosen(session, project, kind, fields=fields)
+            for project in (session.get(Project, pid) for pid in wanted)
+            if project is not None
+        }
+    except Exception as exc:
+        err.print(f"[yellow]the outcome log is skipped: {escape(str(exc))}[/yellow]")
+        return {}
+
+
+def _record_outcomes(kind: str, group: str, rows: dict, reports: list) -> None:
+    """One line per row the run worked on, beside the night's step record
+    (`fill-outcomes.jsonl`): what it lacked when chosen and what it held at the end.
+
+    Measured on each row's report, which the agent pass has measured again, so a field
+    either rung filled counts. Never fails the run.
+    """
+    from tracker.gaps import FILLED
+    from tracker.night import outcomes
+
+    try:
+        ledger = get_settings().spend_ledger
+        held = {
+            report.project_id: {s.field: s.value for s in report.after if s.status == FILLED}
+            for report in reports
+        }
+        lines = outcomes.outcome_lines(
+            night=outcomes.night_of(ledger), kind=kind, group=group, rows=rows, held=held
+        )
+        outcomes.append(outcomes.directory(_db_path(), ledger), outcomes.OUTCOMES, lines)
+    except Exception as exc:
+        err.print(f"[yellow]could not write the outcome log: {escape(str(exc))}[/yellow]")
 
 
 def _gapfill_batch(

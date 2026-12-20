@@ -450,8 +450,8 @@ def enrich() -> Canvas:
     c.arrow([agent.bottom(), (agent.cx, 826)], colour=RED)
 
     c.box(
-        1058, 700, 224, 116, "The row",
-        ["nine of twelve tracked fields is the bar", "", "citations up, confidence rescored,", "and every stop reason on screen"],
+        1058, 700, 224, 166, "The row",
+        ["nine of twelve tracked fields is the bar", "", "citations up, confidence rescored,", "and every stop reason on screen", "", "a search pass logs what each row", "lacked and what it gained", "(fill-outcomes.jsonl)"],
         role="cool2",
     )
     c.arrow([agent.right(), (1058, 758)])

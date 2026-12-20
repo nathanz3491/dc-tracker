@@ -414,6 +414,33 @@ among them — and not one of them was in it. Each row is now measured again aft
 pass (`EnrichReport.remeasure`), the harvest's gains and the agent's are listed in
 columns of their own, and the closing line says how many fields the agent filled.
 
+## What a search pass records about each row
+
+A run that chooses its rows the way the nightly passes do — `--pipeline`, `--t2` — or
+is given them by id writes one line per row it worked on to `fill-outcomes.jsonl`,
+beside the night's step record (the directory of `TRACKER_SPEND_LEDGER`, else
+`data/runs/`). The step record already says what each pass cost and how many values it
+found; this says which rows the finds came from, which is what choosing better rows
+needs. Each line describes the row as the pass found it, and what the run did:
+
+* the night, the pass (`pipeline`, `enrich` for the T2 pass, `rows` for rows named by
+  id) and the test group, when the pass ran on one;
+* the row's stage, and the kind of company that runs it: a hyperscaler, a developer or
+  colocation landlord, an AI cloud or former miner, or other. The kind comes from the
+  company registry and the operator roster (`seed/operators.toml`), the same list
+  capex reads, and a company filed under a parent takes the parent's kind;
+* the fields a reader acts on that the pass asked for and the row lacked — planned and
+  built megawatts, the online date, the first-announced date, the city; never
+  investment — with how many times each had been looked for without success, and
+  whether an article had come out since the last look;
+* which of those fields held a value when the run ended, and the values. Every value a
+  pass stores rests on a quoted citation, so a field that went from empty to held is a
+  cited find.
+
+A row the article budget or the money never reached gets no line, and neither does a
+dry run or a run that chose its rows by closeness to the nine-field bar. Writing the
+log can never fail the run: a line that cannot be written is lost, never the run's work.
+
 ## Two failures the comments record
 
 Both invisible from the outside, and both shaped the current call:
@@ -469,6 +496,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Not asking twice | `tracker/attempts.py` — `exhausted`, `published_since`, `record`, `evidence_count` |
 | Parties and the megawatt basis | inherited: the harvesters run the crawl reader, so a citation from this command carries both. The agent pass builds its own citation and derives the basis, whether a figure is one building's, and how precisely a date was stated, itself (`gapfill._fact_axes`, `normalize.precision_in_quote`) — but unlike the crawl reader it does not move a month, quarter or half written as 1 January to its first day (`normalize.period_named_in_quote`); such a date reads as its year until `backfill precision` moves it; its parties come from `parties._inferred_parties`, which reads any citation's own claims |
 | Scoring and reporting | `tracker/ingest/enrich.py` — `report_score`, `EnrichReport` (`remeasure`, `harvested`, `agent_gained`), `BatchReport` (`agent_filled`); `tracker/cli/enrich.py` — `_render_enrich`, `_render_batch` |
+| The outcome log | `tracker/night/outcomes.py` — `chosen`, `asked`, `company_type`, `company_type_of`, `outcome_lines`, `append`, `directory`, `night_of`; `tracker/cli/enrich.py` — `_chosen`, `_record_outcomes`; `tracker/night/record.py` — `ACT_ON` |
 
 See also: [sync](sync.md), whose phase 5 is this command with `--enrich-budget` in
 place of `--budget`; and [logic](logic.md), whose `conflicts` command is the settle

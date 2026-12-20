@@ -59,6 +59,18 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **Each nightly search records which rows it found values on.** The step record says
+  what a whole search pass cost and found, not which rows the finds came from, so
+  nothing could say which kinds of row reward a search. `tracker enrich` now writes one
+  line per row it worked on to `fill-outcomes.jsonl`, beside the step record, whenever
+  it chose its rows the way the nightly passes do (`--pipeline`, `--t2`) or was given
+  them by id: the row's stage, the kind of company that runs it (hyperscaler,
+  developer, AI cloud or former miner, other), the fields a reader acts on that it
+  lacked, how often each had been looked for in vain, whether an article had come out
+  since, and which of those fields held a cited value when the run ended. A log that
+  cannot be written never fails the run. (`tracker/night/outcomes.py`,
+  `tracker/cli/enrich.py`, `docs/workflows/enrich.md`)
+
 - **`tracker loop` shows its money in dollars as well as yuan.** The night's spend
   and ceiling get a line in dollars under the Money meter, and each round's cost and
   each night's spend carry the dollar figure beside the yuan, so the view can be read
