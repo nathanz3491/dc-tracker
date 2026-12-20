@@ -145,6 +145,14 @@ explains one row's score field by field, with every level each chance borrows fr
 outcome log marks each pick `table` or `random`, with the values the table expected of
 it, so its forecasts can be checked against what the runs found.
 
+**The nightly loop ranks group A only, and only from a week after the draw.** For the
+first seven days both groups' passes keep their own order, so the difference between
+the groups measures chance alone; from then on group A's passes run with `--rank
+table` and group B's without (`groups.Draw.ranked`, `steps.split`). The step record
+marks a ranked pass (`policy: ranked`), and the morning report's test-group lines say
+from which night group A has been ranked and give the difference between the groups
+before and since.
+
 ## `--basics`: the fields that say what a project is
 
 A modifier rather than a fourth way of choosing rows — it changes which *fields* are
@@ -523,7 +531,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Options, defaults, target defaulting, lock | `tracker/cli/enrich.py` — `enrich` |
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
-| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--group`, `--draw`), `_ranked`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of` |
+| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--group`, `--draw`), `_ranked`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline`, `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |

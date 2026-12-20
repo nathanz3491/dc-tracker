@@ -336,6 +336,8 @@ AFTER_DUPLICATES: Final = frozenset(
 AFTER_LOGIC: Final = frozenset({"tranches"})
 #: The enrich passes that pick their own rows: a second one the same night is `--fresh`.
 SELECTING: Final = frozenset({"pipeline", "enrich"})
+#: A group's search pass whose rows the ranking table orders (`Step.policy`).
+RANKED: Final = "ranked"
 
 
 @dataclass
@@ -365,6 +367,9 @@ class Step:
     #: The test group whose rows a search pass is restricted to (`tracker.night.groups`),
     #: or "" for a step over every row.
     group: str = ""
+    #: How a group's search pass orders its rows: :data:`RANKED` by the ranking table
+    #: (`enrich --rank table`), or "" for the pass's own order.
+    policy: str = ""
 
     def as_json(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
@@ -433,6 +438,8 @@ def label(step: Step, c: Context) -> str:
     if k == "tranches":
         return f"tranches — a model nests the tranches of {n} campus(es) that do not add up"
     group = f", group {step.group}" if step.group else ""
+    if step.policy == RANKED:
+        group += ", ranked by the table"
     if k == "pipeline":
         return (
             f"enrich — {n} campus(es) being built or permitted with no date or capacity, "
@@ -456,6 +463,8 @@ def commands(step: Step, c: Context) -> list[Command]:
     fresh = ("--fresh",) if step.fresh else ()
     if step.group and c.draw:
         fresh += ("--group", step.group, "--draw", c.draw)
+        if step.policy == RANKED:
+            fresh += ("--rank", "table")
     if k == "news":
         return [
             Command(("discover", "--no-show")),
@@ -626,26 +635,36 @@ FIXED_PASSES: Final = 6
 SECOND_SUSPECTS: Final = 2
 
 
-def split(step: Step, order: tuple[str, ...]) -> list[Step]:
+def split(step: Step, order: tuple[str, ...], ranked: frozenset[str] = frozenset()) -> list[Step]:
     """One search pass as one pass per test group, in `order`: each takes its share of
-    the rows and of the articles, the first group the odd one over."""
+    the rows and of the articles, the first group the odd one over. A group in
+    `ranked` takes its rows in the ranking table's order (:data:`RANKED`)."""
     out = []
     for i, group in enumerate(order):
         size = step.size // len(order) + (1 if i < step.size % len(order) else 0)
         budget = step.budget // len(order) + (1 if i < step.budget % len(order) else 0)
+        policy = RANKED if group in ranked else ""
         if size > 0:
-            out.append(dataclasses.replace(step, size=size, budget=budget, group=group))
+            out.append(
+                dataclasses.replace(step, size=size, budget=budget, group=group, policy=policy)
+            )
     return out
 
 
 def fixed_round(
-    o: Any, number: int, paid: frozenset[str] = frozenset(), order: tuple[str, ...] = ()
+    o: Any,
+    number: int,
+    paid: frozenset[str] = frozenset(),
+    order: tuple[str, ...] = (),
+    ranked: frozenset[str] = frozenset(),
 ) -> list[Step]:
     """The fixed schedule's round `number`, step by step — `Night.run_round` as it was.
 
     With `order` (the night's test groups, `tracker.night.groups.order`), each search
     pass runs once per group on its share of the rows: the comparison between groups
-    is how a change to a pass is measured.
+    is how a change to a pass is measured. The groups in `ranked`
+    (`groups.Draw.ranked`: group A, from a week after the draw) take their rows in the
+    ranking table's order; the others keep the pass's own.
 
     The order is the argument the `tracker.overnight` docstring makes: the news first
     (round 1), the rule reader right after it (round 1: it reads the pages the news
@@ -696,7 +715,7 @@ def fixed_round(
     if o.do_enrich and (busy or "enrich" in paid):
         passes.append(Step("enrich", size=o.enrich, budget=o.enrich_budget, fresh=fresh))
     for step in passes:
-        out += split(step, order) if order else [step]
+        out += split(step, order, ranked) if order else [step]
     if number == 1 and o.reread > 0:
         out.append(Step("reread", size=o.reread))
     if number == 1 and o.recheck > 0:
@@ -766,6 +785,7 @@ __all__ = [
     "NOTE_CHARS",
     "NOTE_ENV",
     "PASS_YIELD",
+    "RANKED",
     "SEARCHES_KEPT",
     "SECOND_SUSPECTS",
     "SELECTING",

@@ -12,6 +12,16 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Group A's nightly search passes take their rows by the ranking table, from a week
+  after the groups were drawn.** The first week runs both groups the same way, so
+  their difference measures chance alone; from then on group A's pipeline and T2
+  passes run with `--rank table` and group B's keep today's order, so the table is
+  tried on half the rows and judged against the other half on the same nights. The
+  step record marks a ranked pass (`policy`), and the morning report says from which
+  night group A has been ranked and compares the groups before and since.
+  (`tracker/night/groups.py`, `tracker/night/steps.py`, `tracker/night/record.py`,
+  `tracker/overnight.py`, `docs/workflows/enrich.md`)
+
 - **Every night runs the fixed schedule; the model that chose every other night's
   steps is off.** From 11-05 to 12-19 it planned alternate nights and came out no
   better than the fixed schedule: the answer key moved -9 over 16 directed nights

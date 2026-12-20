@@ -257,6 +257,14 @@ in the answer key — hands the rest of the night to the fixed schedule. Every n
 records what each step cost and produced (`data/runs/steps.jsonl`). See [The loop
 director](docs/loop-director.md).
 
+The search passes run once per test group of rows, so a change can be measured on one
+group against the other on the same night. Each records which rows its finds came from
+(`fill-outcomes.jsonl`); the next night a random sample of those finds is re-read to
+see which held (`survival.jsonl`); and from a week after the groups were drawn, group
+A's passes take their rows in the order of what rows like them have yielded per yuan,
+while group B's keep their own (`tracker director ranking` shows the table). See
+[enrich](docs/workflows/enrich.md).
+
 A command that spends refuses to start in DeepSeek's peak hours (09–12 and 14–18
 Beijing time, Monday to Friday), when every call costs double —
 `TRACKER_PEAK_GUARD=off` in front of it pays the peak rate on purpose, and

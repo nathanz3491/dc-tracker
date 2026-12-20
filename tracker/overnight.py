@@ -110,6 +110,12 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             It picks rows with `--t2` — the ones below T2 for missing fields,
             fewest missing first — where `--target 0` alone had sorted the
             FULLEST rows first and spent every round on rows already past the bar.
+            Each pass runs once per test group (`tracker.night.groups`). From a
+            week after the groups were drawn, group A's passes take their rows in
+            the ranking table's order instead (`enrich --rank table`: what rows
+            like each have yielded per yuan, a tenth drawn at random;
+            `tracker.night.ranking`) while group B's keep the order above, and the
+            morning report compares the two night by night.
   reread    first round only: re-reads, from the cache, up to `--reread` articles
             that a superseded extraction prompt last read, oldest vintage first, so
             a tightened gate reaches rows written before it. Existing rows only.
@@ -1393,6 +1399,7 @@ class Night:
             stopped=stopped,
             group=step.group,
             ceiling=ceiling,
+            policy=step.policy,
         )
         self.records.append(made)
         if self.record_path is not None:
@@ -1404,7 +1411,11 @@ class Night:
 
     def fixed_round(self, number: int) -> bool:
         plan = steps_mod.fixed_round(
-            self.options, number, paid=self.paying(), order=self.group_order()
+            self.options,
+            number,
+            paid=self.paying(),
+            order=self.group_order(),
+            ranked=self.ranked_groups(),
         )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
@@ -1415,6 +1426,13 @@ class Night:
         if self.draw is None:
             return ()
         return groups_mod.order(self.started.date())
+
+    def ranked_groups(self) -> frozenset[str]:
+        """The test groups whose search passes take their rows in the ranking table's
+        order tonight: group A, from a week after the draw (`groups.Draw.ranked`)."""
+        if self.draw is None:
+            return frozenset()
+        return self.draw.ranked(self.started.date())
 
     def paying(self) -> frozenset[str]:
         """The enrich kinds whose last pass tonight filled enough values to earn another.
@@ -1522,7 +1540,9 @@ class Night:
         ran = {r.kind for r in self.records if r.round == number}
         plan = [
             s
-            for s in steps_mod.fixed_round(self.options, number, order=self.group_order())
+            for s in steps_mod.fixed_round(
+                self.options, number, order=self.group_order(), ranked=self.ranked_groups()
+            )
             if s.kind not in ran and self.fixed_allowed(s, fallback=True)
         ]
         return self.run_fixed(plan, number)
