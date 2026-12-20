@@ -1448,6 +1448,53 @@ def test_stale_by_prompt_selects_only_superseded_vintages(initialized: Path):
         assert stale_by_prompt(session, stamp="extract-v1@new") == ["https://news.example.com/old/"]
 
 
+def test_half_the_reread_goes_to_articles_behind_rows_short_of_t2(initialized: Path, monkeypatch):
+    """Every other place goes to an article a row short of T2 cites on a field a reader
+    acts on, the oldest of those first; the rest stay oldest first (2026-12-20). A row
+    short only on investment does not count: no reader acts on it."""
+    from tests.test_enrich import add_project
+    from tracker import gaps
+    from tracker.db import init_db, session_scope
+    from tracker.ingest.crawl import stale_by_prompt
+
+    engine, _ = init_db(initialized)
+    with session_scope(engine) as session:
+        full = add_project(session, city="Ames", company="Verified Corp", phase="construction")
+        short = add_project(session, city="Boone", company="Verified Corp", phase="construction")
+        session.flush()
+        ids = (full.id, short.id)
+    with session_scope(engine) as session:
+        for day in range(1, 6):
+            _extracted(
+                session,
+                ids[0] if day <= 3 else ids[1],
+                f"https://news.example.com/{day}/",
+                "crawl:extract-v1@old:m:httpx",
+                dt.datetime(2020, 1, day),
+            )
+    short_on = {ids[0]: {"investment_usd"}, ids[1]: {"expected_online"}}
+    monkeypatch.setattr(gaps, "t2_gaps", lambda project: short_on.get(project.id, set()))
+
+    def url(day: int) -> str:
+        return f"https://news.example.com/{day}/"
+
+    with session_scope(engine, commit=False) as session:
+        assert stale_by_prompt(session, stamp="extract-v1@new", limit=4) == [
+            url(1),
+            url(2),
+            url(3),
+            url(4),
+        ]
+        assert stale_by_prompt(session, stamp="extract-v1@new", limit=4, half_for_gaps=True) == [
+            url(4),
+            url(1),
+            url(5),
+            url(2),
+        ]
+        every = stale_by_prompt(session, stamp="extract-v1@new", half_for_gaps=True)
+        assert sorted(every) == [url(d) for d in range(1, 6)], "each URL once, none lost"
+
+
 def test_stale_by_prompt_ignores_rows_no_prompt_produced(initialized: Path):
     """A Census lookup has no vintage, so it can never be stale against one.
 

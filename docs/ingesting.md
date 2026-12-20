@@ -218,7 +218,9 @@ flags that mean something to it. `--prompt`, `--browser`, `--dry-run`, `--no-cac
   read: under the prompt as it stands today, or under the evidence gate as it stands
   today ([why](data-quality.md#what-the-stored-data-actually-rests-on)). Run them
   with `--cached-only`, which chooses only what the article cache can serve, and
-  `--existing-only`, which never creates a row.
+  `--existing-only`, which never creates a row. `reread --half-for-gaps`, as the
+  nightly loop runs it, gives every other place to an article that a row still short
+  of T2 cites ([why](data-quality.md#what-the-stored-data-actually-rests-on)).
 
 These were all `ingest crawl` once, chosen by `--from-queue`, `--stale-prompt` or
 `--refused-before-gate`, with every other job's flags accepted and quietly ignored.

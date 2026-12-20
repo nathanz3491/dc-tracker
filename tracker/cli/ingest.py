@@ -558,6 +558,17 @@ def ingest_reread(
     ] = None,
     cached_only: _CachedOnly = False,
     existing_only: _ExistingOnly = False,
+    half_for_gaps: Annotated[
+        bool,
+        typer.Option(
+            "--half-for-gaps",
+            help=(
+                "Give every other place to an article a row still short of T2 cites, on a "
+                "field a reader acts on; the rest stay oldest first. The nightly loop's "
+                "re-read."
+            ),
+        ),
+    ] = False,
     prompt_name: _Prompt = "extract-v1",
     browser: _Browser = False,
     dry_run: _DryRun = False,
@@ -602,6 +613,7 @@ def ingest_reread(
             limit=limit,
             readable_in=None if (no_cache or not cached_only) else article_cache("articles"),
             policy=policy_mod.load() if cached_only else None,
+            half_for_gaps=half_for_gaps,
         )
     if not url_list:
         console.print(f"[green]every extracted source is on {stamp}[/green] — nothing to re-read")

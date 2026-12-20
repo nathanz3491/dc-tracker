@@ -119,6 +119,10 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
   reread    first round only: re-reads, from the cache, up to `--reread` articles
             that a superseded extraction prompt last read, oldest vintage first, so
             a tightened gate reaches rows written before it. Existing rows only.
+            Since 2026-12-20 every other article is one a row still short of T2
+            cites, on a field a reader acts on (`--half-for-gaps`): the newer
+            prompt reads more, so those rows may fill too, and the other half keeps
+            the oldest corrections moving.
   recheck   first round only: the same cached re-read, of up to `--recheck` articles
             holding a value, milestone or party the gate refused before its last
             revision (`crawl.GATE_REVISED_AT`). A gate change does not move the

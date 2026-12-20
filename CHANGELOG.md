@@ -12,6 +12,15 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Half the nightly re-read now goes to articles behind rows still short of T2.** The
+  re-read of articles an older prompt read took them oldest first, whatever rows they
+  back. Every other place now goes to an article cited by a row missing a field a reader
+  acts on, so the newer prompt's wider reading can fill those rows too; the other half
+  stays oldest first, so the corrections the re-read exists for keep moving.
+  `ingest reread --half-for-gaps`; the nightly loop passes it. (`tracker/ingest/crawl.py`
+  — `stale_by_prompt`, `backing_gaps`, `gaps_first`; `tracker/cli/ingest.py`,
+  `tracker/night/steps.py`, `docs/data-quality.md`)
+
 - **Each search pass now runs once per test group of rows, and the morning report
   compares the groups.** Comparing whole nights could not tell whether a change to
   the night helped: what the search passes found swung by 80% of its mean from one

@@ -807,6 +807,15 @@ read would refuse: no cached copy, a publisher `seed/sources.toml` ignores, a pa
 in English. A refused URL is never re-stamped, so it stays the oldest; taken first and
 refused after, the same 24 of the nightly 60 were wasted every night from 2026-10-11.
 
+**Half the nightly re-read goes to rows still short of T2** (`--half-for-gaps`, since
+2026-12-20). Every other place goes to an article cited by a row missing a field a
+reader acts on (planned or built capacity, the online date, the date first announced,
+the city), the oldest of those first; the rest stay oldest first. The current prompt
+reads more than the ones before it, so re-reading those articles may fill the row as
+well as correct it. Not all of it: the re-read is there to correct what replaced
+prompts read, and ordering all of it by what it might fill would put the oldest
+corrections off for good.
+
 **A change to the gate needs its own re-read**, because it does not change the prompt
 and so moves no stamp. `tracker ingest recheck` takes the articles holding a value,
 milestone or party marked `quote_off_target` or `quote_unverified` before

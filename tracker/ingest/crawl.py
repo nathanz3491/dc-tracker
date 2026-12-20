@@ -25,7 +25,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -4444,6 +4444,7 @@ def stale_by_prompt(
     limit: int | None = None,
     readable_in: Path | None = None,
     policy: Any = None,
+    half_for_gaps: bool = False,
 ) -> list[str]:
     """Source URLs that were extracted by some prompt other than the current one.
 
@@ -4484,6 +4485,13 @@ def stale_by_prompt(
     in English — and a refused URL is never re-stamped, so it stayed the oldest. The
     same 24 of the nightly 60 were refused every night from 2026-10-11, 40% of the
     step spent on nothing.
+
+    **`half_for_gaps` gives every other place to an article a row short of T2 cites**
+    (`gaps_first`), the oldest of those first; the rest stay oldest first. The re-read
+    exists to correct what replaced prompts read, so all of it ordered by what it might
+    fill would put those corrections off for good; half of it, on articles behind rows
+    still missing a field a reader acts on, lets the newer prompt's wider reading fill
+    them too. The nightly loop's re-read runs this way since 2026-12-20.
     """
     from tracker.confidence import PLACEHOLDER_MARKER
     from tracker.models import Source
@@ -4500,12 +4508,65 @@ def stale_by_prompt(
         .group_by(Source.url)
         .order_by("oldest", Source.url)
     )
-    if readable_in is None and policy is None:
+    if readable_in is None and policy is None and not half_for_gaps:
         if limit:
             stmt = stmt.limit(limit)
         return [row[0] for row in session.execute(stmt)]
 
-    return _rereadable([row[0] for row in session.execute(stmt)], limit, readable_in, policy)
+    urls = [row[0] for row in session.execute(stmt)]
+    if half_for_gaps:
+        urls = gaps_first(urls, backing_gaps(session, urls))
+    return _rereadable(urls, limit, readable_in, policy)
+
+
+def backing_gaps(session: Session, urls: Sequence[str]) -> set[str]:
+    """The URLs among `urls` that a row cites while it is short of T2 on a field a
+    reader acts on (`gaps.t2_gaps`, `record.ACT_ON`)."""
+    from tracker.gaps import t2_gaps
+    from tracker.models import Source
+    from tracker.night.record import ACT_ON
+
+    acted_on = set(ACT_ON)
+    cited: dict[str, set[int]] = {}
+    wanted = list(dict.fromkeys(urls))
+    for i in range(0, len(wanted), 500):
+        found = session.execute(
+            select(Source.url, Source.project_id).where(Source.url.in_(wanted[i : i + 500]))
+        )
+        for url, project_id in found:
+            cited.setdefault(url, set()).add(project_id)
+    ids = sorted(set().union(*cited.values())) if cited else []
+    short: set[int] = set()
+    for i in range(0, len(ids), 500):
+        for project in session.scalars(select(Project).where(Project.id.in_(ids[i : i + 500]))):
+            if t2_gaps(project) & acted_on:
+                short.add(project.id)
+    return {url for url, cited_by in cited.items() if cited_by & short}
+
+
+def gaps_first(urls: Sequence[str], backing: set[str]) -> list[str]:
+    """`urls` with every other place, from the first, given to the oldest of those in
+    `backing` not yet taken, and the rest to the oldest of all: half for the rows short
+    of T2, half oldest first. When either runs out the other fills the rest, so the
+    list keeps every URL once and a limit cut anywhere keeps about half of each."""
+    behind = iter([url for url in urls if url in backing])
+    oldest = iter(urls)
+    taken: set[str] = set()
+
+    def untaken(source):
+        return next((url for url in source if url not in taken), None)
+
+    out: list[str] = []
+    gap_turn = True
+    while True:
+        url = untaken(behind) if gap_turn else untaken(oldest)
+        if url is None:
+            url = untaken(oldest) if gap_turn else untaken(behind)
+        if url is None:
+            return out
+        taken.add(url)
+        out.append(url)
+        gap_turn = not gap_turn
 
 
 def _rereadable(

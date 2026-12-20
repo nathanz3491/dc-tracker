@@ -532,7 +532,7 @@ ROUND_ONE = [
     ("tranches", "review", "--limit", "20"),
     ("enrich", "--select", "45", "--pipeline", "--budget", "180"),
     ("enrich", "--select", "75", "--t2", "--target", "0", "--budget", "300"),
-    ("ingest", "reread", "--cached-only", "--existing-only", "--limit", "180"),
+    ("ingest", "reread", "--cached-only", "--existing-only", "--half-for-gaps", "--limit", "180"),
     ("ingest", "recheck", "--cached-only", "--existing-only", "--limit", "180"),
     ("backfill", "derive"),
     ("clean", "--snapshot", "--since", "1"),

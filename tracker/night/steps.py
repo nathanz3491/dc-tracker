@@ -596,9 +596,8 @@ def commands(step: Step, c: Context) -> list[Command]:
             args += ("--skip-search",)
         return [Command(args)]
     if k == "reread":
-        return [
-            Command(("ingest", "reread", "--cached-only", "--existing-only", "--limit", str(n)))
-        ]
+        reread = ("ingest", "reread", "--cached-only", "--existing-only", "--half-for-gaps")
+        return [Command((*reread, "--limit", str(n)))]
     if k == "recheck":
         return [
             Command(("ingest", "recheck", "--cached-only", "--existing-only", "--limit", str(n)))
