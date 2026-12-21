@@ -384,6 +384,13 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **The morning analyst can now see what each step of a night cost.** Its look-up
+  commands run on a copy of the database in a folder of their own, and the two that
+  report step costs (`director steps`, `director prices`) read the night's records from
+  beside the database, so in that folder they found none: on the host they answered
+  "no steps recorded yet" and pointed at a command that writes. The sandbox now copies
+  the step records in with the database. Found running each allowed command on the host
+  after the v8.2.6 deploy; the others answered as they do outside.
 - **A model reply cut off part-way is now counted against the night's money.** The
   provider bills a reply it had begun, and the retry is billed again, but a streamed
   reply that broke off (a dropped connection, a silent stream, the reply's deadline)

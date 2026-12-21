@@ -15,7 +15,8 @@ kept:
   process's environment says, so an empty environment does not take them away.
 
 So a command never sees production. Each call runs on a copy of the database made
-for this sandbox (`db.vacuum_into`), in a child Python process whose working
+for this sandbox (`db.vacuum_into`), with a copy of the night's step records beside
+it for `director steps` and `director prices`, in a child Python process whose working
 directory is a fresh temporary directory, and which installs an audit hook before it
 imports anything of the tracker's. The hook refuses: any socket, starting a process,
 importing the libraries whose connections Python cannot see, writing or removing a
@@ -223,10 +224,18 @@ class Sandbox:
     def _ensure(self) -> tuple[Path, Path]:
         if self.directory is None or self.copy is None or not self.copy.is_file():
             from tracker.db import vacuum_into
+            from tracker.night import record
 
             self.directory = Path(tempfile.mkdtemp(prefix="tracker-sandbox-"))
             self.copy = self.directory / "tracker.db"
             vacuum_into(self.db, self.copy)
+            # `director steps` and `director prices` read `runs/` beside the database,
+            # which in here is beside the copy: without the records they answer "no
+            # steps recorded yet" and name a command that writes.
+            steps = self.db.parent / "runs" / record.FILENAME
+            if steps.is_file():
+                (self.directory / "runs").mkdir()
+                shutil.copyfile(steps, self.directory / "runs" / record.FILENAME)
         return self.directory, self.copy
 
     def refresh(self) -> None:

@@ -114,3 +114,23 @@ def test_a_listed_command_runs_on_a_copy_and_leaves_the_database_alone(tmp_path,
         box.close()
     assert _sum(db) == before
     assert box.directory is None
+
+
+def test_the_step_records_go_into_the_sandbox_beside_the_copy(tmp_path, migrated_copy):
+    """`director steps` reads `runs/` beside the database. On the host on 2026-12-21
+    it read the sandbox's empty one and told the model no step had ever been recorded."""
+    from tracker.night import record
+
+    db = migrated_copy(tmp_path / "data" / "tracker.db")
+    steps = db.parent / "runs" / record.FILENAME
+    step = record.StepRecord("20261221-180107", "fixed", 1, 0, "news", "fixed", 1350, "")
+    record.append(steps, step)
+    before = _sum(steps)
+    box = sandbox.Sandbox(db)
+    try:
+        out = box.run("director steps")
+        assert "20261221-180107: fixed, 1 step(s)" in out
+        assert box.directory is not None and (box.directory / "runs" / record.FILENAME).is_file()
+    finally:
+        box.close()
+    assert _sum(steps) == before

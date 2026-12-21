@@ -55,7 +55,8 @@ three changes](#its-three-changes) below.
 It may also run **read-only `tracker` commands** (`tracker`, one call at a time, inside
 its ten lookups): the free checks, the gap census, `answers why` and `answers try` and
 the views of a row, a company, a rule or a tranche set. Each runs in a sandbox
-(`tracker/night/sandbox.py`): on a copy of the database made for the review, in a child
+(`tracker/night/sandbox.py`): on a copy of the database made for the review, with a copy
+of the night's step records beside it for `director steps` and `prices`, in a child
 process that refuses the network, new processes, writes outside its own temporary
 directory, any database but its copy and the fetch libraries, and only from a fixed
 list, with writing flags such as `--apply` refused by name. A read-only connection flag
