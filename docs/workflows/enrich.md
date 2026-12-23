@@ -106,10 +106,11 @@ passed over exactly as above, so the same campuses do not come back every night.
 
 **`--fresh` makes a second pass the same night take new rows**, with `--select` or
 `--all`: a row with any field looked for today (UTC, the day `tracker.attempts` stamps
-on its lines) is passed over. A field gets two attempts, so without it a row the first
-pass asked about is still on the list, closest-first hands it to the second pass, and
-that pass searches the same pages for the same nothing — how enrich came to be 86% of
-the bill on the nights of 2026-09-24 to 09-29, and why it was cut to one round. Since
+on its lines), or answered today with nothing usable, is passed over. A field gets two
+attempts, so without it a row the first pass asked about is still on the list,
+closest-first hands it to the second pass, and that pass searches the same pages for the
+same nothing — how enrich came to be 86% of the bill on the nights of 2026-09-24 to
+09-29, and why it was cut to one round. Since
 2026-11-04 the overnight loop enriches in two rounds again, the second with `--fresh`
 on both the pipeline and the T2 pass: grouping the news watch's searches by company
 freed about 500 searches a night, and on 11-03 enrich left ¥29.63 and seven hours
@@ -386,9 +387,9 @@ the rows still out. The night's money is asked about before each row starts and 
 each project of the
 harvest (`spend.ceiling_reached`, `TRACKER_SPEND_CEILING_CNY`); once it is spent the
 command starts nothing more, keeps what it did, and prints `spend ceiling reached`. A
-failed run is rolled back and asked again next round — it is not held for the night
+failed call is rolled back and asked again next round — it is not held for the night
 the way the other passes' failures are, because the decline store has no kind for this
-pass.
+pass. An answer that could not be used is (below).
 It is the expensive rung — roughly 77,000 tokens a row against a few hundred for a
 query template — so it is pointed only at the residue the templates could not
 reach. Rows with nothing left to fill return before making a call. Refusals are
@@ -461,14 +462,21 @@ below, and none costs another its record:
 | Quoted a value, and the field took it | the citation and the value | not needed |
 | Quoted an investment figure | the citation, as evidence, or only the row's notes (the table above) | yes |
 | Reported nothing for it | nothing | yes |
-| Gave only facts that failed the evidence gate: a sentence not in the article, a page it never read | nothing | no — a bad quote does not show that nobody published the figure |
+| Gave only facts that failed the evidence gate: a sentence not in the article, a page it never read | a dated line in the notes | no — a bad quote does not show that nobody published the figure. Asked again, another night |
 
 A run in which nothing passed the gate prints "unusable" and is rolled back whole, like
-one whose call failed; both are asked again. Until 2026-12-23 so was a run that had found
-only an investment figure. The evidence and the look went with it, and the row came back
-at full price: 72 of the 618 runs that answered from 12-18 to 12-22, one $11 million
-figure eight times over, and 14 rows below T2 for nothing else. The second pass of a
-night picked the same rows up again too, because `--fresh` goes by the looks on record.
+one whose call failed. Until 2026-12-23 so was a run that had found only an investment
+figure. The evidence and the look went with it, and the row came back at full price: 72 of
+the 618 runs that answered from 12-18 to 12-22, one $11 million figure eight times over,
+and 14 rows below T2 for nothing else.
+
+**An answer that could not be used is not asked for again the same night**
+(`attempts.note_unusable`, `attempts.resting`). It left no record at all, so the night's
+next pass took the row up again: 22 times in those five nights, 14 of them to fail the same
+way, 5 to come back with nothing, 1 with an investment figure and 2 to fill the field. Now
+every field an unusable run was asked rests until the next day (UTC), as does a misquoted
+field of a run that was otherwise good. It still counts toward nothing: the field is asked
+the next night, and only two real looks settle it.
 
 **The sentence has to state the value, as it does on the crawl path.** Until
 2026-12-04 this pass checked only that the quote was *published* — `agent.verbatim`
@@ -516,8 +524,10 @@ of steps threw away everything the run had spent, and on 2026-09-29 this pass en
 "reached 12 steps without deciding" twelve times and found one fact all night. A
 "nothing found" answer is an attempt `tracker.attempts` records; running out is not.
 Nor is a run whose searches the night's search cap refused (`agent.SEARCH_REFUSED`,
-`TRACKER_SEARCH_CAP`): it never looked, so its "nothing" is an error, and a field it
-was refused is not retired as unpublished.
+`TRACKER_SEARCH_CAP`): it never looked, so its "nothing" is an error and records nothing,
+and one that found only an investment figure records a look for that field alone. A run
+that did store something is the exception: its other fields count as looked for, refused
+searches or not, because nothing says which field each search was for.
 
 **Under `--t2` a row is asked only about the gaps that hold it below T2.** It was
 chosen for those, and asking about every empty field as well is how a self-built Meta
@@ -614,7 +624,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
 | Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
-| Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
+| Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`, `resting`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |
@@ -624,7 +634,7 @@ Touching any of these means the poster is in scope. Re-render with
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |
-| Not asking twice | `tracker/attempts.py` — `exhausted`, `published_since`, `record`, `evidence_count` |
+| Not asking twice | `tracker/attempts.py` — `exhausted`, `published_since`, `record`, `evidence_count`, `note_unusable`, `unusable_since`, `resting` |
 | Parties and the megawatt basis | inherited: the harvesters run the crawl reader, so a citation from this command carries both. The agent pass builds its own citation and derives the basis, whether a figure is one building's, and how precisely a date was stated, itself (`gapfill._fact_axes`, `normalize.precision_in_quote`) — but unlike the crawl reader it does not move a month, quarter or half written as 1 January to its first day (`normalize.period_named_in_quote`); such a date reads as its year until `backfill precision` moves it; its parties come from `parties._inferred_parties`, which reads any citation's own claims |
 | Scoring and reporting | `tracker/ingest/enrich.py` — `report_score`, `EnrichReport` (`remeasure`, `harvested`, `agent_gained`), `BatchReport` (`agent_filled`); `tracker/cli/enrich.py` — `_render_enrich`, `_render_batch` |
 | The outcome log | `tracker/night/outcomes.py` — `chosen`, `asked`, `company_type`, `company_type_of`, `outcome_lines` (`picks`), `append`, `directory`, `night_of`; `tracker/cli/enrich.py` — `_chosen`, `_record_outcomes`; `tracker/night/record.py` — `ACT_ON` |

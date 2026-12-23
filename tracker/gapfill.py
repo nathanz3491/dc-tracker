@@ -110,7 +110,7 @@ class Filled:
     missed: tuple[str, ...] = ()
     #: Fields it says it found and could not show: every fact it gave for them failed the
     #: gate. Neither filled nor missed — a bad quote is no evidence that nobody published
-    #: the figure — so they are asked about again.
+    #: the figure — so they are asked about again, another night.
     unproven: tuple[str, ...] = ()
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -742,14 +742,26 @@ def fill_rows(
     note for the fields it looked for and did not find, which is the whole saving
     and must not be rolled back. A run that errored or answered unusably is rolled
     back: it says something about the call, not about whether anybody published the
-    figure. It is not held back for the night the way the other passes' failures
-    are — `model_decline` has no kind for this pass, and adding one is a migration —
-    so the next round asks it again.
+    figure. One that errored is not held back for the night the way the other passes'
+    failures are — `model_decline` has no kind for this pass, and adding one is a
+    migration — so the next round asks it again.
+
+    **An answer that could not be used is not asked for again the same night.** Nor is a
+    field whose every fact failed the quote check in an answer that was otherwise good.
+    The night's next pass met the same pages: of 22 such repeats from 2026-12-18 to 12-22,
+    14 failed the same way, 5 came back with nothing, 1 with a figure it may not set, and 2
+    filled the field. It counts toward no cap (`attempts.note_unusable`), so it is asked the
+    next night.
 
     **A run whose only find is a figure it may not set is an answer** (verdict "kept").
     From 2026-12-18 to 12-22 it counted as unusable, so its evidence and its look were
     rolled back with it and the row came back at full price: 72 of 618 answered runs,
     one row eight times, and 14 rows below T2 for nothing else.
+
+    **When the night's cap refused a run's searches**, a run that stored nothing records
+    only the figure it found, if it found one. A run that did store a field counts its
+    other fields as looked for all the same: which of them the refused searches were for,
+    nothing says.
 
     `token_budget` stops the pass between rows, never mid-row: aborting a run in
     flight would spend the tokens and store nothing. With several workers a wave
@@ -770,7 +782,7 @@ def fill_rows(
             from tracker.ingest.enrich import t2_gaps
 
             empty &= t2_gaps(project)
-        return sorted(empty - attempts_mod.exhausted(project, max_attempts=max_attempts))
+        return sorted(empty - attempts_mod.resting(project, max_attempts=max_attempts))
 
     def prepare(project_id: int) -> Any:
         project = session.get(Project, project_id)
@@ -804,8 +816,13 @@ def fill_rows(
         if out.verdict in {"filled", "kept", "nothing"}:
             if out.missed or unlanded:
                 attempts_mod.record(project, [*out.missed, *unlanded])
+            attempts_mod.note_unusable(project, out.unproven)
         else:
             session.rollback()
+            if out.verdict == "unusable":
+                # Everything the run was asked, not only what it misquoted: the rest it
+                # looked for too, and the answer came to nothing for all of it.
+                attempts_mod.note_unusable(project, asked.wanted)
         return judged.Done(row)
 
     def failed(project_id: int, error: BaseException) -> Row:

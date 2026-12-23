@@ -864,10 +864,11 @@ def run(
                 )
             )
         if not skip_search:
-            # Fields not worth a query: ones this run was not asked about, and ones
+            # Fields not worth a query: ones this run was not asked about, ones
             # already looked for without success on a row that has gained no
-            # citation since. Recomputed each round because a round can add one.
-            skip_fields = set(attempts.exhausted(project, max_attempts=max_attempts))
+            # citation since, and ones answered today with nothing usable.
+            # Recomputed each round because a round can add a citation.
+            skip_fields = attempts.resting(project, max_attempts=max_attempts)
             if want_fields is not None:
                 skip_fields |= {s.field for s in gaps if s.field not in want_fields}
             current.harvests.append(
@@ -1217,7 +1218,8 @@ def pursuable(
     `fields` narrows the question (the T2 gaps, say); by default it is every gap.
     Empty means there is nothing left worth a harvest or an agent call until the row
     gains a citation published since the last search, which is what reopens a field
-    `tracker.attempts` retired.
+    `tracker.attempts` retired, or until tomorrow for one answered today with nothing
+    usable (`attempts.resting`).
     """
     from tracker import attempts
     from tracker.gapfill import FILLABLE_FIELDS
@@ -1226,9 +1228,7 @@ def pursuable(
         return set()
     gaps = {s.field for s in for_project(project) if s.is_gap} if fields is None else fields
     open_ = gaps & FILLABLE_FIELDS
-    if max_attempts > 0:
-        open_ -= attempts.exhausted(project, max_attempts=max_attempts)
-    return open_
+    return open_ - attempts.resting(project, max_attempts=max_attempts)
 
 
 def run_many(

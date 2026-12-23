@@ -310,7 +310,7 @@ class Canvas:
 
 
 def enrich() -> Canvas:
-    c = Canvas(1500, 1056)
+    c = Canvas(1500, 1084)
     c.title(
         "tracker enrich — every method at one row, cheapest first",
         "Six harvesters in cost order. A round that fills nothing ends the run, and the two "
@@ -443,8 +443,8 @@ def enrich() -> Canvas:
     # The three rails that decide what it is NOT asked. Every one of them saves by
     # not making a call, which is the only saving worth the name at this price.
     c.box(
-        802, 826, 208, 166, "and what it is not asked",
-        ["rows the budget never harvested", "fields already looked for twice", "without success, until an article", "published since reopens them", "--token-budget stops BETWEEN rows", "eight reads, four searches a row;", "told to answer two turns early;", "--t2: only the gaps T2 counts;", "--pipeline: only date and MW;", "a struck fact counts as tried"],
+        802, 826, 208, 194, "and what it is not asked",
+        ["rows the budget never harvested", "fields already looked for twice", "without success, until an article", "published since reopens them", "one answered with no usable quote,", "until the next night", "--token-budget stops BETWEEN rows", "eight reads, four searches a row;", "told to answer two turns early;", "--t2: only the gaps T2 counts;", "--pipeline: only date and MW;", "a struck fact counts as tried"],
         role="red", title_size=11.5, sub_size=9,
     )
     c.arrow([agent.bottom(), (agent.cx, 826)], colour=RED)

@@ -13,7 +13,9 @@ where an assigned column is not) and `test_a_value_without_a_real_quote_is_refus
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+from unittest import mock
 
 import pytest
 
@@ -229,11 +231,15 @@ _CAPACITY = {
 }
 
 
-def _night(session, project, model, *fields: str) -> gapfill.Row:
-    """One night's pass over the one row, asked about `fields` until asked twice."""
-    got = gapfill.fill_rows(
-        session, [project.id], extractor=model, only_fields=fields, max_attempts=2
-    )
+def _night(session, project, model, *fields: str, same: bool = False) -> gapfill.Row:
+    """One night's pass over the one row, asked about `fields` until asked twice. Each call
+    is a night after the last, or with `same` the next pass of that same night."""
+    nights = session.info["nights"] = session.info.get("nights", 0) + (not same)
+    now = utcnow() + dt.timedelta(days=nights)
+    with mock.patch("tracker.models.utcnow", lambda: now):
+        got = gapfill.fill_rows(
+            session, [project.id], extractor=model, only_fields=fields, max_attempts=2
+        )
     session.refresh(project)
     return got.results[0]
 
@@ -344,6 +350,29 @@ def test_a_fact_refused_beside_the_find_costs_nothing_and_is_asked_again(session
     assert _night(session, thin, model, *fields).asked == ("mw_planned",)
 
 
+def test_a_fact_refused_beside_a_stored_one_is_no_look_and_is_asked_again(session, thin, cached):
+    """The run that did fill something is the one that used to count the rest as looked for."""
+    invented = {
+        "field": "expected_online",
+        "value": "2028-01-01",
+        "url": _URL,
+        "quote": "the campus is due to come online at the start of 2028",
+    }
+    fields = ("customer", "expected_online", "mw_planned")
+    out = _night(session, thin, _Model(_CAPACITY, invented), *fields)
+
+    assert (out.filled.verdict, out.landed) == ("filled", ("mw_planned",))
+    assert out.filled.unproven == ("expected_online",) and out.unlanded == ()
+    # Asked for and not reported is a look; misquoted is not.
+    assert _looks(thin) == {"customer": 1}
+
+    # Not in the night's next pass, which would meet the same page; the next night.
+    later = _night(session, thin, _Model(tool="nothing_found"), *fields, same=True)
+    assert later.asked == ("customer",)
+    assert _night(session, thin, _Model(invented), *fields).asked == ("expected_online",)
+    assert _looks(thin) == {"customer": 2}
+
+
 def test_a_find_quoted_wrongly_once_and_rightly_once_is_a_find(session, thin, cached):
     """5 of the 6 mixed runs of 2026-12-18 to 12-22 were this shape."""
     misquoted = {**_COST, "quote": "a $2.5 billion investment, the county executive confirmed"}
@@ -353,13 +382,38 @@ def test_a_find_quoted_wrongly_once_and_rightly_once_is_a_find(session, thin, ca
         assert len(out.kept) == len(out.refused) == 1
 
 
-def test_a_run_whose_every_fact_failed_leaves_nothing_behind(session, thin, cached):
-    """As it always has: nothing stored, nothing counted, asked again the next night."""
-    notes = thin.notes
-    out = _night(session, thin, _Model({**_COST, "value": 9000000000}), "investment_usd")
+def test_a_run_whose_every_fact_failed_is_asked_again_another_night(session, thin, cached):
+    """Nothing stored and nothing counted: a bad quote does not show that nobody published
+    the figure. But the night's next pass asked the same row again, 22 times in five
+    nights, 14 of them to fail the same way. It rests until the next night."""
+    from tracker import attempts
+    from tracker.gaps import t2_gaps
+    from tracker.ingest import enrich
 
-    assert out.filled.verdict == "unusable"
-    assert (_looks(thin), thin.notes, len(thin.sources)) == ({}, notes, 1)
+    model = _Model({**_COST, "value": 9000000000})
+    fields = ("expected_online", "investment_usd")
+    for night in (1, 2, 3):
+        out = _night(session, thin, model, *fields)
+        assert (out.asked, out.filled.verdict) == (fields, "unusable")
+        again = _night(session, thin, model, *fields, same=True)
+        assert (again.asked, again.filled, model.answers) == ((), None, night)
+    assert (_looks(thin), len(thin.sources)) == ({}, 1)
+    assert "investment_usd" in t2_gaps(thin), "it counts toward nothing"
+    assert sum("gave no usable answer" in line for line in thin.notes.splitlines()) == 2
+
+    # The row is not chosen either, neither for that field nor by a pass of rows not asked.
+    tonight = utcnow() + dt.timedelta(days=session.info["nights"])
+    with mock.patch("tracker.models.utcnow", lambda: tonight):
+        assert not enrich.pursuable(thin, max_attempts=2, fields={"investment_usd"})
+        assert "investment_usd" in enrich.pursuable(thin, max_attempts=0), "0 asks every time"
+        assert thin.id in enrich.select_projects(session, 5, toward_t2=True), "its other gaps"
+    assert attempts.asked_since(thin, tonight.date())
+    assert not attempts.asked_since(thin, tonight.date() + dt.timedelta(days=1))
+
+    # A real look, once there is one, is counted from one.
+    _night(session, thin, _Model(tool="nothing_found"), "investment_usd")
+    assert _looks(thin) == {"investment_usd": 1}
+    assert "gave no usable answer for `investment_usd`" not in thin.notes
 
 
 def test_a_provider_error_is_not_a_look(session, thin, cached):

@@ -1701,6 +1701,29 @@ def test_search_skips_a_field_already_looked_for(session):
     assert not any("anchor customer" in q for q in narrowed), "customer still queried"
 
 
+def test_a_field_answered_today_with_nothing_usable_is_not_searched_for_again_today(session):
+    """The harvest runs before the agent, so without this the row's next pass of the night
+    would pay for the same queries and their articles, and then ask the agent nothing."""
+    from unittest import mock
+
+    from tracker import attempts
+
+    project = add_project(session, mw_built=None, phase="operational")
+    attempts.note_unusable(project, ["mw_built"])
+    session.commit()
+
+    def queries() -> list[str]:
+        provider = FakeSearch([])
+        kwargs = {"skip_archive": True, "skip_settle": True, "max_attempts": 2}
+        enrich.run(session, project.id, search_provider=provider, extractor=EmptyLLM(), **kwargs)
+        return provider.queries
+
+    assert not any("energized operational" in q for q in queries())
+    tomorrow = utcnow() + dt.timedelta(days=1)
+    with mock.patch("tracker.models.utcnow", lambda: tomorrow):
+        assert any("energized operational" in q for q in queries())
+
+
 # --- what a night no longer pays for ------------------------------------------------
 
 

@@ -881,7 +881,8 @@ def _gapfill_batch(
     if tally["asked_nothing"]:
         console.print(
             f"  [dim]{tally['asked_nothing']} row(s) asked nothing — every field either "
-            f"filled or already looked for {max_attempts}x without success[/dim]"
+            f"filled, already looked for {max_attempts}x without success, or answered today "
+            "with nothing usable[/dim]"
         )
     if got.stopped:
         console.print(

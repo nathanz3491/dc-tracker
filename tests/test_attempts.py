@@ -51,6 +51,35 @@ def test_a_field_is_not_exhausted_until_the_cap_is_reached(session):
     assert attempts.exhausted(project, max_attempts=2) == {"mw_built"}
 
 
+def test_an_answer_nothing_could_be_used_of_rests_the_field_until_the_next_day(session):
+    """Not an attempt: a bad quote does not show that nobody published the figure. So the
+    count of looks stays as it was, T2 goes on asking for the field, and only the rest of
+    that day passes it over."""
+    from tracker.gaps import t2_gaps
+
+    project = _project(session, phase="construction")
+    attempts.record(project, ["mw_planned"])
+    attempts.note_unusable(project, ["mw_planned", "investment_usd"])
+    attempts.note_unusable(project, ["mw_planned"])
+
+    today = utcnow().date()
+    tomorrow = today + dt.timedelta(days=1)
+    assert attempts.resting(project) == {"mw_planned", "investment_usd"}
+    assert attempts.unusable_since(project, tomorrow) == set()
+    assert attempts.asked_since(project, today) and not attempts.asked_since(project, tomorrow)
+    assert attempts.resting(project, max_attempts=0) == set(), "0 asks every time"
+
+    assert {f: a.attempts for f, a in attempts.attempts(project).items()} == {"mw_planned": 1}
+    assert attempts.exhausted(project) == set()
+    assert {"mw_planned", "investment_usd"} <= t2_gaps(project)
+    assert len(project.notes.splitlines()) == 3, "one line a field, beside its attempt line"
+
+    # The second look is the second, and takes the line with it.
+    attempts.record(project, ["mw_planned"])
+    assert attempts.exhausted(project) == {"mw_planned"}
+    assert attempts.unusable_since(project, today) == {"investment_usd"}
+
+
 def test_attempts_accumulate_on_one_line_per_field(session):
     """Three askings leave one line saying "attempt 3", not three lines to count."""
     project = _project(session)
