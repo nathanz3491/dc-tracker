@@ -364,6 +364,7 @@ def ask_model(
         complete_json,
         parse_json_object,
         ran_out_of_room,
+        spend_about,
     )
     from tracker.prompts import load_prompt
 
@@ -373,7 +374,10 @@ def ask_model(
         "evidence": evidence_block(a, b, pair),
     }
     try:
-        reply = complete_json(extractor, system=prompt.system, user=prompt.render_user(**context))
+        with spend_about(projects=[a.id, b.id]):
+            reply = complete_json(
+                extractor, system=prompt.system, user=prompt.render_user(**context)
+            )
     except LLMError as exc:
         log.warning("duplicates resolve failed for #%s/#%s: %s", a.id, b.id, exc)
         return Judgement("unclear", 0.0, "", outcome="rejected", note=f"call failed: {exc}")

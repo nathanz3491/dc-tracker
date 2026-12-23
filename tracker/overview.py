@@ -239,15 +239,16 @@ def write(project: Project, *, extractor, prompt_name: str = "overview-v3") -> O
     sentence apologising for itself is clutter in a drawer that already has a lot
     to say.
     """
-    from tracker.llm import LLMError
+    from tracker.llm import LLMError, spend_about
     from tracker.prompts import load_prompt
 
     prompt = load_prompt(prompt_name)
     try:
-        reply = extractor.complete(
-            system=prompt.system,
-            user=prompt.render_user(**build_context(project)),
-        )
+        with spend_about(projects=[project.id]):
+            reply = extractor.complete(
+                system=prompt.system,
+                user=prompt.render_user(**build_context(project)),
+            )
     except LLMError as exc:
         log.warning("could not write an overview for project %s: %s", project.id, exc)
         return None

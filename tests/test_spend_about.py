@@ -195,6 +195,19 @@ def test_a_judged_question_names_its_campus_and_a_pair_both(session):
     assert model.about[:2] == ["#7", "#12#34"] and sorted(model.about[2:]) == ["#1", "#2", "#3"]
 
 
+def test_the_calls_that_go_past_the_shared_runner_name_theirs(session):
+    """A pair put to the model in one call, as `duplicates resolve --no-agent` and `--ask`
+    do, and the console's briefing of a campus."""
+    from tests.test_dupresolve import _tranche_pair
+    from tracker import dupresolve, overview
+
+    model = Noting()
+    a, b, pair = _tranche_pair(session)
+    dupresolve.resolve_one(session, pair, extractor=model)
+    overview.write(a, extractor=model)
+    assert model.about == [f"#{a.id}#{b.id}", f"#{a.id}"]
+
+
 def test_a_page_read_for_its_rules_is_named_though_it_is_about_no_campus(session):
     from tests.test_conditions import _page as saved_page
     from tracker import conditions
@@ -306,13 +319,12 @@ def test_every_model_call_about_a_page_or_a_campus_is_named():
         "prospect.py:propose_campuses",
     }
     #: Asked from inside a block that names the campus: `judged.run`, `logic.review`, the
-    #: identity check; and the console's briefings, which are streamed and not recorded.
+    #: identity check; and the console's streamed briefings, which leave no line at all.
     named_outside = {
         "agent.py:run",
         "audit.py:ask_context",
         "conflicts.py:_challenge",
         "conflicts.py:solve",
-        "dupresolve.py:ask_model",
         "gatekeeper.py:_warm_verdict",
         "logic.py:audit_evidence",
         "logic.py:decide",
@@ -320,7 +332,6 @@ def test_every_model_call_about_a_page_or_a_campus_is_named():
         "nesting.py:ask",
         "overview.py:stream",
         "overview.py:stream_position",
-        "overview.py:write",
         "riskcheck.py:ask",
     }
     asks = {"complete", "converse", "stream", "complete_json"}
