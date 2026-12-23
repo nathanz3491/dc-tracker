@@ -58,7 +58,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 import httpx
 
@@ -695,14 +695,67 @@ def _command() -> str:
     return " ".join(words) or "-"
 
 
-def record_spend(settings: Settings, data: dict[str, Any], model: str) -> None:
+def reasoning_off(body: dict[str, Any]) -> bool:
+    """Whether a request switched the model's reasoning off."""
+    return (body.get("thinking") or {}).get("type") == "disabled"
+
+
+#: A reply this many tokens longer than its own text accounts for has reasoned, even
+#: when the provider returns none of the reasoning. Well above what counting tokens by
+#: characters gets wrong on a long JSON answer (`estimated_usage` overstates by a third).
+UNSEEN_REASONING_TOKENS: Final = 400
+
+
+def reasoned(body: dict[str, Any], data: dict[str, Any]) -> bool:
+    """Whether a reply holds reasoning, returned or only billed for."""
+    message = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+    if message.get("reasoning_content") or message.get("reasoning"):
+        return True
+    if _THINK_OPEN in str(message.get("content") or "")[:200].lower():
+        return True
+    usage = data.get("usage") or {}
+    if (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"):
+        return True
+    said = estimated_usage(body, data)["completion_tokens"]
+    return int(usage.get("completion_tokens") or 0) > said + UNSEEN_REASONING_TOKENS
+
+
+#: Set once this process has said that a provider reasoned when told not to.
+_IGNORED_SWITCH = threading.Event()
+
+
+def _switch(settings: Settings, body: dict[str, Any], data: dict[str, Any]) -> str:
+    """What the ledger says of the reasoning switch: `off`, `ignored`, or "" when the
+    request asked for reasoning. Says so in the log the first time it is ignored.
+
+    Five of the first seven nights on OpenKodo reasoned through every article the news
+    read and the re-read had asked it to read without: ¥4 and 26 minutes a night, seen
+    only when somebody compared the lengths of replies a week later.
+    """
+    if not reasoning_off(body):
+        return ""
+    if not reasoned(body, data):
+        return "off"
+    if not _IGNORED_SWITCH.is_set():
+        _IGNORED_SWITCH.set()
+        log.warning(
+            "%s reasoned through a reply that was asked for without reasoning; it is billed, "
+            "and the morning report counts how many",
+            settings.plan_name(),
+        )
+    return "ignored"
+
+
+def record_spend(settings: Settings, data: dict[str, Any], model: str, *, switch: str = "") -> None:
     """Append one paid call's token counts to :data:`Settings.spend_ledger`.
 
     Tab-separated: UTC time, pid, command, model, prompt tokens, completion tokens,
     cached prompt tokens, uncached prompt tokens, stage (see :func:`spend_stage`;
-    `-` when none was set). Unknown counts are written as 0 — the ledger is read by
-    `awk` in a shell script, and an empty field is one more thing for it to get
-    wrong. `tracker.spend` turns the same lines into money.
+    `-` when none was set), and for a call sent with reasoning switched off, whether
+    it was (`off`) or came back reasoned all the same (`ignored`). Unknown counts are
+    written as 0 — the ledger is read by `awk` in a shell script, and an empty field
+    is one more thing for it to get wrong. `tracker.spend` turns the same lines into
+    money.
 
     **A failure to write is logged, never raised.** The call has already been paid
     for and its answer is in hand; losing the answer because a log file could not be
@@ -723,6 +776,7 @@ def record_spend(settings: Settings, data: dict[str, Any], model: str) -> None:
         hit or 0,
         miss or 0,
         _STAGE[0] or "-",
+        *((switch,) if switch else ()),
     )
     line = "\t".join(str(value) for value in fields) + "\n"
     try:
@@ -1299,6 +1353,10 @@ class DeepSeekExtractor:
             url = self.settings.plan_base_url() + "/chat/completions"
             key = self.settings.plan_key()
             payload = {**payload, "model": self.settings.plan_model()}
+            if reasoning_off(payload):
+                # Both plans document `reasoning_effort: none` beside DeepSeek's own
+                # switch, and some of OpenKodo's servers have ignored the switch alone.
+                payload["reasoning_effort"] = "none"
             extra = {"User-Agent": f"dc-tracker/{__version__}"}
             if self.settings.plan_provider == "opencode":
                 extra["x-opencode-session"] = _RESERVE_SESSION
@@ -1679,7 +1737,9 @@ class DeepSeekExtractor:
                     raise self._refused(response)
                 _OUTAGE.answered()
                 data = streamed if streamed is not None else response.json()
-                record_spend(self.settings, data, body["model"])
+                record_spend(
+                    self.settings, data, body["model"], switch=_switch(self.settings, body, data)
+                )
                 return data
             if attempt < attempts:
                 time.sleep(_backoff(attempt, settings=self.settings))

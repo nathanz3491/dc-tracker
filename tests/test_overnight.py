@@ -863,6 +863,25 @@ def test_the_morning_report_prices_the_night_from_its_ledger(tmp_path):
     assert "] what the night changed\n" in run.text
 
 
+def test_the_report_says_when_the_provider_reasoned_unasked():
+    """¥4 a night went on it for a week before anybody compared the replies' lengths."""
+    from tracker import spend
+
+    line = "2026-12-17T12:00:00Z\t1\tingest queue\tdeepseek-flash\t0\t{}\t0\t0\t-{}\n"
+    calls = [
+        call
+        for text in (
+            line.format(6, "\toff"),
+            line.format(1_000_000, "\tignored"),
+            line.format(3_000, ""),
+        )
+        if (call := spend.parse(text)) is not None
+    ]
+    (said,) = [x for x in spend.report(calls) if "NOBODY ASKED FOR" in x]
+    assert "1 of 2 call(s)" in said and "¥4.26" in said
+    assert not [x for x in spend.report(calls[:1]) if "NOBODY" in x]
+
+
 def test_with_no_snapshot_file_the_report_says_so(tmp_path):
     run = make(
         tmp_path, ["--rounds", "1", "--discover", "0"], snapshot=lambda: tmp_path / "gone.db"
@@ -1459,10 +1478,13 @@ def test_a_paid_call_appends_one_ledger_line(keyed, monkeypatch):
 
     lines = keyed.spend_ledger.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
-    _when, _pid, command, model, prompt, completion, hit, miss, stage = lines[0].split("\t")
+    _when, _pid, command, model, prompt, completion, hit, miss, stage, *switch = lines[0].split(
+        "\t"
+    )
     assert (command, model) == ("risks confirm", "deepseek-flash")
     assert (prompt, completion, hit, miss) == ("1200", "80", "1000", "200")
     assert stage == "-"
+    assert switch == ["off"], "asked for without reasoning, and none came back"
 
 
 @respx.mock

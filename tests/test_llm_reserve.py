@@ -10,7 +10,8 @@ old `reserve_when=empty` rule, which conftest sets; then the default since
 * with no reserve configured, a 402 fails as before, and says what to do;
 * the two never bounce: a 402 from the reserve itself is an error, not a switch back;
 * once switched, the process stays switched, so it does not pay a refusal per call;
-* the request is DeepSeek's own, with only the address, key and model name changed.
+* the request is DeepSeek's own, with only the address, key and model name changed --
+  and, with reasoning switched off, the plans' own word for it added.
 """
 
 from __future__ import annotations
@@ -74,6 +75,56 @@ def test_an_empty_balance_moves_the_same_request_to_the_reserve(settings):
     }, "only the model's name changes; the thinking settings travel with it"
     assert reserve.calls[0].request.headers["Authorization"] == "Bearer reserve-test-key"
     assert extractor.provider == "opencode-go (reserve)"
+
+
+def test_reasoning_switched_off_is_said_both_ways_to_the_reserve_only(settings):
+    """Some of a plan's servers have ignored DeepSeek's switch; both plans document
+    `reasoning_effort: none` beside it. DeepSeek's own API is sent what it documents."""
+    from tracker import llm
+
+    with respx.mock:
+        first = respx.post(DEEPSEEK).respond(402, json=EMPTY)
+        reserve = respx.post(RESERVE).respond(200, json=_reply("deepseek-v4.1-flash"))
+        llm.DeepSeekExtractor(settings).complete(system="s", user="u")
+        llm.DeepSeekExtractor(settings, effort="high").complete(system="s", user="u")
+    quiet, thinking = (json.loads(call.request.content) for call in reserve.calls)
+    assert quiet["thinking"] == {"type": "disabled"} and quiet["reasoning_effort"] == "none"
+    assert thinking["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in json.loads(first.calls[0].request.content)
+
+
+@pytest.mark.parametrize(
+    ("message", "tokens", "said"),
+    [
+        ({"content": "{}"}, 2, "off"),
+        ({"content": "{}", "reasoning_content": "Let me see"}, 40, "ignored"),
+        ({"content": "<think>\nLet me see"}, 40, "ignored"),
+        ({"content": "{}"}, 3_000, "ignored"),
+        ({"content": "x" * 6_000}, 1_500, "off"),
+    ],
+    ids=["none", "returned", "in the text", "billed, not returned", "a long answer"],
+)
+def test_the_ledger_says_whether_reasoning_stayed_off(settings, caplog, message, tokens, said):
+    from tracker import llm
+
+    llm._IGNORED_SWITCH.clear()
+    body = {**_reply("deepseek-v4.1-flash"), "usage": {"completion_tokens": tokens}}
+    body["choices"] = [{"message": message, "finish_reason": "stop"}]
+    with respx.mock:
+        respx.post(DEEPSEEK).respond(402, json=EMPTY)
+        respx.post(RESERVE).respond(200, json=body)
+        llm.DeepSeekExtractor(settings)._post(
+            {"model": "m", "messages": [], "thinking": {"type": "disabled"}}
+        )
+        llm.DeepSeekExtractor(settings)._post(
+            {"model": "m", "messages": [], "thinking": {"type": "enabled"}}
+        )
+    off, on = settings.spend_ledger.read_text(encoding="utf-8").splitlines()
+    assert off.split("\t")[9] == said
+    assert len(on.split("\t")) == 9, "a call that asked for reasoning says nothing"
+    warned = [r for r in caplog.records if "asked for without reasoning" in r.getMessage()]
+    assert len(warned) == (said == "ignored")
+    llm._IGNORED_SWITCH.clear()
 
 
 def test_the_reserve_is_told_the_session_and_who_is_asking(settings):

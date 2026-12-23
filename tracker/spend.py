@@ -509,6 +509,10 @@ class Call:
     #: Which part of a command made the call — `extract`, `settle`, `agent` — or ""
     #: on a line written before the ledger carried one.
     stage: str = ""
+    #: For a call sent with reasoning switched off: `off` when the reply had none,
+    #: `ignored` when the provider reasoned, and billed it, all the same. "" for a call
+    #: that asked for reasoning, and for every line before 2026-12-23.
+    switch: str = ""
 
     @property
     def tokens(self) -> int:
@@ -554,6 +558,7 @@ def parse(line: str) -> Call | None:
         cache_hit=_int(parts[6]),
         cache_miss=_int(parts[7]),
         stage=parts[8] if len(parts) > 8 and parts[8] != "-" else "",
+        switch=parts[9] if len(parts) > 9 else "",
     )
 
 
@@ -658,6 +663,14 @@ def report(calls: Sequence[Call]) -> list[str]:
         lines.append(
             f"    {row.phase:24} {row.calls:6d} call(s)  ~{row.tokens:,} tokens  "
             f"¥{row.cny:.2f}  {cache}"
+        )
+    ignored = [c for c in calls if c.switch == "ignored"]
+    if ignored:
+        off = sum(1 for c in calls if c.switch)
+        lines.append(
+            f"    REASONING NOBODY ASKED FOR: {len(ignored)} of {off} call(s) sent with "
+            f"reasoning off came back reasoned, ¥{total(ignored):.2f} in all — the provider "
+            "ignored the switch"
         )
     peak = [c for c in calls if c.when is not None and is_peak(c.when)]
     if peak:

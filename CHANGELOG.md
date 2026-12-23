@@ -384,6 +384,17 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **Reasoning nobody asked for is switched off both ways, and counted when it comes
+  back all the same.** The news read, the re-read, the recheck and the headline screen ask
+  the model not to reason. On most nights since the move to OpenKodo (12-16) it reasoned
+  through them anyway, billed as reply: about ¥4 and 26 minutes a night, seen only when
+  the replies' lengths were compared a week later. The provider answers from more than
+  one set of servers and some ignored DeepSeek's switch (`thinking: disabled`); tried on
+  12-23 at 22:15 it was honoured again. A request without reasoning now also says it the
+  way both plans document (`reasoning_effort: none`), and a reply that reasoned all the
+  same is marked in the spend ledger, warned of once in the log, and totalled in the
+  morning report. (`tracker/llm.py` — `reasoning_off`, `reasoned`, `_switch`;
+  `tracker/spend.py` — `Call.switch`, `report`)
 - **The console's Projects table loads again.** Since v8.0.1 (live 2026-12-18 15:03) a
   field searched for twice shows "not stated", or the figure the search agent found and
   may not set. That second answer was given for every field, not only investment, and
