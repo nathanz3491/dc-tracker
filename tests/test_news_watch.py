@@ -14,10 +14,14 @@ The failures these pin, in the order they cost (measured 2026-10-18):
 from __future__ import annotations
 
 import datetime as dt
+import re
+import threading
+import time
+import zlib
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from tracker.ingest import desk, discover, watch
 from tracker.ingest.discover import (
@@ -959,6 +963,200 @@ def test_a_company_with_many_campuses_is_split_into_searches_google_reads_whole(
         assert watch._words(query.text) <= watch.GROUP_WORDS
         oldest = min(look.checked_at for p, look in members if p.id in query.members)
         assert query.since == oldest, "each reaches back to its earliest last look"
+
+
+# --- searches sent side by side ------------------------------------------------------------
+
+
+@pytest.fixture
+def six_at_once(monkeypatch):
+    from tracker.config import get_settings
+
+    monkeypatch.setenv("TRACKER_SEARCH_CONCURRENCY", "6")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+class SlowNews:
+    """A news search whose results depend only on the question and the page, answered in
+    any order but the one asked: how two runs of one plan are compared."""
+
+    def __init__(self, *, delay=0.004, fails=lambda n: None):
+        self.calls: list[tuple[str, int]] = []
+        self.out = self.most = 0
+        self.fails, self.delay = fails, delay
+        self.lock = threading.Lock()
+
+    def _answer(self, query, page):
+        with self.lock:
+            self.calls.append((query, page))
+            error = self.fails(len(self.calls))
+            self.out += 1
+            self.most = max(self.most, self.out)
+        weight = zlib.crc32(f"{query}|{page}".encode())
+        time.sleep(self.delay * (1 + weight % 5))
+        with self.lock:
+            self.out -= 1
+        if error is not None:
+            raise error
+        # A question fills one to three pages; every third result is one others find too.
+        full = page <= weight_of(query) % 3
+        town = re.findall(r'"([^"]+)"', query)[-1]
+        return [
+            _hit(
+                f"https://news.test/{'shared' if n % 3 == 0 else weight}/{n}",
+                f"{town} data center campus plans {n}",
+                date=f"{n % 4 + 1} days ago" if n % 2 else "3 weeks ago",
+            )
+            for n in range(10 if full else weight % 7)
+        ]
+
+    def news(self, query, *, page=1, window="qdr:w"):
+        return self._answer(query, page)
+
+    def recent(self, query, *, page=1, window="qdr:w"):
+        return self._answer(query, page)
+
+
+def weight_of(query: str) -> int:
+    return zlib.crc32(query.encode())
+
+
+def _every_kind_of_look(session) -> None:
+    """An overdue campus, companies and a state that share searches, lone follow-ups and
+    first looks: what one night's plan holds."""
+    n = 400
+    for company in ("Meta", "Google", "QTS", "Vantage", "Crusoe"):
+        for town in ("Alma", "Bend", "Cody"):
+            n += 1
+            _looked(session, _campus(session, n, company=company, name=f"{company} {town} site",
+                                     city=f"{town} {company}", county=None))  # fmt: skip
+    for town in ("Abilene", "Amarillo", "Lubbock"):
+        n += 1
+        _looked(session, _campus(session, n, company=f"{town} Co", name=f"{town} site",
+                                 state="TX", city=town, county=None))  # fmt: skip
+    for state in ("OH", "IA", "UT", "NV"):
+        n += 1
+        _looked(session, _campus(session, n, company=f"{state} Power", name=f"{state} yard",
+                                 state=state, city=f"{state} Falls", county=None))  # fmt: skip
+    for state in ("ME", "VT", "NH", "RI"):
+        n += 1
+        _campus(session, n, company=f"{state} Digital", name=f"{state} works", state=state,
+                city=f"{state} Springs", county=None)  # fmt: skip
+    late = _campus(session, n + 1, company="Savvis", name="Savvis MP2", state="MN", city="Eagan")
+    late.expected_online = dt.date(2022, 1, 1)
+    late.expected_online_precision = "year"
+    _date_cited(session, late)
+    session.commit()
+
+
+def _what_a_run_left(session, report) -> dict:
+    return {
+        "queue": [
+            (r.id, r.url, r.title, r.feed, r.published_at, r.status)
+            for r in session.scalars(select(IngestUrl).order_by(IngestUrl.id))
+        ],
+        "clocks": [
+            (w.project_id, w.baseline_at, w.checked_at, w.queries, w.results, w.queued)
+            for w in session.scalars(select(NewsWatch).order_by(NewsWatch.project_id))
+        ],
+        "looks": [(x.project_id, x.queries, x.results, x.kept, x.queued) for x in report.looks],
+        "rows": report.as_rows(),
+        "stopped": report.stopped,
+    }
+
+
+def test_six_searches_at_once_leave_exactly_what_one_at_a_time_left(
+    tmp_path, migrated_copy, monkeypatch, six_at_once
+):
+    """A night's 656 searches took 27.7 minutes one after another. What is queued, in what
+    order, and every campus's clock must not depend on which answer came back first."""
+    from tracker.config import get_settings
+    from tracker.db import make_engine, session_scope
+
+    left, providers = {}, {}
+    main = threading.get_ident()
+    for at_once in ("1", "6"):
+        monkeypatch.setenv("TRACKER_SEARCH_CONCURRENCY", at_once)
+        get_settings.cache_clear()
+        engine = make_engine(migrated_copy(tmp_path / f"at-{at_once}" / "tracker.db"))
+        event.listen(
+            engine,
+            "before_cursor_execute",
+            lambda *a: _is(threading.get_ident(), main, "the database was asked off its thread"),
+        )
+        provider = providers[at_once] = SlowNews()
+        with session_scope(engine) as session:
+            _every_kind_of_look(session)
+            report = watch.run(
+                session,
+                provider=provider,
+                now=NOW + dt.timedelta(days=1),
+                feeds_path=_feeds(session),
+            )
+            left[at_once] = _what_a_run_left(session, report)
+
+    assert left["6"] == left["1"]
+    assert len(left["1"]["queue"]) > 60 and left["1"]["stopped"] is None
+    one, six = providers["1"], providers["6"]
+    assert one.most == 1 and 2 <= six.most <= 6
+    assert sorted(six.calls) == sorted(one.calls), "the same searches, no more and no fewer"
+    for query in {q for q, _ in six.calls}:
+        pages = [page for q, page in six.calls if q == query]
+        assert pages == list(range(1, len(pages) + 1)), "a page is asked for after the last"
+
+
+def _is(got, wanted, why):
+    assert got == wanted, why
+
+
+def test_the_allowance_is_never_passed_however_many_are_out(session, six_at_once):
+    for n in range(20):
+        _rule(session, n)
+    provider = SlowNews()
+    report = watch.run_conditions(
+        session, provider=provider, max_queries=7, now=NOW, feeds_path=_feeds(session)
+    )
+    assert len(provider.calls) == report.queries == len(report.looks) == 7
+    assert report.stopped == "the run's search allowance is spent (7 sent)"
+    unsearched = [c for c in session.scalars(select(Condition)) if c.checked_at is None]
+    assert len(unsearched) == 13, "the rest are first in line the next night"
+
+
+def test_a_first_look_is_not_begun_when_only_half_of_it_can_be_sent(session, six_at_once):
+    for n in range(6):
+        _campus(session, n, name=f"Site {n}", city=f"Town{n}", company=f"Co{n}")
+    provider = SlowNews()
+    report = watch.run(
+        session, provider=provider, max_queries=5, now=NOW, feeds_path=_feeds(session)
+    )
+    assert len(provider.calls) == 4 and "allowance" in report.stopped
+    done = list(session.scalars(select(NewsWatch)))
+    assert len(done) == 2 and all(look.baseline_at == NOW for look in done)
+
+
+def test_an_outage_stops_the_run_after_a_handful_of_searches(session, six_at_once):
+    from tracker.ingest.search import SearchError
+
+    for n in range(20):
+        _rule(session, n)
+    provider = SlowNews(fails=lambda n: SearchError("proxy 502"))
+    report = watch.run_conditions(session, provider=provider, now=NOW, feeds_path=_feeds(session))
+    assert report.stopped.startswith("five searches failed in a row")
+    assert report.failures == len(provider.calls) <= 10, "five, and those already on their way"
+    assert report.looks == [] and session.scalars(select(Condition)).first().checked_at is None
+
+
+def test_the_nights_cap_met_by_one_search_stops_them_all_and_loses_nothing(session, six_at_once):
+    for n in range(20):
+        _rule(session, n)
+    provider = SlowNews(fails=lambda n: QuotaExhausted("cap") if n > 8 else None)
+    report = watch.run_conditions(session, provider=provider, now=NOW, feeds_path=_feeds(session))
+    assert report.stopped == "cap" and report.queries == len(report.looks) == 8
+    searched = [c for c in session.scalars(select(Condition)) if c.checked_at is not None]
+    assert len(searched) == 8, "every search that went through is kept"
+    assert len(provider.calls) <= 8 + 6
 
 
 # --- the morning's account --------------------------------------------------------------

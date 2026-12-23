@@ -465,6 +465,14 @@ Two things to know before raising it:
   the first and competes for the same VRAM. At 1 the code takes its original serial
   path, with no thread pool at all.
 
+**The nightly news searches overlap too**, by a setting of their own:
+`TRACKER_SEARCH_CONCURRENCY` (default 6) is how many `tracker news` has out at once. A
+night sends about 650, each two or three seconds of waiting on Google, which one after
+another was 20 to 30 minutes. It changes no more of what is stored than the other does:
+the same searches go out, and their results are judged and queued in the same order. A
+search the provider asks to slow down waits and is asked again, so a number set too high
+costs time and nothing else.
+
 ## Reaching back for older projects — no API key
 
 A feed only shows what published in the last few days, so a project announced in

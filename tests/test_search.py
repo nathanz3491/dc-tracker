@@ -1215,7 +1215,7 @@ def test_a_url_two_templates_both_found_is_queued_once(session):
     assert queued[0].feed == "search:rezoning:richland-la"
 
 
-@pytest.mark.parametrize("status", [400, 402, 403])
+@pytest.mark.parametrize("status", [400, 402, 403, 429])
 def test_serper_out_of_credit_stops_searching_like_the_nights_cap(status):
     """Serper's docs and its recorded answers disagree on the status; a 403 used to be
     read as a wrong key, and every later search in the night was sent anyway."""
@@ -1243,6 +1243,49 @@ def test_a_serper_403_that_is_not_about_credit_still_names_the_key():
     with pytest.raises(SearchError, match="TRACKER_SERPER_API_KEY") as caught:
         srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
     assert not isinstance(caught.value, QuotaExhausted)
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The seconds slept, in order, without sleeping them."""
+    slept: list[float] = []
+    monkeypatch.setattr(srch.time, "sleep", slept.append)
+    return slept
+
+
+@respx.mock
+def test_a_serper_rate_limit_is_waited_out_not_read_as_spent_credit(waits):
+    """Any 429 used to mean "credits exhausted", so one ended the night's searching; six
+    searches at once make one likelier."""
+    route = respx.post(srch.SerperProvider.ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "3"}, text="Too many requests"),
+            httpx.Response(429, text="Rate limit: your credit plan allows 50 a second"),
+            httpx.Response(200, json={"organic": [{"link": "https://a.example/x"}]}),
+        ]
+    )
+    hits = srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
+    assert [h.url for h in hits] == ["https://a.example/x"] and route.call_count == 3
+    assert waits == [3.0, 4.0], "what Retry-After says, else twice as long each time"
+    assert not srch.SerperProvider._credit_gone(), "the next command must still search"
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+@respx.mock
+def test_a_search_serper_keeps_refusing_fails_alone(status, waits):
+    route = respx.post(srch.SerperProvider.ENDPOINT).mock(return_value=httpx.Response(status))
+    with pytest.raises(SearchError, match=f"HTTP {status}") as caught:
+        srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
+    assert not isinstance(caught.value, QuotaExhausted), "the other searches still go out"
+    assert route.call_count == srch.SerperProvider.TRIES and waits == [2, 4, 8]
+
+
+@respx.mock
+def test_an_answer_that_will_not_change_is_not_waited_for(waits):
+    route = respx.post(srch.SerperProvider.ENDPOINT).mock(return_value=httpx.Response(404))
+    with pytest.raises(SearchError, match="HTTP 404"):
+        srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
+    assert route.call_count == 1 and waits == []
 
 
 def test_an_hour_old_credit_refusal_is_asked_about_again():
