@@ -206,13 +206,16 @@ def test_a_sentence_or_a_campus_total_does_not_send_it_back(session, sweetwater)
     import json
 
     nesting.run(session, nesting.candidates(session), extractor=_Model({"tranches": []}))
+    # The hash itself, not whether it is asked again: a refusal holds until morning
+    # whatever has changed, so `fresh` would say the same with any hash.
+    before = nesting.evidence(sweetwater)
     block = nesting.tranches(sweetwater)[0]
     block.quotes = json.dumps({"mw": "said in other words"})
     sweetwater.mw_planned = (sweetwater.mw_planned or 0) + 100
     session.commit()
+    assert nesting.evidence(sweetwater) == before
     assert nesting.fresh(session, nesting.candidates(session)) == ([], 1)
 
-    before = nesting.evidence(sweetwater)
     block.mw = (block.mw or 0) + 50
     assert nesting.evidence(sweetwater) != before, "a tranche's size does"
 
