@@ -79,12 +79,17 @@ initial build of the v1 PRD.
   and a sentence giving both sets the power. 9 campuses move on the 12-23 copy.
   (`tracker/upsert.py` — `it_load_beside_power`; `tracker/ingest/crawl.py` —
   `facility_figure`; `tracker/backfill.py` — `regate_scope`; `tracker/conflicts.py`)
+- **The console marks a computing load, no longer a site's power, as the figure that does not
+  compare.** The ◒ beside a capacity still followed the meaning planned megawatts had before
+  10-31. The mark, its explanation and the reader docs in both languages now say it the right
+  way round. (`tracker/webui/static/app.js` — `ODD_BASIS`, `BASIS`; `numbers-and-dates`,
+  `glossary`, `fields`, `projects`, `limitations`)
 - **"Announced today" counts as an announcement date, where the row has none.** The evidence
   check wants the date in the sentence, and a newspaper prints it above the story, so 481
   dates stood refused. One now stands when it is the article's own day or the day before, the
   page is no directory, a sentence of it announces the project, nothing first-hand on the row
   is more than two days older, and no sentence gives another date. 50 campuses get a first or
-  a finer date on the 12-23 copy. (`tracker/ingest/dateline.py`; `tracker/upsert.py` —
+  a finer date on the 12-23 copy; the sentence shown under one says *dated by its article*. (`tracker/ingest/dateline.py`; `tracker/upsert.py` —
   `_only_where_undated`)
 - **The model that settles disputes can no longer rule out a verified value.** Nor can the
   agent or the automatic rules: the claim stands and the attempt is recorded. The model had

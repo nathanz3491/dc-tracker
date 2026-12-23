@@ -43,7 +43,7 @@ Each claim behind a value can carry qualifiers, shown in the value's popover whe
 | **scope** | this site, programme, region, portfolio, one building, a named phase | What the figure covers. |
 | **modality** | speculated, targeted, planned, contracted, achieved | How firmly the source stated it. |
 | **as of** | a date | When the figure was true, if not the article's date. |
-| **basis** | IT load, facility (◒), nameplate (⚡), not stated | For megawatts only: which quantity. See [Numbers and dates](numbers-and-dates). |
+| **basis** | facility, IT load (◒), nameplate (⚡), not stated | For megawatts only: which quantity. See [Numbers and dates](numbers-and-dates). |
 | **precision** | day, month, quarter, half, year | For dates only: how precisely the source gave it. |
 
 ## Who is involved

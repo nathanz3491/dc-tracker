@@ -11,7 +11,7 @@ What the tracker cannot do, or does imperfectly. Each one changes how far you sh
 
 ## About figures and dates
 
-- **Most capacity figures do not say which kind of megawatt they are.** Unmarked usually means "not stated", not "IT load". See [Numbers and dates](numbers-and-dates).
+- **Most capacity figures do not say which kind of megawatt they are.** Unmarked usually means "not stated", not "the whole site's power". See [Numbers and dates](numbers-and-dates).
 - **Many dates are year-only.** A large share of expected online dates were given only as a year. Read [Capex](capex)'s quarter view as a shape.
 - **Ties are broken by when an article was read.** When two equally credible sources disagree, the more recently *fetched* wins, which is not always the more recently *published*.
 - **Severity says little.** Sources rarely say an obstacle moved the schedule, so nearly every obstacle is *watch*.

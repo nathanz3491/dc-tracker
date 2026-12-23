@@ -68,7 +68,7 @@ Each value is drawn in a style that says where it came from, and hovering it (ta
 [Where a value came from](provenance) explains each one. Small marks on numbers matter too:
 
 - **~** approximate, **≤** at most, **+** after a number means at least;
-- **◒** the figure is the whole site's power draw, not its computing load; **⚡** it is a generator's rating. Neither is comparable with an unmarked figure. See [Numbers and dates](numbers-and-dates);
+- **◒** the figure is the computing load alone, less than the whole site draws; **⚡** it is a generator's rating. Neither is comparable with an unmarked figure. See [Numbers and dates](numbers-and-dates);
 - a date shows only as precisely as the source gave it: "2027" means the source said 2027, not 1 January.
 
 **coverage** above the table shows the three best- and worst-filled fields.

@@ -8,11 +8,11 @@ A data center's "megawatts" can be any of three quantities, which routinely diff
 
 | Kind | What it measures | Mark |
 | --- | --- | --- |
-| **IT load** | The power the computing equipment itself uses. This is what *planned capacity* is meant to be. | none |
-| **Facility power** | The whole site's draw: IT load plus cooling and everything else. Usually 10–30% above IT load. | ◒ |
+| **Facility power** | The whole site's draw: IT load plus cooling and everything else. This is what *planned capacity* is meant to be. | none |
+| **IT load** | The power the computing equipment alone uses. Usually 10–30% below facility power. | ◒ |
 | **Nameplate** | A power plant's rated output. Not a data-center quantity at all. | ⚡ |
 
-Most articles write "a 200 MW campus" without saying which they mean, so an unmarked figure is either IT load or not stated — and "not stated" is the usual case. A figure marked ◒ or ⚡ is **not comparable** with an unmarked one. On a [project's page](project-page) the summary names the kind under the planned and running figures when the source gave one: *IT capacity*, *Facility power* or *Generator rating*.
+Most articles write "a 200 MW campus" without saying which they mean, so an unmarked figure is either facility power or not stated — and "not stated" is the usual case. When a source gives both, the tracker takes facility power; an IT load stands only where nothing states the site's power. A figure marked ◒ or ⚡ is **not comparable** with an unmarked one. On a [project's page](project-page) the summary names the kind under the planned and running figures when the source gave one: *IT capacity*, *Facility power* or *Generator rating*.
 
 ## One building or the whole campus
 

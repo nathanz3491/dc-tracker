@@ -594,21 +594,22 @@ function Value({ project, field, text, extra, onQuote }) {
 
 /*: Per capacity column, the bases that are NOT what that column means.
  *
- * `mw_planned` and `mw_built` are defined as the data center's own computing
- * load. A figure the article measured as the whole site's draw is 10-30% higher
- * and one measuring a generator is several times higher, so summing them with
+ * `mw_planned` and `mw_built` are the power of the whole campus (decided
+ * 2026-10-31). A figure the article gives as the computing load alone is 10-30%
+ * lower and one measuring a generator is several times higher, so summing them with
  * the rest is adding unlike quantities — and nothing on the page used to say so.
  *
- * `it_load` and an absent basis are deliberately unmarked. The first is what the
+ * `facility` and an absent basis are deliberately unmarked. The first is what the
  * column claims and needs no annotation; the second is the common case, and
- * marking two thirds of the table teaches a reader to ignore the mark. */
+ * marking two thirds of the table teaches a reader to ignore the mark. Until
+ * 2026-12-24 the mark was on the site's power, from when the column meant the load. */
 const ODD_BASIS = {
   mw_planned: {
-    facility: { mark: "◒", why: "This figure is the whole site's power draw, not the computing load the column is defined as — typically 10-30% higher. Not comparable with the unmarked figures." },
+    it_load: { mark: "◒", why: "This figure is the computing load alone. The whole site draws more, typically 10-30%, and no source gives that. Not comparable with the unmarked figures." },
     nameplate: { mark: "⚡", why: "This figure is a generator's rating, not a data-center load at all. Usually several times higher than the campus's own capacity." },
   },
   mw_built: {
-    facility: { mark: "◒", why: "This figure is the whole site's power draw, not the computing load the column is defined as — typically 10-30% higher. Not comparable with the unmarked figures." },
+    it_load: { mark: "◒", why: "This figure is the computing load alone. The whole site draws more, typically 10-30%, and no source gives that. Not comparable with the unmarked figures." },
     nameplate: { mark: "⚡", why: "This figure is a generator's rating, not a data-center load at all." },
   },
 };
@@ -688,6 +689,11 @@ function QuotePopover({ quote }) {
           quote.modality && quote.modality !== "planned" && html`
           <span style=${chip(quote.modality === "achieved" ? "--success" : "--muted-foreground")}
                 title=${MODALITY_NOTE[quote.modality] || ""}>${quote.modality}</span>`}
+        ${/* The sentence below prints no date: say where the date is from. */
+          quote.byArticle && html`
+          <span style=${chip("--muted-foreground")}
+                title="No sentence prints the date. It is the day this article, which announces the project, was published, or the day before.">
+            dated by its article</span>`}
         ${quote.exact === false && quote.hasQuote && html`
           <span style=${{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--muted-foreground)" }}>
             from the source excerpt, not this field's own sentence
@@ -737,6 +743,7 @@ function useQuote() {
       why: whyUnconfirmed(project, field),
       scope: axesOf(project, field)?.scope,
       modality: axesOf(project, field)?.modality,
+      byArticle: axesOf(project, field)?.dated_by === "article",
     });
   }, [quote]);
 
@@ -3233,8 +3240,8 @@ function BlockerWhy({ why, onTab }) {
  * `null` basis means no citation recorded one. That is not "IT load"; it is
  * "unknown", and it has to read that way. */
 const BASIS = {
-  it_load: { label: "IT capacity", hint: "the computing load — what this column is for" },
-  facility: { label: "Facility power", hint: "the whole site's draw, not just the computers" },
+  it_load: { label: "IT capacity", hint: "the computing load alone; the whole site draws more" },
+  facility: { label: "Facility power", hint: "the whole site's draw — what this column is for" },
   nameplate: { label: "Generator rating", hint: "a power plant's output, not a data-center load" },
   unspecified: { label: "Capacity", hint: "the article did not say which kind of megawatt" },
 };

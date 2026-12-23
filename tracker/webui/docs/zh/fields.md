@@ -43,7 +43,7 @@
 | **scope**（范围） | 本场地（this site）、整体计划（programme）、区域（region）、资产组合（portfolio）、单栋楼（one building）、某个具名的期（a named phase） | 这个数字涵盖的范围。 |
 | **modality**（确定程度） | 推测（speculated）、目标（targeted）、规划（planned）、已签约（contracted）、已实现（achieved） | 来源陈述它的确定程度。 |
 | **as of**（截至） | 一个日期 | 这个数字成立的时间，如果不同于文章日期。 |
-| **basis**（口径） | IT 负载（IT load）、设施总功率（facility，◒）、铭牌容量（nameplate，⚡）、未说明（not stated） | 仅用于兆瓦数：指的是哪种量。参见[数字与日期](numbers-and-dates)。 |
+| **basis**（口径） | 设施总功率（facility）、IT 负载（IT load，◒）、铭牌容量（nameplate，⚡）、未说明（not stated） | 仅用于兆瓦数：指的是哪种量。参见[数字与日期](numbers-and-dates)。 |
 | **precision**（精度） | 日（day）、月（month）、季度（quarter）、半年（half）、年（year） | 仅用于日期：来源给出日期的精确程度。 |
 
 ## 相关公司

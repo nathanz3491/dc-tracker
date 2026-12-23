@@ -34,7 +34,7 @@ Terms you will meet in the console and these docs, alphabetically.
 
 **Exposed to** — on a [project's page](project-page), the rules for the campus's place that make building harder there. Not obstacles of the campus, and counted nowhere they are.
 
-**Facility power (◒)** — the whole site's power draw, including cooling; usually 10–30% above IT load.
+**Facility power** — the whole site's power draw, including cooling; usually 10–30% above IT load. What planned capacity is meant to measure.
 
 **Floor** — a figure that is a minimum. Every total on [Capex](capex) is a floor.
 
@@ -56,7 +56,7 @@ Terms you will meet in the console and these docs, alphabetically.
 
 **Inferred** — a model's judgement from stored facts, used only for likely obstacles and signals to watch for.
 
-**IT load** — the power the computing equipment itself uses. What planned capacity is meant to measure.
+**IT load (◒)** — the power the computing equipment alone uses. It stands as a campus's capacity only where nothing states the whole site's power.
 
 **Landlord** — a developer that builds data centers to lease to others.
 
