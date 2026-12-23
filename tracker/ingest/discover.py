@@ -39,6 +39,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings, seed_path
+from tracker.ingest import links
 from tracker.ingest.fetch import (
     MIN_USEFUL_CHARS,
     Fetcher,
@@ -1630,7 +1631,7 @@ def unreadable_test(
     probing: Collection[str] = (),
 ) -> Callable[[str], bool]:
     """A test for pages no fetch will read: on a closed publisher or one refusing every
-    read, with nothing cached.
+    read, or behind a Google redirect link, with nothing cached.
 
     `cache_dir` is the cache the crawl will serve from. None means it will not
     serve from one — `--no-cache`, and the refresh phase, which re-reads on purpose
@@ -1639,6 +1640,13 @@ def unreadable_test(
     `refusing` names the hosts learned as refusing every read
     (:func:`refusing_publishers`), and `probing` the pages of theirs a weekly check
     reads tonight (:func:`probe_refusing`), which count as readable.
+
+    **A redirect link is unreadable by its form** (`links.is_redirect`), whatever is
+    known of google.com. It used to be only while google.com was on the refusing list,
+    and one page read there takes a host off it: a flight-price page a research search
+    opened on 2026-12-18 put 29,955 set-aside pages, nearly all such links, back in the
+    queue the next night, and from then on they took about 1,100 of the 1,350 reading
+    places every night.
     """
     from tracker.confidence import registrable_domain
 
@@ -1647,9 +1655,10 @@ def unreadable_test(
     def unreadable(url: str) -> bool:
         if url in probing:
             return False
-        on_closed = bool(closed) and registrable_domain(url) in closed
-        if not on_closed and (not refusing or publisher_of(url) not in refusing):
-            return False
+        if not links.is_redirect(url):
+            on_closed = bool(closed) and registrable_domain(url) in closed
+            if not on_closed and (not refusing or publisher_of(url) not in refusing):
+                return False
         return cache_dir is None or not cache_path(url, cache_dir).is_file()
 
     return unreadable
@@ -1692,7 +1701,8 @@ def discard_unreadable(
     queue` count and every "held back" line inflated by pages nobody will read. They
     become `skipped` — terminal, never retried — with `DISCARDED_UNREADABLE` as the
     reason, or `DISCARDED_REFUSING` for a page whose host is in `refusing`, which is
-    what lets `requeue_reopened` put them back if the block lifts.
+    what lets `requeue_reopened` put them back if the block lifts. A Google redirect link
+    carries `links.UNRESOLVED`, by which `links.resolve_queue` asks about it again.
     """
     rows = [
         row
@@ -1701,11 +1711,12 @@ def discard_unreadable(
     ]
     for row in rows:
         row.status = "skipped"
-        row.error = (
-            DISCARDED_REFUSING
-            if refusing and publisher_of(row.url) in refusing
-            else DISCARDED_UNREADABLE
-        )
+        if links.is_redirect(row.url):
+            row.error = links.UNRESOLVED
+        elif refusing and publisher_of(row.url) in refusing:
+            row.error = DISCARDED_REFUSING
+        else:
+            row.error = DISCARDED_UNREADABLE
         row.last_tried_at = utcnow()
     return len(rows)
 
@@ -1853,7 +1864,10 @@ def refusing_publishers(
     404, a PDF or a timeout is neither a read nor a refusal.
 
     A publisher marked closed in `seed/feeds.toml` is left to that rule (`reopened`
-    names the closed entries a weekly check found open, as for `closed_domains`).
+    names the closed entries a weekly check found open, as for `closed_domains`). A Google
+    redirect link says nothing here either way: what it answered is Google's word on the
+    link or some other site's on the page behind it, and google.com's own pages are not to
+    be held back for it.
     """
     from tracker.confidence import registrable_domain
 
@@ -1873,6 +1887,8 @@ def refusing_publishers(
         .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
     )
     for url, status, http_status, via, error, when in rows:
+        if links.is_redirect(url):
+            continue
         host = publisher_of(url)
         tried[host] = when
         answer = _what_it_said(status, http_status, via, error)
@@ -1970,7 +1986,9 @@ def drop_same_story(
     text), else the best queued copy: a readable one, with its full headline, queued
     first. A set-aside copy is `skipped` with :data:`SAME_STORY` and the kept
     address, not deleted, and it is put back when the copy kept failed or came back
-    thin: a paywall on the first site is not a reason to lose the story.
+    thin: a paywall on the first site is not a reason to lose the story. A copy that is
+    a Google redirect link goes back to waiting for its page (`links.UNRESOLVED`), not
+    into the queue, where it would hold a reading place and could not be read.
 
     `apply=False` reports without writing, for `tracker queue duplicates`.
     """
@@ -1995,10 +2013,15 @@ def drop_same_story(
             ):
                 status_of[url] = status
         for row in aside:
-            if status_of.get(row.error[len(SAME_STORY) :]) not in _KEPT_HOLDS:
-                restored += 1
+            if status_of.get(row.error[len(SAME_STORY) :]) in _KEPT_HOLDS:
+                continue
+            if links.is_redirect(row.url):
                 if apply:
-                    row.status, row.error = PENDING_URL_STATUS, None
+                    row.error = links.UNRESOLVED
+                continue
+            restored += 1
+            if apply:
+                row.status, row.error = PENDING_URL_STATUS, None
 
     def site(url: str) -> str:
         return urlsplit(url).netloc.lower().removeprefix("www.")
@@ -2162,7 +2185,7 @@ def requeue_reopened(session: Session, unreadable: Callable[[str], bool]) -> int
         for row in session.scalars(
             select(IngestUrl).where(
                 IngestUrl.status == "skipped",
-                IngestUrl.error.in_((DISCARDED_UNREADABLE, DISCARDED_REFUSING)),
+                IngestUrl.error.in_((DISCARDED_UNREADABLE, DISCARDED_REFUSING, links.UNRESOLVED)),
             )
         )
         if not unreadable(row.url)
@@ -2228,7 +2251,8 @@ def prepare_queue(
     1. learn which publishers refuse every read, and so which pages no fetch will
        read (:func:`unreadable_now`);
     2. put back the discarded pages that are readable again (:func:`requeue_reopened`);
-    3. discard the queued pages that are not (:func:`discard_unreadable`);
+    3. discard the queued pages that are not, Google redirect links nobody has turned
+       into their page among them (:func:`discard_unreadable`);
     4. set aside the pages no campus story can be in (:func:`set_aside_not_news`) --
        before the next step, so a page never read is not kept as a story's one copy;
     5. set aside every other copy of a story (:func:`drop_same_story`);
@@ -2246,6 +2270,10 @@ def prepare_queue(
     queue already settled, without holding SQLite's one write lock while they wait.
     On a dry run the read that follows sees the queue as it was, which is what
     `--dry-run` has always reported.
+
+    Turning the finds' redirect links into pages (`links.resolve_queue`) is not a step
+    here, because it waits on the network: the nightly read does it just before, so that
+    every step judges the page and not the link.
 
     The test returned answers each address once and remembers it. Nothing in the
     preparation or the selection after it caches a page, so the answer cannot change
@@ -2582,8 +2610,18 @@ MAX_SAME_FAILURES = 3
 
 
 def _worth_retrying():
-    """The SQL test for a failed URL an automatic retry may still spend a try on."""
-    return and_(IngestUrl.status.in_(RETRYABLE_STATUSES), IngestUrl.failures < MAX_SAME_FAILURES)
+    """The SQL test for a failed URL an automatic retry may still spend a try on.
+
+    Never a Google redirect link: nothing here may open one, so a retry only repeats the
+    refusal, and `links.resolve_queue` is what gives it another turn. From this pool and
+    from the queue, such links took 62 to 95 of the research passes' 950 or so reading
+    places on each night from 2026-12-19 to 12-22.
+    """
+    return and_(
+        IngestUrl.status.in_(RETRYABLE_STATUSES),
+        IngestUrl.failures < MAX_SAME_FAILURES,
+        ~links.redirect_rows(),
+    )
 
 
 def failed(session: Session, limit: int | None = None) -> list[IngestUrl]:
@@ -2616,8 +2654,8 @@ def retryable(
     """The failed URLs an automatic retry should still spend a try on.
 
     `failed` less the ones that have failed the same way :data:`MAX_SAME_FAILURES`
-    times running. Longest-untried first, like `failed`, except that the pages
-    `unreadable` flags go last — see :func:`pending`.
+    times running, and less Google's redirect links. Longest-untried first, like
+    `failed`, except that the pages `unreadable` flags go last — see :func:`pending`.
     """
     stmt = (
         select(IngestUrl)
@@ -3025,10 +3063,11 @@ def probe_refusing(
 
     The page is the publisher's most recently queued one, queued or set aside, with no
     body cached -- a cached page is read from the cache and asks the publisher nothing --
-    and none of the forms no campus story is in (`screen.not_news`). A publisher with no
-    such page is not checked: there is nothing of it to read. `limit` caps the checks a
-    run makes, longest unchecked first, so that a small crawl is not all checks; the
-    rest are due again the next run.
+    and none of the forms no campus story is in (`screen.not_news`); nor a Google
+    redirect link, which is no page of google.com's. A publisher with no such page is not
+    checked: there is nothing of it to read. `limit` caps the checks a run makes, longest
+    unchecked first, so that a small crawl is not all checks; the rest are due again the
+    next run.
     """
     from tracker.ingest import screen
 
@@ -3049,6 +3088,8 @@ def probe_refusing(
     ):
         host = publisher_of(row.url)
         if host not in wanted or host in found or screen.not_news(row.url):
+            continue
+        if links.is_redirect(row.url):
             continue
         if cache_dir is not None and cache_path(row.url, cache_dir).is_file():
             continue

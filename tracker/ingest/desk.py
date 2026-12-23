@@ -12,7 +12,8 @@ one night:
   changed something (`ingest_url.status = 'ok'`);
 * **how late** the news was: from publication to the database, against a day;
 * **what is wrong with the intake itself**: no discovery tonight, a feed whose newest
-  entry is weeks old, fresh news still waiting in the queue, search credit running low.
+  entry is weeks old, fresh news still waiting in the queue, finds left behind Google's
+  redirect links, search credit running low.
 
 Read-only. Every number comes from `seen_url`, `ingest_url` and the night's ledger.
 """
@@ -26,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.models import IngestUrl, SeenUrl, Source, utcnow
@@ -36,6 +37,12 @@ QUIET_AFTER: Final = dt.timedelta(days=45)
 
 #: Search credit below this many nights at tonight's rate is worth a line.
 CREDIT_NIGHTS: Final = 14
+
+#: The share of the news watch's new finds still behind a Google redirect link at which
+#: the report raises it. On a night that works it is next to none: Serper's resolver
+#: turned 250 of 250 on 2026-12-23. From 11-18 until then it was 70-86% of each night's
+#: finds, for five weeks, and nothing here said so (`tracker.ingest.links`).
+UNOPENED_SHARE: Final = 0.2
 
 #: What a read that reached the model can end as.
 READ: Final = ("ok", "no_project", "thin_content")
@@ -47,8 +54,8 @@ FAILED: Final = ("fetch_error", "parse_error", "llm_error")
 
 #: What a queued article taken out of the queue unread ends as: another copy of a
 #: story already read or queued, a page on a publisher closed to us or refusing every
-#: read, a headline with no article behind it, a page not in English. Each carries its
-#: reason in `error`.
+#: read, a headline with no article behind it, a page not in English, a Google redirect
+#: link. Each carries its reason in `error`.
 SET_ASIDE: Final = "skipped"
 
 
@@ -76,6 +83,10 @@ class Desk:
     discovery_ran: bool = False
     quiet_feeds: list[tuple[str, dt.datetime | None]] = field(default_factory=list)
     held_fresh: int = 0
+    #: What the news watch queued tonight, and how many of those are still a Google
+    #: redirect link: nobody knows what page it leads to, so nothing behind it was read.
+    watched: int = 0
+    unopened: int = 0
     searches: int = 0
     credit: int | None = None
     warnings: list[str] = field(default_factory=list)
@@ -101,7 +112,7 @@ class Desk:
                 f"    {read:,} read; {failed:,} failed — the page would not load, or rarely "
                 f"the model's reply was unusable; {aside:,} set aside unread — a second "
                 "copy of a story, a publisher closed to us or refusing every read, a "
-                "headline with no article"
+                "headline with no article, a Google redirect link"
             )
         if self.delays:
             ordered = sorted(self.delays)
@@ -115,6 +126,11 @@ class Desk:
             out.append(
                 f"    {self.held_fresh} article(s) published in the last 3 days are still "
                 "waiting in the queue"
+            )
+        if self.unopened:
+            out.append(
+                f"    {self.unopened:,} of the news watch's {self.watched:,} new finds are still "
+                "Google redirect links: what page each leads to is not known, so none was read"
             )
         for name, newest in self.quiet_feeds:
             when = newest.date().isoformat() if newest else "never"
@@ -155,6 +171,7 @@ def build(
 ) -> Desk:
     """The desk for everything since `since` (naive UTC, the database's clock)."""
     from tracker import spend
+    from tracker.ingest import links
     from tracker.ingest.discover import load_config
 
     now = now or utcnow()
@@ -244,6 +261,20 @@ def build(
     if watched:
         desk.discovery_ran = True
         rows["news watch"].kept += watched
+        desk.watched = watched
+        desk.unopened = session.scalar(
+            select(func.count(IngestUrl.id)).where(
+                IngestUrl.first_seen_at >= since, IngestUrl.feed.like("watch:%"), links.waiting()
+            )
+        )
+        share = desk.unopened / watched
+        if share >= UNOPENED_SHARE:
+            desk.warnings.append(
+                f"NEWS LINKS NOT OPENED: {share:.0%} of what the news watch found tonight is "
+                "behind Google links Serper did not turn into pages, so it was not read — "
+                "`ingest queue` above says why; the next two nights ask again, and after "
+                "that scripts/resolve_goto_links.py does"
+            )
 
     for name, line in rows.items():
         line.source = name
@@ -324,4 +355,12 @@ def serper_credit(settings: Any = None) -> int | None:
     return int(balance) if isinstance(balance, int | float) else None
 
 
-__all__ = ["CREDIT_NIGHTS", "QUIET_AFTER", "Desk", "SourceLine", "build", "serper_credit"]
+__all__ = [
+    "CREDIT_NIGHTS",
+    "QUIET_AFTER",
+    "UNOPENED_SHARE",
+    "Desk",
+    "SourceLine",
+    "build",
+    "serper_credit",
+]

@@ -444,6 +444,12 @@ def ingest_queue(
 ) -> None:
     """Read what `tracker discover` queued: the nightly loop's read of the news.
 
+    First, the recent finds whose address is a Google redirect link are turned into the
+    pages they lead to (`links.resolve_queue`; free, needs the Serper key), so that all
+    that follows judges the page. Most of what the news watch finds arrives as such a
+    link, and nothing here may open one: one that cannot be turned takes no reading
+    place, and is asked about again on the next two nights.
+
     Before choosing anything, the queue is tidied (`discover.prepare_queue`, which
     `tracker sync` shares): pages on a publisher closed to us or refusing every read,
     with nothing cached, are discarded, and put back once their publisher is readable
@@ -459,9 +465,13 @@ def ingest_queue(
     """
     _use_llm(llm_provider)
     from tracker.ingest import discover as disc
+    from tracker.ingest import links
 
     engine, _ = init_db(_db_path())
     cache = None if no_cache else article_cache("articles")
+    # Before the preparation and outside its transaction: this waits on the network, and
+    # everything the preparation decides goes by a page's address.
+    _print_links(links.resolve_queue(engine, dry_run=dry_run), dry_run=dry_run)
     with session_scope(engine, commit=not dry_run) as session:
         prep = disc.prepare_queue(session, cache, probe=True, limit=limit)
     _print_prepared(prep, dry_run=dry_run)
@@ -491,6 +501,38 @@ def ingest_queue(
         force=True,
         how=_Reading(prompt_name, browser, dry_run, no_cache, verify_identity),
     )
+
+
+def _print_links(found, *, dry_run: bool) -> None:
+    """Say how many of the recent finds are Google redirect links and what became of them.
+
+    From 2026-11-18 to 12-23 most of what the news watch queued was such a link, read by
+    nobody, and no line of the night's output said so.
+    """
+    from tracker.ingest import links
+
+    if not found.met:
+        return
+    outcomes = (
+        (found.became, f"{'would become' if dry_run else 'became'} the page itself"),
+        (found.known, "led to a page the queue already holds"),
+        (found.copies, "carry the headline of one that became its page"),
+        (found.unusable, "led to a page search never queues"),
+    )
+    said = ", ".join(f"{count:,} {what}" for count, what in outcomes if count)
+    console.print(
+        f"[dim]{found.met:,} Google redirect link(s) among the finds of the last "
+        f"{links.RECENT.days} days, {found.headlines:,} headline(s)"
+        + (f": {said}" if said else "")
+        + "[/dim]"
+    )
+    if found.left:
+        console.print(
+            f"[yellow]{found.left:,} redirect link(s) could not be turned into a page"
+            + (f" ({escape(found.stopped)})" if found.stopped else "")
+            + "[/yellow][dim]: nothing here may open one, so they take no reading place. "
+            "They are asked about again while they are recent[/dim]"
+        )
 
 
 def _print_prepared(prep, *, dry_run: bool) -> None:
@@ -541,7 +583,7 @@ def _print_prepared(prep, *, dry_run: bool) -> None:
         console.print(
             f"[dim]{prep.discarded} queued article(s) {would} "
             "discarded: on publishers marked closed in seed/feeds.toml or refusing "
-            "every read, with nothing cached[/dim]"
+            "every read, or behind a Google redirect link, with nothing cached[/dim]"
         )
     if prep.probes:
         console.print(
