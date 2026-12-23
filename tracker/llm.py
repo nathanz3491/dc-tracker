@@ -172,9 +172,23 @@ _LIMITS = httpx.Limits(max_connections=32, max_keepalive_connections=16)
 #: thirty seconds without one means the pool is broken, and `_post` rebuilds it.
 POOL_WAIT_S: float = 30.0
 
-#: Every client built so far. A plain dict rather than `lru_cache` so shutdown can
+#: Every client in use. A plain dict rather than `lru_cache` so shutdown can
 #: enumerate it — `lru_cache` offers no way to reach its values.
 _CLIENTS: dict[tuple[str, float], httpx.Client] = {}
+
+#: Clients a network failure took out of use, oldest first, each with the moment
+#: (`time.monotonic`) from which it may be closed. See :func:`reset_client`.
+_RETIRED: list[tuple[float, httpx.Client]] = []
+
+#: The most retired clients kept open at once; one more closes the oldest early.
+#:
+#: Each holds up to two megabytes and a few idle sockets, and a network that answers
+#: some calls and drops others goes on retiring them. Set well above what has happened:
+#: 18 rebuilds in one ten-minute command, in the outage of 2026-12-01.
+MAX_RETIRED: int = 32
+
+#: Guards `_CLIENTS` and `_RETIRED`.
+_CLIENTS_LOCK = threading.Lock()
 
 
 def api_client(timeout_s: float = 600.0) -> httpx.Client:
@@ -197,42 +211,79 @@ def local_client(timeout_s: float) -> httpx.Client:
 
 
 def _client(kind: str, timeout_s: float, *, trust_env: bool) -> httpx.Client:
-    existing = _CLIENTS.get((kind, timeout_s))
-    if existing is not None and not existing.is_closed:
-        return existing
-    built = httpx.Client(
-        timeout=httpx.Timeout(timeout_s, connect=10.0, pool=POOL_WAIT_S),
-        limits=_LIMITS,
-        trust_env=trust_env,
-    )
-    _CLIENTS[(kind, timeout_s)] = built
-    return built
+    """The shared client of this kind and timeout, built the first time it is asked for.
+
+    Under the lock, because building one is slow (it loads the certificate bundle):
+    workers that asked at the same moment, at the start of a run or after a failure,
+    each built their own and all but the last were used once and forgotten.
+    """
+    with _CLIENTS_LOCK:
+        client = _CLIENTS.get((kind, timeout_s))
+        if client is None or client.is_closed:
+            client = _CLIENTS[(kind, timeout_s)] = httpx.Client(
+                timeout=httpx.Timeout(timeout_s, connect=10.0, pool=POOL_WAIT_S),
+                limits=_LIMITS,
+                trust_env=trust_env,
+            )
+        return client
 
 
-_RESET_LOCK = threading.Lock()
-
-
-def reset_client(client: httpx.Client) -> None:
-    """Drop a pooled client whose connections a network failure has left unusable.
+def reset_client(client: httpx.Client, *, keep_s: float) -> None:
+    """Take a pooled client out of use after a network failure; the next call gets a fresh one.
 
     Only if it is still the one in use: thirty workers that all saw the same outage
-    rebuild the pool once, not thirty times. Closing it fails the requests other
-    workers still have on it, which is the point — they were waiting on sockets the
-    proxy had already closed, and their retries get the fresh pool.
+    rebuild the pool once, not thirty times.
+
+    **It is set aside, not closed, because other workers are still reading from it.** It
+    used to be closed, on the belief that they were all waiting on sockets the proxy had
+    already dropped. But one failed connection says nothing about the others: seven in
+    ten of the 332 rebuilds between 2026-11-24 and 12-23 were set off by a connection
+    that would not open, or was dropped before it answered. And macOS does not wake a
+    thread whose socket is closed under it, so on the production host the healthy
+    replies beside a failure sat out the three-minute silence limit, were thrown away
+    half-read, and were asked for and paid for again: 31 minutes and 42 replies a night
+    in the week to 12-22. A worker whose own connection really has died still ends at
+    that limit, which is set on its request and not on the pool.
+
+    `keep_s` is how long a reply can still be arriving (:func:`_longest_reply_s`). After
+    that the client is closed by the next failure, or at exit: what one holds meanwhile
+    is small (:data:`MAX_RETIRED`), and not worth a thread to wait for it.
     """
-    with _RESET_LOCK:
-        for key, existing in list(_CLIENTS.items()):
-            if existing is client:
-                del _CLIENTS[key]
-                try:
-                    client.close()
-                except Exception:  # pragma: no cover - best effort on a broken pool
-                    log.debug("could not close a broken HTTP client", exc_info=True)
-                log.warning("rebuilt the %s HTTP connection pool after a network failure", key[0])
+    with _CLIENTS_LOCK:
+        key = next((key for key, used in _CLIENTS.items() if used is client), None)
+        if key is None:
+            return
+        del _CLIENTS[key]
+        now = time.monotonic()
+        _RETIRED.append((now + keep_s, client))
+        ended = []
+        while _RETIRED and (_RETIRED[0][0] <= now or len(_RETIRED) > MAX_RETIRED):
+            ended.append(_RETIRED.pop(0)[1])
+    for old in ended:
+        _close(old)
+    log.warning("rebuilt the %s HTTP connection pool after a network failure", key[0])
+
+
+def _longest_reply_s(settings: Settings) -> float:
+    """How long after it was asked a reply can still be arriving, in seconds.
+
+    A streamed one is held to `deepseek_timeout_s`, but that clock is only looked at when
+    something arrives, so it can end one whole silence (`deepseek_idle_timeout_s`) later.
+    One sent whole gets `deepseek_timeout_s` once it has a connection, which it may
+    wait `POOL_WAIT_S` for. The three together outlast either.
+    """
+    return settings.deepseek_timeout_s + settings.deepseek_idle_timeout_s + POOL_WAIT_S
+
+
+def _close(client: httpx.Client) -> None:
+    try:
+        client.close()
+    except Exception:  # pragma: no cover - best effort, on a broken pool or at shutdown
+        log.debug("could not close an HTTP client", exc_info=True)
 
 
 #: Failures that say the connection, not the request, is broken. A pool that saw
-#: one is rebuilt before the next attempt.
+#: one is replaced before the next attempt.
 _BROKEN_CONNECTION = (
     httpx.PoolTimeout,
     httpx.ConnectError,
@@ -311,18 +362,19 @@ _OUTAGE = _Outage()
 
 @atexit.register
 def close_clients() -> None:
-    """Close what was opened.
+    """Close what was opened, the clients :func:`reset_client` set aside included.
 
     Not required for correctness — the process is ending — but it keeps a
     long-lived `tracker serve` from accumulating a pool it will never use again,
-    and stops the test suite emitting unclosed-socket warnings.
+    and stops the test suite emitting unclosed-socket warnings. No reply is cut off by
+    it: the interpreter waits for a worker pool's threads before it runs this.
     """
-    for client in list(_CLIENTS.values()):
-        try:
-            client.close()
-        except Exception:  # pragma: no cover - shutdown is best-effort
-            log.debug("could not close an HTTP client", exc_info=True)
-    _CLIENTS.clear()
+    with _CLIENTS_LOCK:
+        clients = [*_CLIENTS.values(), *(client for _, client in _RETIRED)]
+        _CLIENTS.clear()
+        _RETIRED.clear()
+    for client in clients:
+        _close(client)
 
 
 def _backoff(attempt: int, *, settings: Settings, after: float | None = None) -> float:
@@ -1706,7 +1758,7 @@ class DeepSeekExtractor:
                 last = exc
                 self._owe(exc, body)
                 if isinstance(exc, _BROKEN_CONNECTION):
-                    reset_client(client)
+                    reset_client(client, keep_s=_longest_reply_s(self.settings))
                 # By type as well: a timeout's message is empty, and "LLM request
                 # error: " with nothing after it hid which failure this was.
                 log.warning(

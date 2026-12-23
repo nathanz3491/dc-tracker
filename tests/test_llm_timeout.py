@@ -97,8 +97,8 @@ def test_a_broken_connection_rebuilds_the_pool_before_the_retry(keyed, monkeypat
             side_effect=[httpx.PoolTimeout("no free connection"), httpx.Response(200, json=_OK)]
         )
         llm.DeepSeekExtractor(keyed).complete(system="s", user="u")
-    assert first.is_closed, "the broken pool was dropped"
     assert llm.api_client(keyed.deepseek_idle_timeout_s) is not first
+    assert not first.is_closed, "set aside, not closed: another worker may be reading from it"
 
 
 def test_an_unreachable_provider_fails_fast_then_is_tried_again(keyed, monkeypatch):
@@ -385,3 +385,194 @@ def test_streaming_can_be_turned_off(ledgered, monkeypatch):
         route = respx.post(ENDPOINT).respond(200, json=_OK)
         llm.DeepSeekExtractor(ledgered).complete(system="s", user="u")
     assert json.loads(route.calls[0].request.content)["stream"] is False
+
+
+# --- one failed connection, and the replies beside it ----------------------------
+
+
+@pytest.fixture
+def own_pools(monkeypatch):
+    """No shared client when the test starts, as in a new process, and none after it."""
+    from tracker import llm
+
+    monkeypatch.setattr(llm, "_CLIENTS", {})
+    monkeypatch.setattr(llm, "_RETIRED", [])
+    yield
+    llm.close_clients()
+
+
+@pytest.fixture
+def provider(ledgered, own_pools, monkeypatch):
+    """A provider on loopback that the test paces, over real sockets.
+
+    The first time it is asked, a prompt beginning `dropped` has its connection closed
+    with no reply, and one beginning `held` gets its first word and then nothing until
+    `finish` is set. Everything else, a second try included, is answered whole at once.
+    So `asked` shows which replies were thrown away and asked for again, and `clients`
+    which pool each attempt went out on.
+    """
+    import contextlib
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from types import SimpleNamespace
+
+    from tracker import llm
+
+    state = SimpleNamespace(
+        asked=[], clients=[], under_way=threading.Semaphore(0), finish=threading.Event()
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = self.rfile.read(int(self.headers["Content-Length"]))
+            prompt = json.loads(request)["messages"][-1]["content"]
+            state.asked.append(prompt)
+            first = state.asked.count(prompt) == 1
+            if first and prompt.startswith("dropped"):
+                return
+            with contextlib.suppress(OSError):  # a caller that gave up has hung up
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(_sse(_delta(content=prompt), done=False).encode())
+                if first and prompt.startswith("held"):
+                    state.under_way.release()
+                    state.finish.wait(30)
+                self.wfile.write(_sse(_delta(content=", whole"), _finish()).encode())
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    ).start()
+    monkeypatch.setattr(
+        ledgered, "deepseek_base_url", f"http://127.0.0.1:{httpd.server_address[1]}"
+    )
+    monkeypatch.setattr(llm.time, "sleep", lambda _s: None)  # the wait before a retry
+    real = llm.api_client
+
+    def recording(timeout_s: float = 600.0):
+        client = real(timeout_s)
+        state.clients.append(client)
+        return client
+
+    monkeypatch.setattr(llm, "api_client", recording)
+    extractor = llm.DeepSeekExtractor(ledgered)
+    state.ask = lambda prompt: extractor.complete(system="s", user=prompt).text
+    yield state
+    state.finish.set()
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_a_failed_call_leaves_the_replies_beside_it_alone(ledgered, provider, monkeypatch):
+    """One failed connection used to close the pool all six workers share. macOS does not
+    wake a thread whose socket is closed under it, so on the production host the other
+    five replies sat out the three-minute silence limit, were thrown away half-read and
+    were asked for, and paid for, again: 31 minutes and 42 replies a night."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tracker import llm
+
+    # So that this fails in seconds, not minutes, if it ever comes back.
+    monkeypatch.setattr(ledgered, "deepseek_idle_timeout_s", 10.0)
+    held = [f"held {n}" for n in range(5)]
+    with ThreadPoolExecutor(5) as workers:
+        replies = [workers.submit(provider.ask, prompt) for prompt in held]
+        for _ in replies:
+            assert provider.under_way.acquire(timeout=10), "five replies are under way"
+        assert provider.ask("dropped") == "dropped, whole", "failed once, then answered"
+        provider.finish.set()
+        assert [reply.result() for reply in replies] == [f"{prompt}, whole" for prompt in held]
+    assert sorted(provider.asked) == ["dropped", "dropped", *held], "each reply asked for once"
+
+    old, fresh = provider.clients[0], provider.clients[-1]
+    assert provider.clients == [old] * 6 + [fresh] and fresh is not old
+    assert not old.is_closed, "set aside, not closed under its readers"
+
+    # Kept for longer than any reply may run (its deadline, then one last silence), closed
+    # by the next failure after that, and at exit whatever is left.
+    ((until, kept),) = llm._RETIRED
+    assert kept is old
+    longest = ledgered.deepseek_timeout_s + ledgered.deepseek_idle_timeout_s
+    assert until > time.monotonic() + longest
+    monkeypatch.setattr(llm.time, "monotonic", lambda: until)
+    llm.reset_client(fresh, keep_s=60.0)
+    assert old.is_closed and not fresh.is_closed
+    llm.close_clients()
+    assert fresh.is_closed
+
+
+def test_a_dead_connection_still_ends_at_the_silence_limit(ledgered, provider, monkeypatch, caplog):
+    """Nobody closes the pool under a worker whose own connection really has died, so what
+    ends its wait must be the limit it always had, whether or not its pool is retired."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(ledgered, "deepseek_idle_timeout_s", 0.5)
+    with ThreadPoolExecutor(1) as worker:
+        silent = worker.submit(provider.ask, "held")
+        assert provider.under_way.acquire(timeout=10)
+        assert provider.ask("dropped") == "dropped, whole"
+        assert silent.result(timeout=10) == "held, whole"
+    assert "ReadTimeout nothing sent for" in caplog.text
+    assert provider.asked.count("held") == 2, "given up on, and asked again"
+
+
+def test_thirty_workers_that_saw_one_outage_share_one_fresh_pool(own_pools, caplog):
+    """The pool is rebuilt once, and the workers that come back for it together get the
+    same one: building it takes long enough that each used to build its own."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tracker import llm
+
+    broken = llm.api_client(180.0)
+    together = threading.Barrier(30)
+
+    def retry(_worker: int) -> httpx.Client:
+        together.wait()
+        llm.reset_client(broken, keep_s=60.0)
+        return llm.api_client(180.0)
+
+    with ThreadPoolExecutor(30) as workers:
+        got = list(workers.map(retry, range(30)))
+    assert len(set(got)) == 1 and broken not in got
+    assert caplog.text.count("rebuilt the api HTTP connection pool") == 1
+
+
+def test_retired_pools_do_not_pile_up(own_pools, monkeypatch):
+    """Each is closed once its time is up, and a network that answers some calls and drops
+    others, which nothing else limits, keeps `MAX_RETIRED` of them at most."""
+    from tracker import llm
+
+    class Pool:
+        is_closed = False
+
+        def close(self) -> None:
+            self.is_closed = True
+
+    clock = [1000.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+
+    def retire() -> Pool:
+        pool = llm._CLIENTS[("api", 180.0)] = Pool()
+        llm.reset_client(pool, keep_s=100.0)
+        return pool
+
+    first = retire()
+    clock[0] += 99.0
+    second = retire()
+    assert not first.is_closed
+    clock[0] += 1.0
+    third = retire()
+    assert first.is_closed and not second.is_closed
+
+    more = [retire() for _ in range(llm.MAX_RETIRED - 1)]
+    assert len(llm._RETIRED) == llm.MAX_RETIRED
+    assert second.is_closed and not third.is_closed, "the oldest goes first"
+    llm.close_clients()
+    assert third.is_closed and all(pool.is_closed for pool in more)
