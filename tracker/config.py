@@ -271,8 +271,8 @@ class Settings(BaseSettings):
     #: not one per project: a night's `risks confirm` alone is 40 of them a round, and
     #: `audit resolve` 60. The question each asks — does this sentence state this
     #: obstacle, which printed figure is this campus's — is the shape extraction
-    #: answers at `high`, and `max` on a 6,000-token reply budget is also how
-    #: `risks confirm` came back truncated and was retried. `max` stays one setting
+    #: answers at `high`, and `max` in the 6,000 tokens a reply was then allowed is also
+    #: how `risks confirm` came back truncated and was retried. `max` stays one setting
     #: away for anyone who measures it doing better.
     deepseek_judgement_effort: Literal["low", "high", "max"] = "high"
 
@@ -286,8 +286,10 @@ class Settings(BaseSettings):
     #: fields each time. Ten minutes matches `ollama_timeout_s`; a call that is
     #: genuinely stuck still ends.
     #:
-    #: A streamed call (:data:`deepseek_stream`) is held to this as a deadline; a
-    #: non-streamed one, which says nothing until it is done, as its read timeout.
+    #: A streamed call (:data:`deepseek_stream`) is held to this as a deadline, and a
+    #: reply still being written then comes back cut off, like one that reached its
+    #: length (`llm.assemble_stream`); a non-streamed one, which says nothing until it
+    #: is done, has it as its read timeout.
     deepseek_timeout_s: float = Field(default=600.0, gt=0)
 
     #: Stream API replies, so a dead connection shows itself in
@@ -629,28 +631,27 @@ class Settings(BaseSettings):
     # --- LLM cost bounds --------------------------------------------------
     #: Input truncation, in characters of markdown (~4 chars/token).
     max_input_chars: int = Field(default=24_000, ge=1_000)
-    #: Ceiling on one reply's completion tokens — a LIMIT, not a reservation.
-    #: Raising it costs nothing unless the model actually generates more.
+    #: The longest one reply may be, in tokens, reasoning included. **The one place a
+    #: reply's length is set**: no caller names one of its own.
     #:
-    #: 4096 was sized for MiniMax, whose models thought whether or not you asked
-    #: and whose ceilings were low. Two things changed together: DeepSeek v4 accepts
-    #: up to 384K, and extraction and inference now run with reasoning ON, which
-    #: spends this budget before a single character of the answer appears.
+    #: It is the provider's own maximum for the model the calls go to (OpenKodo's model
+    #: list gives 65,536 for DeepSeek's v4 flash), and a limit, not a reservation: a
+    #: reply costs what it writes. A dozen steps used to set their own, from 1,024 to
+    #: 24,000, and a reasoning model spends that before the first character of its
+    #: answer. In the week to 2026-12-22 about 25 replies a night still ended exactly on
+    #: one, ¥1.5 of answers paid for and thrown away. Given room they finish: of the 302
+    #: readings since 12-01 that passed 12,000 tokens, under a limit of 32,768, 292 ended
+    #: by themselves, at 16,400 on average.
     #:
-    #: At 4096 that combination starves. Extraction survives it — `crawl.py`
-    #: notices an unclosed `<think>`, retries at double the budget (capped at
-    #: `crawl.MAX_STARVED_RETRY_TOKENS`, and never below this ceiling) and tells the
-    #: model not to deliberate — but the recovery costs a second paid call and
-    #: suppresses the reasoning it was just given. `infer` does not survive it at
-    #: all: it logs and returns an empty Analysis, so the drawer's panel simply
-    #: comes back blank.
+    #: So this is not what bounds the cost. The night's money ceiling does that, and
+    #: `deepseek_timeout_s` ends a single reply that rambles on; one cut off by either
+    #: limit is asked again with reasoning off (`llm.complete_json`), because more room
+    #: alone never stopped a ramble: a turn cut off at 20,000 was once retried at 50,000
+    #: and used all of that too.
     #:
-    #: 32768 rather than 16384 because `infer` runs at `max` effort, whose whole
-    #: point is to deliberate at length, and whose failure is the silent one. The
-    #: headroom is free until it is used, and the alternative — a second budget
-    #: setting beside the second effort setting — is a knob per tier for a number
-    #: nobody would tune separately.
-    max_completion_tokens: int = Field(default=32768, ge=256)
+    #: Sent on every call, never left out: a provider's own default may be lower. A
+    #: local model is held to its context window instead (`llm.OllamaExtractor`).
+    max_completion_tokens: int = Field(default=65_536, ge=256)
     #: Hard cap on LLM calls per URL: one attempt plus one corrective retry.
     llm_max_attempts: int = Field(default=2, ge=1, le=5)
 

@@ -69,7 +69,7 @@ class _Model:
         self.reply = reply
         self.prompts: list[str] = []
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.prompts.append(user)
 
         class R:
@@ -287,7 +287,7 @@ def test_a_failed_call_is_kept_and_the_batch_goes_on(session):
     session.flush()
 
     class Flaky(_Model):
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             if len(self.prompts) == 1:
                 self.prompts.append(user)
                 raise RuntimeError("socket closed")

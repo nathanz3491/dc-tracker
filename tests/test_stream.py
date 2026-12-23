@@ -117,7 +117,7 @@ class _Streamer:
         self._pieces = pieces
         self.calls = 0
 
-    def stream(self, *, system, user, max_tokens):
+    def stream(self, *, system, user, max_tokens=None):
         self.calls += 1
         yield from self._pieces
 
@@ -127,7 +127,7 @@ class _NonStreamer:
         self._body = body
         self.calls = 0
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.calls += 1
 
         class R:
@@ -185,7 +185,7 @@ def test_a_stream_that_dies_partway_is_not_cached(session):
     class _Dies:
         model = "test-model"
 
-        def stream(self, *, system, user, max_tokens):
+        def stream(self, *, system, user, max_tokens=None):
             yield "Meta is building a 1 GW campus in New Albany and then"
             raise __import__("tracker.llm", fromlist=["LLMError"]).LLMError("connection reset")
 
@@ -388,24 +388,55 @@ def test_a_typo_in_the_effort_setting_fails_at_config_time():
         Settings(deepseek_api_key="test-key", deepseek_infer_effort="maximum")
 
 
-def test_the_reasoning_tiers_have_room_to_reason():
-    """The budget has to clear the deliberation, or the answer never starts.
-
-    Reasoning is spent from the same completion budget as the reply, before a
-    character of the answer appears. At MiniMax's 4096 this starved: extraction
-    recovers by paying for a second call that tells the model NOT to deliberate,
-    and `infer` does not recover at all — it returns an empty Analysis, which is
-    indistinguishable from having nothing to say.
-    """
+def test_every_tier_may_answer_at_the_providers_maximum():
+    """The owner asked on 2026-12-19 for the provider's maximum instead of tight limits:
+    reasoning is spent from the same room as the answer, before a character of it."""
     from tracker.config import Settings
-    from tracker.llm import default_extractor, reasoning_extractor
+    from tracker.llm import (
+        agent_extractor,
+        default_extractor,
+        fast_extractor,
+        judgement_extractor,
+        reasoning_extractor,
+    )
 
     settings = Settings(deepseek_api_key="test-key")
-    assert settings.max_completion_tokens >= 8192, (
-        "a thinking tier needs room for the deliberation AND the answer"
-    )
-    for tier in (default_extractor(settings), reasoning_extractor(settings)):
-        assert tier._budget(None) == settings.max_completion_tokens
+    assert settings.max_completion_tokens == 65_536
+    for tier in (
+        default_extractor,
+        reasoning_extractor,
+        judgement_extractor,
+        agent_extractor,
+        fast_extractor,
+    ):
+        sent = tier(settings)._payload(system="s", user="u", max_tokens=None, stream=False)
+        assert sent["max_tokens"] == 65_536, tier.__name__
+
+
+def test_no_step_sets_a_reply_length_of_its_own():
+    """`Settings.max_completion_tokens` is the one place. A dozen steps had their own,
+    and 25 replies a night ended exactly on one of them, paid for and thrown away; only
+    the morning review had been given the maximum the owner asked for."""
+    import ast
+
+    from tracker.config import package_root
+
+    #: The review's own `--max-tokens`, None unless a person gives it for one run.
+    passes_it_on = {"night/analyst.py"}
+    found = []
+    for path in sorted(package_root().rglob("*.py")):
+        where = path.relative_to(package_root()).as_posix()
+        if where == "llm.py" or where in passes_it_on:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"complete", "converse", "stream"}
+                and any(k.arg == "max_tokens" for k in node.keywords)
+            ):
+                found.append(f"{where}:{node.lineno}")
+    assert found == []
 
 
 def test_thinking_reaches_the_wire_as_the_documented_shape():
@@ -491,7 +522,7 @@ class _Runaway:
     def __init__(self) -> None:
         self.pieces_read = 0
 
-    def stream(self, *, system, user, max_tokens):
+    def stream(self, *, system, user, max_tokens=None):
         for piece in [
             "Meta is building a 1 GW campus in New Albany, now in construction.\n\n",
             "- **power gap** — no interconnection agreement is on file\n",
@@ -552,8 +583,8 @@ def test_ordinary_prose_is_not_mistaken_for_a_runaway():
 def test_a_models_token_ceiling_is_respected(session, monkeypatch):
     """A model that rejects the budget the rest accept gets a shorter ask, not a 400.
 
-    `MODEL_TOKEN_CAP` is empty against the v4 roster — the models take 384K, far
-    above anything asked for here — so the ceiling is injected rather than named.
+    `MODEL_TOKEN_CAP` is empty: what is asked for is what the model in use will give
+    (`Settings.max_completion_tokens`), so the ceiling is injected rather than named.
     The mechanism is what is under test: MiniMax's `M2-her` answered HTTP 400 to
     anything over 2048, which meant no briefing at all rather than a shorter one,
     and a roster that gains such a model again should not have to rediscover that.

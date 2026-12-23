@@ -874,8 +874,8 @@ One guard survives the move and earns its place:
 
 `MODEL_TOKEN_CAP` also survives, empty. It clamped the budget to the 2048 `M2-her`
 accepted — without it every request was an HTTP 400 and there was no briefing at
-all. The v4 models take 384K, far above anything asked for here, so today it is a
-no-op guarding a hazard that has happened once.
+all. Every call now asks for what the model in use will give, so today it is a no-op
+guarding a hazard that has happened once.
 
 The reply is markdown — one sentence, then two or three bullets — rendered to
 React elements by a small parser in `app.js`. Deliberately **not** `innerHTML`:

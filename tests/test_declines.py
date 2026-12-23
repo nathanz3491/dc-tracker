@@ -335,7 +335,7 @@ class _Reads:
     def __init__(self, reply: str):
         self.reply, self.asked = reply, 0
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.asked += 1
         return LLMReply(text=self.reply)
 
@@ -399,11 +399,11 @@ def test_a_model_decline_is_marked_and_a_failed_call_is_not(session):
     from tracker import audit
 
     class Declines:
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             return LLMReply(text='{"key": "s", "confidence": 0.9, "reason": "cannot tell"}')
 
     class Fails:
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             from tracker.llm import LLMError
 
             raise LLMError("HTTP 503")
@@ -417,7 +417,7 @@ def test_a_broken_search_is_not_an_answer_and_an_empty_one_is(session, monkeypat
     from tracker import audit
 
     class WantsMore:
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             return LLMReply(text='{"key": "m", "confidence": 0.3, "reason": "not in the row"}')
 
     project, finding = _audit_row(session)

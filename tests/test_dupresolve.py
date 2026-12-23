@@ -58,7 +58,7 @@ class _Model:
         self.replies = list(replies)
         self.prompts: list[str] = []
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.prompts.append(user)
         reply = self.replies.pop(0) if self.replies else json.dumps({"verdict": "unclear"})
 
@@ -480,11 +480,12 @@ def test_a_group_of_three_settles_in_one_run(session):
 
 
 def test_a_reply_cut_off_while_reasoning_says_so(session):
-    """It read as a broken model on the live database; it was a 700-token budget.
+    """It read as a broken model on the live database; it was a 700-token limit.
 
     Five of six pairs came back "unusable reply" because the reasoning never
-    reached the JSON. The two failures need opposite responses — a bigger budget
-    versus a look at the prompt — so they must not report as one.
+    reached the JSON. The two failures need opposite responses — a reply cut short
+    is the provider's doing, malformed JSON needs a look at the prompt — so they
+    must not report as one.
     """
 
     class _Truncated:
@@ -502,15 +503,7 @@ def test_a_reply_cut_off_while_reasoning_says_so(session):
     got = dupresolve.resolve_one(session, pair, extractor=_Truncated())
 
     assert got.action == "left"
-    assert "cut off while reasoning" in got.detail
-    assert str(dupresolve.MAX_TOKENS) in got.detail
-
-
-def test_the_budget_is_sized_for_reasoning_not_for_the_answer(session):
-    """Three fields out, a chain of thought's worth of room in."""
-    from tracker import audit
-
-    assert dupresolve.MAX_TOKENS >= audit.MAX_TOKENS
+    assert "cut off before its answer" in got.detail
 
 
 # --- what the widened evidence lets through, and what still stops -------------

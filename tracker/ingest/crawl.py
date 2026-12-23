@@ -147,19 +147,6 @@ SCALE_NOTE_MARKER = "plausibility ceiling"
 #: Marker inserted where the middle of an over-long article was dropped.
 TRUNCATION_MARKER = "\n\n[... middle of article omitted for length ...]\n\n"
 
-#: The most a retry after a starved reply may ask for, when doubling the ceiling
-#: would ask for more.
-#:
-#: The doubling was sized when the ceiling was 4,096 and a reasoning model starved
-#: inside it; 8,192 plus "do not deliberate" rescued those replies. At today's
-#: 32,768 the same doubling asks for 65,536, so one article could cost ~98,000
-#: output tokens across its two calls — and a reply that spends 32,768 tokens
-#: reasoning about a 24,000-character article is rambling, not short of room: the 9
-#: URLs failing "reply truncated" on a copy of production failed on every one of
-#: their 66 tries. So the retry doubles up to this, and never below the configured
-#: ceiling, which `Settings.max_completion_tokens` documents as a limit.
-MAX_STARVED_RETRY_TOKENS: Final = 32_768
-
 #: Subdomains a company publishes its own announcements under. Only consulted
 #: when the *parent* domain is already known to belong to an operator — see
 #: `classify_source_type`.
@@ -4173,14 +4160,13 @@ def extract_one(
     #: Same different request, but told what really happened: "spent its whole
     #: budget reasoning" would be false of a reply that was mostly answer.
     cut_off = False
-    #: The same model with reasoning off, for the retry after a starved reply. A
-    #: bigger budget with reasoning still on was measured to starve again as often
-    #: as not — see `llm.without_thinking`. None for an extractor with no reasoning
-    #: to switch off, which keeps the old bigger-budget retry.
+    #: The same model with reasoning off, for the retry after a starved reply. More
+    #: room with reasoning still on was measured to starve again as often as not —
+    #: see `llm.without_thinking`. None for an extractor with no reasoning to switch
+    #: off, whose retry is only told not to deliberate.
     quiet = without_thinking(extractor)
     for attempt in range(1, max(1, settings.llm_max_attempts) + 1):
         message = user
-        budget: int | None = None
         ask = extractor
         if starved:
             message = user + (
@@ -4192,18 +4178,14 @@ def extract_one(
                 "produced an answer. Do not deliberate. Emit the JSON object immediately, "
                 "with no prose and no code fences."
             )
-            if quiet is not None:
-                ask = quiet
-            else:
-                ceiling = settings.max_completion_tokens
-                budget = max(ceiling, min(ceiling * 2, MAX_STARVED_RETRY_TOKENS))
+            ask = quiet or extractor
         elif attempt > 1:
             message = (
                 user + "\n\nYour previous reply was not a single valid JSON object. "
                 "Return ONLY the JSON object, with no prose and no code fences."
             )
         try:
-            reply = ask.complete(system=prompt.system, user=message, max_tokens=budget)
+            reply = ask.complete(system=prompt.system, user=message)
         except LLMError as exc:
             outcome.status = "llm_error"
             outcome.error = str(exc)

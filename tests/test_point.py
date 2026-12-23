@@ -32,7 +32,7 @@ class _Answer:
     def __init__(self, body: str) -> None:
         self._body = body
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.user = user
 
         class R:

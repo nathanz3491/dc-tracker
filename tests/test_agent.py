@@ -247,36 +247,31 @@ def test_an_oversized_tool_result_is_clipped_so_one_article_cannot_eat_the_conte
 
 
 class _BudgetModel:
-    """Records the budget of every turn and can be told to truncate the first."""
+    """Records the reply length every turn asked for, and can be told to truncate one."""
 
     def __init__(self, *turns):
         self.turns = list(turns)
-        self.budgets: list[int] = []
+        self.budgets: list[int | None] = []
 
     def converse(self, *, system, messages, tools=None, max_tokens=None):
         self.budgets.append(max_tokens)
         return self.turns.pop(0) if self.turns else LLMReply(text="done")
 
 
-def test_a_truncated_turn_is_retried_once_at_the_bigger_budget():
-    """Truncation is the one failure worth paying twice for: the model had the
-    answer and ran out of room saying it, so a retry at the same budget would
-    stop in the same place."""
-    model = _BudgetModel(
-        LLMReply(text="I was mid-sente", finish_reason="length"),
-        LLMReply(text="", tool_calls=(_call("decide", verdict="same"),)),
-    )
+def test_a_truncated_turn_with_no_reasoning_to_switch_off_is_not_asked_again():
+    """The same request would stop in the same place, so what it said is kept as a
+    stop. It used to be asked again with more room, when there was more to give."""
+    model = _BudgetModel(LLMReply(text="I was mid-sente", finish_reason="length"))
 
     result = agent.run("go", tools=[_answer_tool()], extractor=model, system="s")
 
-    assert result.answered
-    assert model.budgets == [agent.MAX_TOKENS, agent.MAX_TOKENS_ESCALATED]
-    assert result.escalations == 1
+    assert (result.outcome, result.note) == ("stopped", "I was mid-sente")
+    assert len(model.budgets) == 1 and result.escalations == 0
 
 
-def test_the_bigger_budget_is_not_carried_into_the_next_step():
-    """One long deliberation must not raise the price of every step behind it."""
-    model = _BudgetModel(
+def test_reasoning_is_back_on_for_the_step_after_a_cut_off_one():
+    """One long deliberation must not cost every step behind it its reasoning."""
+    model = _ThinkingModel(
         LLMReply(text="cut off", finish_reason="length"),
         LLMReply(text="", tool_calls=(_call("look"),)),
         LLMReply(text="", tool_calls=(_call("decide", verdict="ok"),)),
@@ -290,11 +285,7 @@ def test_the_bigger_budget_is_not_carried_into_the_next_step():
 
     agent.run("go", tools=[looked, _answer_tool()], extractor=model, system="s")
 
-    assert model.budgets == [
-        agent.MAX_TOKENS,
-        agent.MAX_TOKENS_ESCALATED,
-        agent.MAX_TOKENS,
-    ]
+    assert model.efforts == ["high", None, "high"]
 
 
 def test_a_truncated_reply_that_still_carried_a_tool_call_is_not_retried():
@@ -307,12 +298,7 @@ def test_a_truncated_reply_that_still_carried_a_tool_call_is_not_retried():
 
     assert result.answered
     assert result.escalations == 0
-    assert model.budgets == [agent.MAX_TOKENS]
-
-
-def test_the_default_budgets_are_the_ones_that_were_asked_for():
-    assert agent.MAX_TOKENS == 20_000
-    assert agent.MAX_TOKENS_ESCALATED == 50_000
+    assert len(model.budgets) == 1
 
 
 def test_the_tools_are_offered_to_the_provider_as_schemas():
@@ -830,10 +816,11 @@ class _ThinkingModel(_BudgetModel):
         )
 
 
-def test_a_turn_cut_off_mid_reasoning_is_retried_without_reasoning_at_the_same_budget():
-    """A turn that spent its budget deliberating was not short of room. The retry at
-    50,000 was measured running to that ceiling too; with reasoning off the reply is
-    the tool call itself."""
+def test_a_turn_cut_off_mid_reasoning_is_retried_without_reasoning():
+    """A turn that spent all its room deliberating was not short of it: an older retry
+    with 50,000 tokens instead of 20,000 was measured using all of those too. With
+    reasoning off the reply is the tool call itself. Neither turn names a length: the
+    one setting (`Settings.max_completion_tokens`) is the provider's maximum."""
     model = _ThinkingModel(
         LLMReply(text="", finish_reason="length"),
         LLMReply(text="", tool_calls=(_call("decide", verdict="same"),)),
@@ -841,8 +828,8 @@ def test_a_turn_cut_off_mid_reasoning_is_retried_without_reasoning_at_the_same_b
     result = agent.run("go", tools=[_answer_tool()], extractor=model, system="s")
 
     assert result.answered
-    assert model.budgets == [agent.MAX_TOKENS, agent.MAX_TOKENS]
-    assert model.efforts == ["high", None]
+    assert model.budgets == [None, None]
+    assert model.efforts == ["high", None] and result.escalations == 1
     assert model.effort == "high", "the caller's extractor is not changed"
 
 

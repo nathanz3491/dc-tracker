@@ -175,9 +175,10 @@ stake pick the reading order rather than the row id — and rows with no quoted
 values are skipped outright, because a call that could only come back empty is not
 worth paying for.
 
-A truncated reply is said out loud rather than left in a table row: that call was
-paid for and returned nothing, which is **not** the same as finding no
-contradictions.
+A reply cut off before its answer is asked once more with reasoning off
+(`llm.complete_json`, which every question on this page goes through). One cut off
+again is said out loud rather than left in a table row: those calls were paid for and
+returned nothing, which is **not** the same as finding no contradictions.
 
 ## `logic conflicts` — proposes
 
@@ -396,7 +397,7 @@ searches for ~360,000 tokens. The loop every agent shares (`agent.run`) now give
 each tool a ration per question — eight `read_article`s, four `search_web`s — past
 which the tool answers that it is used up; tells the model, with two turns left, to
 answer with `leave_alone` if it cannot decide; retries a turn cut off mid-reasoning
-with reasoning off rather than at a bigger budget; and sends a tool-calling turn's
+with reasoning off; and sends a tool-calling turn's
 reasoning back with it, which DeepSeek's thinking mode requires — without it the next
 turn was refused with HTTP 400 and the answer already paid for was lost. Its searches are answered from a
 week-long cache (`search.CachedProvider`) when the same query was asked before.
@@ -773,7 +774,7 @@ Touching any of these means the poster is in scope. Re-render with
 
 | Concern | Where |
 | --- | --- |
-| The four layers, and the spend dials | `tracker/logic.py` — `review`, `MAX_TOKENS` |
+| The four layers, and a reply cut off before its answer | `tracker/logic.py` — `review`; `tracker/llm.py` — `complete_json`, `ran_out_of_room` |
 | Rules | `tracker/logic.py` — `check_rules`, `_check_stored_against_evidence`, `_nested_blocks`, `dedupe`, `ERROR`, `WARNING`; `tracker/blocks.py` — `structure`, `rollup` |
 | Suspected delays, and tranches past their date | `tracker/delays.py` — `assess`, `suspected_delay`, `suspected`, `tranche_state`, `period_end`, `read_as` |
 | Collisions and the per-field policy | `tracker/logic.py` — `check_collisions`, `why_decided`, `decision`; `tracker/upsert.py` — `FIELD_POLICY`, `Policy`, `resolve_field`, `claims_by_field` (the order), `stale_claims`, `STALE_AFTER`, `_moving_again` |

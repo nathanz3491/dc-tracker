@@ -878,9 +878,6 @@ def _claims_detail(project: Project, field: str) -> list[tuple[float, str, str, 
 #: is not symmetrical with the cost of asking a person.
 MIN_CONFIDENCE: Final = 0.6
 
-#: Room for the reasoning models, which think before they answer.
-MAX_TOKENS: Final = 8000
-
 
 @dataclass(frozen=True)
 class Verdict:
@@ -990,16 +987,14 @@ def ask_context(
     prompt_name: str = "audit-resolve-v1",
 ) -> Verdict:
     """`ask_model` on a context already built: the call and the reading of its reply."""
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
     from tracker.prompts import load_prompt
 
     options = actions_for(code)
     prompt = load_prompt(prompt_name)
     shown = {**context, "found_online": found_online or "  (nothing was searched for yet)"}
     try:
-        reply = extractor.complete(
-            system=prompt.system, user=prompt.render_user(**shown), max_tokens=MAX_TOKENS
-        )
+        reply = complete_json(extractor, system=prompt.system, user=prompt.render_user(**shown))
     except LLMError as exc:
         log.warning("audit resolve failed for project %s: %s", context.get("project_id"), exc)
         return Verdict("s", 0.0, "", outcome="rejected", note=f"call failed: {exc}", failed=True)
@@ -1535,7 +1530,6 @@ __all__ = [
     "ACTIONS",
     "DISMISS",
     "GIANT_UNCONFIRMED_MW",
-    "MAX_TOKENS",
     "MIN_CONFIDENCE",
     "SINGLE_CAMPUS_CEILING_MW",
     "USD_PER_MW_CEILING",

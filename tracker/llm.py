@@ -951,11 +951,17 @@ def assemble_stream(
     asked for them (`stream_options.include_usage`); a reply without them comes back
     with `usage` empty and the caller decides.
 
+    **A reply still being written at `deadline` is cut off there**, and says so the way
+    the provider says it of one that reached its length: `finish_reason` "length". It is
+    the same event by another clock, and every caller already knows what to do with it,
+    which is to ask again with reasoning off. It used to be raised as a network failure,
+    so the same request went out twice more, and a model that had rambled for ten
+    minutes was paid to ramble for thirty.
+
     Raises :class:`StreamCut` for a stream that stops before saying it is finished,
-    or that carries an error part-way, and `httpx.ReadTimeout` past `deadline`. Any
-    transport error raised here carries what had arrived as `partial`, in the same
-    shape: the provider bills a reply it had begun, so the caller still owes the
-    ledger for it (`DeepSeekExtractor._owe`).
+    or that carries an error part-way. Any transport error raised here carries what had
+    arrived as `partial`, in the same shape: the provider bills a reply it had begun, so
+    the caller still owes the ledger for it (`DeepSeekExtractor._owe`).
     """
     content: list[str] = []
     reasoning: list[str] = []
@@ -983,7 +989,8 @@ def assemble_stream(
     try:
         for raw in lines:
             if deadline is not None and now() > deadline:
-                raise httpx.ReadTimeout("the reply ran past its deadline")
+                finish = finish or "length"
+                break
             line = raw.strip()
             # Blank lines separate events; a line starting ":" is a keep-alive comment.
             if not line.startswith("data:"):
@@ -1269,8 +1276,9 @@ def _scan(text: str) -> str | None:
 #: is chosen for the *task* while the ceiling belongs to the *model*, and nothing
 #: that picks a budget should have to know the roster — MiniMax's `M2-her` answered
 #: HTTP 400 to anything over 2048, so a caller asking for the ordinary 4096 got
-#: nothing at all rather than a shorter reply. The v4 models take 384K, far above
-#: anything this tool asks for, so today the clamp is a no-op.
+#: nothing at all rather than a shorter reply. Every caller now asks for the most the
+#: model in use will give (`Settings.max_completion_tokens`), so today the clamp is a
+#: no-op.
 MODEL_TOKEN_CAP: dict[str, int] = {}
 
 
@@ -1702,13 +1710,18 @@ class DeepSeekExtractor:
         except httpx.ReadTimeout as exc:
             # httpx's own message is empty or generic; say which wait ran out.
             idle = self.settings.deepseek_idle_timeout_s
-            why = str(exc) if "deadline" in str(exc) else f"nothing sent for {idle:.0f}s"
-            again = httpx.ReadTimeout(why)
+            again = httpx.ReadTimeout(f"nothing sent for {idle:.0f}s")
             again.partial = getattr(exc, "partial", None)  # type: ignore[attr-defined]
             raise again from exc
         if not data.get("usage"):
             data["usage"] = estimated_usage(body, data)
-            if not _STREAM_OFF.is_set():
+            if time.monotonic() > deadline:
+                # Cut off by us, before the chunk that carries the counts.
+                log.warning(
+                    "a reply still being written after %.0fs was cut off there",
+                    self.settings.deepseek_timeout_s,
+                )
+            elif not _STREAM_OFF.is_set():
                 log.warning(
                     "a streamed reply came back without its token counts; the ledger "
                     "estimates this one, and the rest of this run is sent whole"
@@ -1931,7 +1944,14 @@ class OllamaExtractor:
                 # provider does not also switch temperament.
                 "temperature": 0.1,
                 "top_p": 0.9,
-                "num_predict": max_tokens or self.settings.max_completion_tokens,
+                # Held to the window, which the API's replies are not: here the prompt
+                # and the reply share it, and one that outgrows it pushes the
+                # instructions out to make room and writes on without them, at tens of
+                # tokens a second.
+                "num_predict": min(
+                    max_tokens or self.settings.max_completion_tokens,
+                    self.settings.ollama_num_ctx,
+                ),
                 # The silent-truncation guard this class exists for.
                 "num_ctx": self.settings.ollama_num_ctx,
             },
@@ -2118,6 +2138,50 @@ def without_thinking(extractor: Any) -> Any | None:
     return quiet
 
 
+def ran_out_of_room(reply: Any) -> bool:
+    """Did a limit cut this reply off, rather than the model finishing badly?
+
+    `finish_reason == "length"` is the provider saying so, and it is the only signal
+    that works wherever the cut landed. The first version of this sniffed for an
+    unclosed `<think>` tag, which catches a reply severed mid-reasoning and misses one
+    severed mid-JSON — and the second is indistinguishable from a model that simply
+    returned prose. Observed live: a reply that had closed its reasoning and was then
+    cut off got reported as "unusable JSON", sending the reader to look at the prompt
+    when the answer was the room it had.
+
+    The tag check stays as a fallback for a provider that omits the field.
+    """
+    if (getattr(reply, "finish_reason", None) or "").lower() in {"length", "max_tokens"}:
+        return True
+    lowered = (getattr(reply, "text", "") or "").lower()
+    return _THINK_OPEN in lowered and _THINK_CLOSE not in lowered
+
+
+def complete_json(extractor: Extractor, *, system: str, user: str) -> LLMReply:
+    """One question whose answer is a JSON object, asked once more with reasoning off
+    when the reply holds none.
+
+    A model that is still reasoning when its reply is cut off, by its length or by its
+    time, never reached the answer, and asked the same way again it reasons as long
+    again. With reasoning off the reply *is* the answer (:func:`without_thinking`). One
+    rule for every such question, because only the article reader, the rule reader and
+    the agent had it: an obstacle, an implausible figure or a campus's tranches whose
+    reply ran out was paid for and dropped, about seven a night in the week to
+    2026-12-22.
+
+    Returns the reply for the caller to parse, and to report when the second one holds no
+    answer either (:func:`ran_out_of_room` says which way it failed).
+    """
+    reply = extractor.complete(system=system, user=user)
+    quiet = without_thinking(extractor)
+    if quiet is not None:
+        try:
+            parse_json_object(reply.text)
+        except ValueError:
+            return quiet.complete(system=system, user=user)
+    return reply
+
+
 def default_extractor(settings: Settings | None = None) -> Extractor:
     """Extraction, **with reasoning on**.
 
@@ -2257,11 +2321,13 @@ __all__ = [
     "build_extractor",
     "check_peak",
     "choose_route",
+    "complete_json",
     "deepseek_balance",
     "default_extractor",
     "fast_extractor",
     "judgement_extractor",
     "parse_json_object",
+    "ran_out_of_room",
     "reasoning_extractor",
     "spend_command",
     "spend_stage",

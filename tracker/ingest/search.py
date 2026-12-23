@@ -943,7 +943,7 @@ def generate_queries(
     known_text = "\n".join(f"- {k}" for k in (known or [])[:60]) or "- (nothing yet)"
     user = string.Template(QUERY_PROMPT_USER).safe_substitute(count=count, known=known_text)
     try:
-        reply = extractor.complete(system=QUERY_PROMPT_SYSTEM, user=user, max_tokens=4096)
+        reply = extractor.complete(system=QUERY_PROMPT_SYSTEM, user=user)
     except LLMError as exc:
         raise SearchError(f"could not generate queries: {exc}") from exc
 

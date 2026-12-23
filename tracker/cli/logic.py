@@ -183,10 +183,9 @@ def logic_check(
     # produced nothing, and the one reading it must not take that for "clean".
     if report.unreadable.get("truncated"):
         console.print(
-            f"[yellow]{report.unreadable['truncated']} row(s) ran out of room while the "
-            f"model was reasoning[/yellow] [dim]— those calls were paid for and returned "
-            f"nothing. That is not the same as finding no contradictions; raise "
-            f"MAX_TOKENS in tracker/logic.py (currently {logic_mod.MAX_TOKENS}).[/dim]"
+            f"[yellow]{report.unreadable['truncated']} row(s) had every reply cut off "
+            "before its answer[/yellow] [dim]— those calls were paid for and returned "
+            "nothing. That is not the same as finding no contradictions.[/dim]"
         )
     if report.unreadable.get("unusable") or report.unreadable.get("error"):
         console.print(

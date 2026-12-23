@@ -21,7 +21,7 @@ class _Writer:
         self._body = body
         self.calls = 0
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.calls += 1
         self.user = user
         self.system = system
@@ -313,7 +313,7 @@ def test_the_sentinel_does_not_cut_an_analytical_briefing(session):
     class _Streamer:
         model = "test-model"
 
-        def stream(self, *, system, user, max_tokens):
+        def stream(self, *, system, user, max_tokens=None):
             yield from pieces
 
     text = "".join(overview.stream(project, extractor=_Streamer()))
@@ -329,7 +329,7 @@ def test_the_sentinel_still_cuts_a_model_that_starts_over(session):
     class _Streamer:
         model = "test-model"
 
-        def stream(self, *, system, user, max_tokens):
+        def stream(self, *, system, user, max_tokens=None):
             yield body
 
     text = "".join(overview.stream(project, extractor=_Streamer()))
@@ -338,22 +338,19 @@ def test_the_sentinel_still_cuts_a_model_that_starts_over(session):
     assert "## How much to trust this" in text, "it cut before the answer finished"
 
 
-def test_the_token_ceiling_leaves_room_for_the_longer_answer(session):
-    """400 words of visible answer, all of it visible.
-
-    This panel is served by the one tier that does not think, so the whole budget
-    is the answer — the old 4096 was sized against a sentence and two bullets, not
-    against reasoning it never pays for.
-    """
+def test_the_briefing_names_no_length_of_its_own(session):
+    """A cut-off briefing is worse than none, and on a night the provider reasoned when
+    told not to, a small limit was spent before the first visible word. What ends one that
+    runs on is the sentinel (`overview.RUNAWAY`)."""
     asked = {}
 
     class _Counting(_Writer):
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             asked["max_tokens"] = max_tokens
             return super().complete(system=system, user=user, max_tokens=max_tokens)
 
     overview.write(_project(session), extractor=_Counting(V3_BRIEFING))
-    assert asked["max_tokens"] == overview.MAX_TOKENS >= 8192
+    assert asked == {"max_tokens": None}
 
 
 def test_a_provider_that_is_down_is_said_so_not_called_an_empty_answer(session):
@@ -365,7 +362,7 @@ def test_a_provider_that_is_down_is_said_so_not_called_an_empty_answer(session):
     class _Down:
         model = "test-model"
 
-        def stream(self, *, system, user, max_tokens):
+        def stream(self, *, system, user, max_tokens=None):
             raise LLMError(
                 'OpenCode Go returned HTTP 503: {"error":{"message":"Endpoint is unavailable."}}'
             )

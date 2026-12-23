@@ -115,26 +115,7 @@ FAR_APART_KM: Final = 25.0
 #: apart before geography refuses it, which still separates one metro from the next.
 TOWN_CENTRE_KM: Final = 20.0
 
-#: Tokens per call, matching `audit.MAX_TOKENS`. Large because the budget covers
-#: the model's *reasoning*, not its answer — the answer is three fields. Set to 700
-#: on the first cut, which read like a broken model on the live database: five of
-#: six pairs came back "unusable reply" because the reasoning never reached the
-#: JSON, and the one that answered was the one with the least to think about.
-MAX_TOKENS: Final = 8000
-
 VERDICTS: Final = ("same", "different", "unclear")
-
-
-def _ran_out_of_room(reply: Any) -> bool:
-    """Did the budget cut the reply off, rather than the model finishing badly?
-
-    `logic._ran_out_of_room` has the full argument for why `finish_reason` is the
-    only signal that works wherever the cut landed. Shared by import rather than
-    re-derived, so the two cannot disagree about what truncation looks like.
-    """
-    from tracker.logic import _ran_out_of_room as detect
-
-    return detect(reply)
 
 
 def km_apart(a: Project, b: Project) -> float | None:
@@ -377,7 +358,13 @@ def ask_model(
     model cannot name which row survives, cannot merge anything, and cannot edit a
     field — every consequence is decided here from its verdict.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import (
+        LLMError,
+        LLMJsonError,
+        complete_json,
+        parse_json_object,
+        ran_out_of_room,
+    )
     from tracker.prompts import load_prompt
 
     prompt = load_prompt(prompt_name)
@@ -386,9 +373,7 @@ def ask_model(
         "evidence": evidence_block(a, b, pair),
     }
     try:
-        reply = extractor.complete(
-            system=prompt.system, user=prompt.render_user(**context), max_tokens=MAX_TOKENS
-        )
+        reply = complete_json(extractor, system=prompt.system, user=prompt.render_user(**context))
     except LLMError as exc:
         log.warning("duplicates resolve failed for #%s/#%s: %s", a.id, b.id, exc)
         return Judgement("unclear", 0.0, "", outcome="rejected", note=f"call failed: {exc}")
@@ -397,24 +382,21 @@ def ask_model(
         payload = parse_json_object(reply.text)
     except (LLMJsonError, ValueError):
         # Two failures that call for opposite responses, and reporting them as one
-        # is what made a token budget look like a model that could not answer:
-        # a truncated reply needs a bigger budget, malformed JSON needs a look at
-        # the prompt. Borrowed from `logic._ran_out_of_room`, which learned it the
-        # same way.
-        if _ran_out_of_room(reply):
+        # is what made a reply cut short look like a model that could not answer:
+        # that is the provider's doing, malformed JSON needs a look at the prompt.
+        if ran_out_of_room(reply):
             log.warning(
-                "duplicates resolve ran out of room while reasoning about #%s/#%s — it never "
-                "reached the JSON. Raise MAX_TOKENS (currently %d); this is not a verdict.",
+                "duplicates resolve: every reply about #%s/#%s was cut off before its "
+                "answer; this is not a verdict",
                 a.id,
                 b.id,
-                MAX_TOKENS,
             )
             return Judgement(
                 "unclear",
                 0.0,
                 "",
                 outcome="rejected",
-                note=f"the reply was cut off while reasoning — MAX_TOKENS is {MAX_TOKENS}",
+                note="the reply was cut off before its answer",
             )
         return Judgement("unclear", 0.0, "", outcome="rejected", note="unusable reply")
 

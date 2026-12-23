@@ -53,8 +53,11 @@ def run_cmd(
     ] = analyst.BUDGET_CNY,
     flags: Annotated[int, typer.Option("--flags", help="Values to flag, exactly.")] = analyst.FLAGS,
     max_tokens: Annotated[
-        int, typer.Option("--max-tokens", help="Tokens one reply may use.")
-    ] = analyst.MAX_TOKENS,
+        int | None,
+        typer.Option(
+            "--max-tokens", help="Tokens one reply may use; default the provider's maximum."
+        ),
+    ] = None,
 ) -> None:
     """Have a model review one night: a note, flags for a person, proposals. Read-only.
 
@@ -132,8 +135,11 @@ def backtest_cmd(
         float, typer.Option("--budget", help="Yuan each incident's calls may spend.")
     ] = analyst.BUDGET_CNY,
     max_tokens: Annotated[
-        int, typer.Option("--max-tokens", help="Tokens one reply may use.")
-    ] = analyst.MAX_TOKENS,
+        int | None,
+        typer.Option(
+            "--max-tokens", help="Tokens one reply may use; default the provider's maximum."
+        ),
+    ] = None,
 ) -> None:
     """Three past incidents its prompt never mentions, for a person to judge its diagnosis.
 

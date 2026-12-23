@@ -66,7 +66,7 @@ class _Model:
         self.reply = reply if isinstance(reply, str) else json.dumps(reply)
         self.prompts: list[str] = []
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.prompts.append(user)
 
         class R:

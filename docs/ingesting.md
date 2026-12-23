@@ -147,7 +147,9 @@ truncated silently** — an extraction would quietly read half the article and
 the evidence gate would reject quotes the model never saw.
 `TRACKER_OLLAMA_TIMEOUT_S` (default 600) is far above the API's, because a
 local model generates at tens of tokens a second and a timeout that fires
-mid-generation wastes everything already computed.
+mid-generation wastes everything already computed. A local reply is also held to
+that context window, the one reply limit left (see the next section): here the prompt
+and the reply share it, and a reply that outgrows it pushes the instructions out.
 
 The flag is named `--llm-provider`, not `--llm`, because `--llm/--no-llm`
 already means "let a model decide at all" on the three resolve commands — the
@@ -166,6 +168,25 @@ in the prompt, the least demanding question the tool asks, so it is where a free
 model is worth trying first. `scripts/overnight.sh --local-judgement` sets it for one
 night. The model has to be pulled first (`ollama pull`, the tag in
 `TRACKER_OLLAMA_MODEL`), and the same caveat applies: read a night's rulings.
+
+## How long a reply may be, and what becomes of one cut off
+
+Every call may answer at the provider's maximum, 65,536 tokens for this model.
+`TRACKER_MAX_COMPLETION_TOKENS` is the one place that is set. Reasoning is spent from
+the same room as the answer, so a small limit saves nothing: it cuts the model off on
+the way to its answer and the reply is paid for all the same. Until 2026-12-23 a dozen
+steps each had a limit of their own, from 1,024 to 24,000 tokens, and about 25 replies a
+night ended exactly on one, ¥1.5 of them. Of the article readings since 12-01 that
+passed 12,000 tokens with room to go on, 97% finished by themselves, at 16,400 on
+average. A night's cost is bounded by its money, not by the length of a reply.
+
+A reply can still be cut off: at that maximum, at the ten minutes one reply may take
+(`TRACKER_DEEPSEEK_TIMEOUT_S`), or by the provider, which stopped twelve replies at
+exactly 16,000 tokens on 2026-12-23, whatever had been asked for. It is then asked
+**once more with reasoning off**, never with more room, because a model still
+deliberating at the end of one reply deliberates to the end of the next. The question
+that still has no answer is said to have been cut off, which is not the same as an
+answer of "nothing found", and is asked again another night.
 
 ## What a call costs, and when it costs double
 

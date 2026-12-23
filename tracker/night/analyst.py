@@ -20,10 +20,10 @@ check, and may propose rules. Nothing it says is applied.
   reads every ledger in the directory, so its spend comes out of the same month).
 * **The 12-18 lesson.** That night the director's first two replies each spent the
   whole 20,000-token output limit reasoning and came back empty. A reply here may use
-  the provider's maximum (:data:`MAX_TOKENS`). A reply cut off for length, or empty with
-  no tool call, or past the time one reply may take, is asked once more with reasoning
-  switched off, offered only the answering tools, and the review ends there with
-  whatever it has. It is never
+  the provider's maximum, as every reply now may (`Settings.max_completion_tokens`). One
+  cut off all the same, at that length or at the time one reply may take, or empty with
+  no tool call, is asked once more with reasoning switched off, offered only the
+  answering tools, and the review ends there with whatever it has. It is never
   continued after that turn: a tool-calling turn sent back without its reasoning
   breaks DeepSeek's thinking mode (HTTP 400), which lost a paid ruling on 10-13.
 * **Judged without a person** (:func:`score`): its flags against the answer key, and
@@ -67,12 +67,6 @@ BUDGET_CNY: Final = 1.0
 MAX_TURNS: Final = 8
 #: Reading-tool calls in one review.
 LOOKUPS: Final = 10
-#: Tokens one reply may use: the provider's maximum output for this model family.
-#: OpenKodo's model list gives 65,536 for DeepSeek's v4 flash, and a smaller limit is
-#: how a reply comes back empty and marked cut off: on 2026-12-18 the director's two
-#: replies each used all of its 20,000 reasoning and never answered. `--max-tokens`
-#: overrides it for one run.
-MAX_TOKENS: Final = 65_536
 #: Turns left when the model is told to answer now.
 WRAP_UP: Final = 2
 #: Seconds to wait before asking a failing provider again.
@@ -168,19 +162,8 @@ _LAST_TRY: Final = (
 )
 
 
-#: How the client reports a streamed reply that ran past the time a whole reply may
-#: take (`llm.assemble_stream`), once its own attempts are spent. A reply allowed
-#: 65,536 tokens can reason past that time, and asking again asks for the same long
-#: reply: it is a cut-off by the clock, and is answered as one.
-_PAST_DEADLINE: Final = "past its deadline"
-
-
 class _Ended(Exception):
     """The review stops here: a spent budget, a provider that will not answer."""
-
-
-class _RanLong(Exception):
-    """A reply ran past the time one may take: cut off by the clock, not the limit."""
 
 
 # --- the prompt ---------------------------------------------------------------------------
@@ -1301,7 +1284,7 @@ class Analyst:
         flags: int = FLAGS,
         budget: float = BUDGET_CNY,
         spent: Callable[[], float] = lambda: 0.0,
-        max_tokens: int = MAX_TOKENS,
+        max_tokens: int | None = None,
         settings: Any = None,
         night: str = "",
         mode: str = "night",
@@ -1351,18 +1334,13 @@ class Analyst:
                     messages.append(
                         {"role": "user", "content": _WRAP_UP_TEXT.format(turns=WRAP_UP)}
                     )
-                try:
-                    reply = self._ask(self.extractor, messages, self.schemas, review, quiet=False)
-                except _RanLong:
-                    why = "ran past the time a reply may take"
-                    ended = self._last_try(messages, review, why=why)
-                    break
+                reply = self._ask(self.extractor, messages, self.schemas, review, quiet=False)
                 if not reply.tool_calls:
                     cut = reply.finish_reason == "length"
                     empty = not (reply.text or "").strip()
                     if cut or empty or nudged:
                         why = (
-                            "was cut off at the length limit"
+                            "was cut off before it ended"
                             if cut
                             else "was empty"
                             if empty
@@ -1432,9 +1410,7 @@ class Analyst:
         quiet: bool,
     ) -> Any:
         """One model call, after the money is checked. A provider error is asked again
-        after each of PATIENCE's waits; a missing key or a refused route is not, and
-        neither is a reply that ran past its time, which the caller retries with
-        reasoning off."""
+        after each of PATIENCE's waits; a missing key or a refused route is not."""
         from tracker.llm import LLMError, LLMUnavailable, spend_command, spend_stage
 
         waits = list(PATIENCE)
@@ -1453,8 +1429,6 @@ class Analyst:
             except LLMUnavailable as exc:
                 raise _Ended(f"the model is unavailable: {exc}") from exc
             except LLMError as exc:
-                if not quiet and _PAST_DEADLINE in str(exc):
-                    raise _RanLong(str(exc)) from exc
                 if not waits:
                     raise _Ended(f"the model failed: {exc}") from exc
                 self.sleep(waits.pop(0))
@@ -1758,7 +1732,7 @@ def review_night(
     against: Path | None = None,
     budget: float = BUDGET_CNY,
     flags: int = FLAGS,
-    max_tokens: int = MAX_TOKENS,
+    max_tokens: int | None = None,
     extractor: Any = None,
     sleep: Callable[[float], None] | None = None,
     now: dt.datetime | None = None,
@@ -1802,7 +1776,7 @@ def _hold_review(
     records: Sequence[record_mod.StepRecord],
     flags: int,
     budget: float,
-    max_tokens: int,
+    max_tokens: int | None,
     sleep: Callable[[float], None] | None,
     now: dt.datetime,
 ) -> Review:
@@ -2006,7 +1980,7 @@ def backtest(
     runs: Path,
     settings: Any,
     budget: float = BUDGET_CNY,
-    max_tokens: int = MAX_TOKENS,
+    max_tokens: int | None = None,
     extractor: Any = None,
     sleep: Callable[[float], None] | None = None,
 ) -> list[Trial]:
@@ -2095,7 +2069,6 @@ __all__ = [
     "INCIDENTS",
     "LEDGER_COMMAND",
     "LOOKUPS",
-    "MAX_TOKENS",
     "MAX_TURNS",
     "REASONS",
     "Analyst",

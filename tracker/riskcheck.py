@@ -51,9 +51,6 @@ from tracker.vocab import OPEN_RISK_STATUS
 
 log = logging.getLogger(__name__)
 
-#: Room for a reasoning model to read a whole article before answering.
-MAX_TOKENS: Final = 6000
-
 #: Characters of the article shown. Long enough for a full news piece; short
 #: enough that a 40-page filing does not become one prompt.
 ARTICLE_BUDGET: Final = 24_000
@@ -364,13 +361,11 @@ def _prompt_user(
 
 def ask(question: Question, *, extractor, prompt_name: str = "risk-confirm-v1") -> Judgement:
     """The one model call. Touches no database: everything it needs is in `question`."""
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
     from tracker.prompts import load_prompt
 
     try:
-        reply = extractor.complete(
-            system=load_prompt(prompt_name).system, user=question.user, max_tokens=MAX_TOKENS
-        )
+        reply = complete_json(extractor, system=load_prompt(prompt_name).system, user=question.user)
     except LLMError as exc:
         log.warning("risk confirmation failed for risk %s: %s", question.risk_id, exc)
         return Judgement(question.risk_id, "error", reason=str(exc)[:160])
