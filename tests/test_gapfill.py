@@ -894,6 +894,52 @@ def test_the_page_does_not_mark_a_figure_it_may_not_set_as_the_one_kept(session,
     }
 
 
+def test_the_page_never_explains_a_choice_over_a_figure_that_was_not_in_the_running(
+    session, thin, cached
+):
+    """DC Blox Conyers, 2026-12-23: beside $800 million kept, "kept the newer reading
+    (2026-09-15 over 2026-10-05)" was said of the search agent's $1.176 billion, the later
+    of the two dates being the one that lost. The figure was never weighed."""
+    from tracker import facts
+    from tracker.export import _claims_json
+    from tracker.upsert import recompute_from_sources
+
+    def sentence(**changes):
+        for name, value in changes.items():
+            setattr(found, name, value)
+        session.flush()
+        recompute_from_sources(session, thin)
+        facts.rebuild(session, thin)
+        env = _claims_json(thin)["investment_usd"]
+        assert "why" not in env and "decided_by" not in env
+        return env["set_aside"]
+
+    _night(session, thin, _Model(_COST), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _URL]
+    kept = _read(session, thin, 800_000_000, url="https://example.test/county", quote="$800M")
+    kept.fields = "investment_usd"
+    only_agent = (
+        "Not weighed against it: 1 found only by the search agent, which may not set this field."
+    )
+    assert sentence() == only_agent
+    assert thin.investment_usd == 800_000_000
+    # As the agent's citations were written until 2026-12-23, and once it is ruled out.
+    old = {"unconfirmed_fields": None, "unconfirmed_reasons": None, "fields": "investment_usd"}
+    assert sentence(**old) == only_agent
+    ruled = {
+        "unconfirmed_fields": "investment_usd",
+        "unconfirmed_reasons": json.dumps({"investment_usd": "misread"}),
+    }
+    assert sentence(**ruled) == "Not weighed against it: 1 ruled out."
+
+    # With the other one refused too, none is kept and nothing "won".
+    kept.unconfirmed_fields, kept.fields = "investment_usd", None
+    kept.unconfirmed_reasons = json.dumps({"investment_usd": "purchase_price"})
+    assert sentence() == (
+        "None of these is used: 1 refused as not this campus's figure; 1 ruled out."
+    )
+
+
 def test_a_fact_added_to_a_citation_leaves_its_tranches_ruled_out(session, thin, cached):
     """An operator ruled this article's tranches out of the row. Adding a fact to the
     citation dropped the ruling, and the tranches came back."""

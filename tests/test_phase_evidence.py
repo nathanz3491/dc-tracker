@@ -134,7 +134,8 @@ def test_unquoted_disagreement_is_not_called_different_scopes(session):
     recompute_from_sources(session, project)
     env = export._claims_json(project)["phase"]
     assert "why" not in env, "no quoted claim disagrees"
-    assert env["unquoted_rivals"] == 1, "the unquoted 'operational' does disagree"
+    # The unquoted "operational" does disagree.
+    assert env["set_aside"] == "Not weighed against it: 1 without a usable quote."
 
 
 # --- a forecast is not a milestone ---------------------------------------------------
