@@ -351,12 +351,11 @@ import dataclasses
 import datetime as dt
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Final, NamedTuple, Protocol
@@ -444,6 +443,30 @@ def _month_begun(line: bytes) -> str | None:
     return stamped[1][:7].replace("-", "")
 
 
+def _nights(log: Path) -> Iterator[tuple[bytes, bytes]]:
+    """Each night in `log`: the line that opens it, and its whole text up to the next.
+    What comes before the first night goes with it."""
+    opening, text = b"", []
+    with log.open("rb") as lines:
+        for line in lines:
+            if _month_begun(line):
+                if opening:
+                    yield opening, b"".join(text)
+                    text = []
+                opening = line
+            text.append(line)
+    if text:
+        yield opening, b"".join(text)
+
+
+def _write_nights(log: Path, nights: Sequence[tuple[bytes, bytes]]) -> None:
+    """All of a log file, by one rename."""
+    part = log.with_name(log.name + ".part")
+    with part.open("wb") as out:
+        out.writelines(text for _opening, text in nights)
+    os.replace(part, log)
+
+
 def rotate_log(log: Path, today: dt.date) -> list[Path]:
     """Move the nights of past months out of `log`, each month into a file of its own.
 
@@ -452,48 +475,30 @@ def rotate_log(log: Path, today: dt.date) -> list[Path]:
     is every night but a month's first.
 
     For the shell to call before it opens the log, and only while no night is running: a
-    night goes on writing to the file it opened, wherever that file has gone since. Each
-    file is written under another name first and the log is replaced last, so a run cut
-    short leaves the log as it was.
+    night goes on writing to the file it opened, wherever that file has gone since. The
+    log is replaced last, so a run cut short leaves it as it was, with some of its nights
+    in a month's file already. The next one writes those once, as the log has them.
     """
     if not log.is_file():
         return []
     this_month = f"{today:%Y%m}"
-    with log.open("rb") as lines:
-        month = next(filter(None, map(_month_begun, lines)), this_month)
-    if month >= this_month:
+    nights = _nights(log)
+    first = next(nights, (b"", b""))
+    if (_month_begun(first[0]) or this_month) >= this_month:
         return []
-    parts: dict[str, Path] = {}
-    out: BinaryIO | None = None
-    try:
-        with log.open("rb") as lines:
-            for line in lines:
-                month = _month_begun(line) or month
-                due = this_month if month >= this_month else month
-                if due not in parts:
-                    if out is not None:
-                        out.close()
-                    parts[due] = log.with_name(f"{log.stem}-{due}{log.suffix}.part")
-                    out = parts[due].open("wb")
-                out.write(line)
-    finally:
-        if out is not None:
-            out.close()
-    rest = parts.pop(this_month, None)
+    months: dict[str, list[tuple[bytes, bytes]]] = {}
+    for night in (first, *nights):
+        months.setdefault(min(_month_begun(night[0]), this_month), []).append(night)
+    rest = months.pop(this_month, [])
     moved = []
-    for part in parts.values():
-        target = part.with_suffix("")
-        if target.exists():  # nights of a month moved out once already
-            with part.open("rb") as nights, target.open("ab") as held:
-                shutil.copyfileobj(nights, held)
-            part.unlink()
-        else:
-            os.replace(part, target)
-        moved.append(target)
-    if rest is None:
-        log.write_bytes(b"")
-    else:
-        os.replace(rest, log)
+    for month, due in months.items():
+        path = log.with_name(f"{log.stem}-{month}{log.suffix}")
+        if path.is_file():
+            again = {opening for opening, _text in due}
+            due = [night for night in _nights(path) if night[0] not in again] + due
+        _write_nights(path, due)
+        moved.append(path)
+    _write_nights(log, rest)
     return moved
 
 

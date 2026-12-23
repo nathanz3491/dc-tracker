@@ -11,6 +11,7 @@ spend tally.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import io
@@ -543,6 +544,42 @@ def test_a_rotation_cut_short_leaves_the_log_as_it_was(tmp_path, monkeypatch):
     assert overnight.log_files(log) == [log], "nothing half moved is read"
     overnight.rotate_log(log, dt.date(2026, 12, 24))
     assert "".join(p.read_text(encoding="utf-8") for p in overnight.log_files(log)) == whole
+
+
+@pytest.mark.parametrize("files_written", [0, 1, 2, 3])
+def test_a_rotation_cut_short_is_finished_by_the_next_with_no_night_doubled(
+    tmp_path, monkeypatch, files_written
+):
+    """Cut short after a month had its file and before the log lost those nights, the next
+    rotation added the same nights to that file again. A night is logged in between, and
+    the split gives its first lines to the night before it, so the two copies differ."""
+    log = tmp_path / "overnight.log"
+    kept = tmp_path / "overnight-202610.log"  # October had a file, without its last night
+    kept.write_text(_logged("2026-10-30"), encoding="utf-8", newline="\n")
+    whole = _logged("2026-10-31") + _logged("2026-11-30")
+    log.write_text(whole, encoding="utf-8", newline="\n")
+    real, left = os.replace, [files_written]
+
+    def killed(*args):
+        if not left[0]:
+            raise KeyboardInterrupt
+        left[0] -= 1
+        real(*args)
+
+    with monkeypatch.context() as m, contextlib.suppress(KeyboardInterrupt):
+        m.setattr(overnight.os, "replace", killed)
+        overnight.rotate_log(log, dt.date(2026, 12, 1))
+    tonight = "tonight's allowance: ¥27\n" + _logged("2026-12-01")
+    with log.open("a", encoding="utf-8", newline="\n") as out:
+        out.write(tonight)
+    overnight.rotate_log(log, dt.date(2026, 12, 2))
+    files = overnight.log_files(log)
+    assert [p.name for p in files] == [kept.name, "overnight-202611.log", log.name]
+    text = "".join(p.read_text(encoding="utf-8") for p in files)
+    # Every line once and in order, but for the blank one the loop prints before a night.
+    said = [line for line in text.splitlines() if line]
+    assert said == [ln for ln in (_logged("2026-10-30") + whole + tonight).splitlines() if ln]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [p.name for p in files]
 
 
 def test_rotating_an_absent_log_or_one_with_no_night_does_nothing(tmp_path, capsys):

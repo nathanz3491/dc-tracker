@@ -1050,6 +1050,24 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
     return rows
 
 
+def shown_without(session: Session, ids: list[int]) -> dict[int, set[str]]:
+    """What each of these campuses goes without now, anywhere it is shown.
+
+    On its own page, which is built from all the table's row is and words every claim
+    besides, and in the index. The row alone would call a campus mended that a reader
+    still finds short. One no longer in the database is left out.
+    """
+    from tracker.company import display_names
+
+    names = display_names(session)
+    index = {row["id"]: row.get("short", ()) for row in index_rows(session)}
+    out: dict[int, set[str]] = {}
+    for project in fetch_projects(session, only=ids):
+        page = project_payload(project, claims=True, names=names)
+        out[project.id] = {*page.get("short", ()), *index.get(project.id, ())}
+    return out
+
+
 def light(session: Session, *, schema_version: int) -> dict[str, Any]:
     """The shell payload: the light index, the aggregates, and the vocabularies.
 

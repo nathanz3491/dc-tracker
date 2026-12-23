@@ -3305,14 +3305,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _first_projects_page(self) -> None:
         """Build the rows of the Projects table as it opens, for the warmer, and any
-        campus further down that was last shown with a part missing."""
+        campus that was last shown with a part missing, wherever that was."""
+        from tracker.webui import dataset
         from tracker.webui import query as projects_query
 
         filters, offset, limit = projects_query.parse({})
         with self.console.read_session() as session:
-            built = self._project_rows()
-            projects_query.page(session, filters, offset=offset, limit=limit, built=built)
-            self.console.faults.check(lambda ids: projects_query.rows(session, ids, built))
+            projects_query.page(
+                session, filters, offset=offset, limit=limit, built=self._project_rows()
+            )
+            self.console.faults.check(lambda ids: dataset.shown_without(session, ids))
 
     def _capex(self) -> None:
         """The capex rollup, on its own route.

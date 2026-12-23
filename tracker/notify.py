@@ -165,6 +165,11 @@ BOUNCE_LOOKBACK: Final = dt.timedelta(days=7)
 #: team, across every key; this stays well under it with room for retries.
 SEND_INTERVAL: Final[float] = 0.25
 
+#: Tries at writing down how a message ended while something else holds the database,
+#: and the wait between them. With SQLite's own five seconds a try, about three minutes.
+BUSY_TRIES: Final[int] = 12
+BUSY_WAIT_S: Final[float] = 10.0
+
 #: A crawler that has fetched nothing for this long makes every email a quiet one.
 STALE_CRAWL_HOURS: Final[int] = 48
 
@@ -1533,14 +1538,14 @@ def _commit(session: Session, *, sleep: Callable[[float], None] = time.sleep) ->
     record of a message that was already delivered means sending it again
     tomorrow. SQLite's own busy timeout covers five seconds; this covers minutes.
     """
-    for attempt in range(12):
+    for attempt in range(BUSY_TRIES):
         try:
             session.commit()
             return
         except OperationalError as exc:
-            if "locked" not in str(exc).lower() or attempt == 11:
+            if "locked" not in str(exc).lower() or attempt == BUSY_TRIES - 1:
                 raise
-            sleep(10.0)
+            sleep(BUSY_WAIT_S)
 
 
 def _record(
@@ -1552,7 +1557,14 @@ def _record(
     message_id: str | None = None,
     attempts: int = 0,
     error: str | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    """Keep how one message ended, waiting out a busy writer as :func:`_commit` does.
+
+    Here as well, because the insert is what asks for the lock: raised from it, the wait
+    in `_commit` was never reached. The console's alert goes at any hour, and one sent
+    while a re-derive held the database lost its record and went again at every look.
+    """
     delivery = NotifyDelivery(
         run_id=run.id if run is not None else None,
         account_id=message.account_id,
@@ -1569,8 +1581,16 @@ def _record(
         attempts=attempts,
         error=(error or "")[:2000] or None,
     )
-    session.add(delivery)
-    session.flush()
+    for attempt in range(BUSY_TRIES):
+        session.add(delivery)
+        try:
+            session.flush()
+            break
+        except OperationalError as exc:
+            session.rollback()  # nothing else is pending: each message is committed alone
+            if "locked" not in str(exc).lower() or attempt == BUSY_TRIES - 1:
+                raise
+            sleep(BUSY_WAIT_S)
     if status == "sent":
         for key in message.keys:
             session.add(
@@ -1757,6 +1777,7 @@ def send_all(
                     status="failed",
                     attempts=attempts,
                     error=str(exc),
+                    sleep=sleep,
                 )
                 _commit(session, sleep=sleep)
             out.append(
@@ -1779,6 +1800,7 @@ def send_all(
                 status="sent",
                 message_id=message_id,
                 attempts=attempts,
+                sleep=sleep,
             )
             _commit(session, sleep=sleep)
         out.append(
@@ -2213,6 +2235,7 @@ def send_alert(
                 status="failed",
                 attempts=exc.attempts,
                 error=str(exc),
+                sleep=sleep,
             )
             out.append(Outcome(email, 0, kind="alert", error=str(exc)))
         else:
@@ -2223,6 +2246,7 @@ def send_alert(
                 status="sent",
                 message_id=message_id,
                 attempts=attempts,
+                sleep=sleep,
             )
             out.append(Outcome(email, 0, message_id=message_id, kind="alert"))
         _commit(session, sleep=sleep)
