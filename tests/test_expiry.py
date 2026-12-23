@@ -588,7 +588,7 @@ def test_an_empty_answer_reopens_on_the_first_new_figure(
     assert project.investment_usd in left
 
 
-def test_a_figure_already_struck_and_one_buildings_do_not_reopen_an_empty_answer(session):
+def test_a_struck_figure_one_buildings_and_an_old_one_do_not_reopen_an_empty_answer(session):
     project = _row(
         session,
         "Campus Struck",
@@ -598,11 +598,15 @@ def test_a_figure_already_struck_and_one_buildings_do_not_reopen_an_empty_answer
          dt.datetime(2026, 12, 20)),
         ("https://a.example/3", "investment_usd", 2e8, "a $200 million building in Englewood",
          dt.datetime(2026, 12, 20)),
+        ("https://a.example/4", "investment_usd", 4e9, "in March it put Englewood at $4 billion",
+         dt.datetime(2026, 12, 20)),
     )  # fmt: skip
     _ruled(_source(project, "https://a.example/1"), "investment_usd", "misread", "2026-11-21")
     _source(project, "https://a.example/2").fetched_at = dt.datetime(2026, 12, 20)
     part = _source(project, "https://a.example/3")
     part.claim_meta = json.dumps({"investment_usd": {"scope": "building"}})
+    told = _source(project, "https://a.example/4")
+    told.claim_meta = json.dumps({"investment_usd": {"as_of": "2026-03-01"}})
     answer = _answer(session, project, "investment_usd", None, dt.datetime(2026, 11, 1))
     found = expiry.expire(session, apply=True)
     assert found.answers == [] and answer.reopened_on is None
