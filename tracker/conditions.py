@@ -1068,6 +1068,7 @@ def fold(
     extractor: Extractor,
     *,
     keys: Iterable[str] | None = None,
+    workers: int = 1,
     commit: bool = True,
     dry_run: bool = False,
 ) -> Folded:
@@ -1094,26 +1095,32 @@ def fold(
     a pause with a lasting rule, a rule that restricts with one that eases. A
     member refused is left alone, and the rest of its group still merges.
 
+    **`workers` places are asked about at once.** Each is a list of its own, so no answer
+    changes another place's question. One at a time they took 9 to 33 minutes on each
+    night from 2026-12-16 to 12-23, 50 to 92 questions of which one can reason for three
+    minutes. They go through `tracker.judged.run`, which asks the night's money before
+    each starts, applies and commits the answers here in the order of the places, and
+    leaves a place whose question failed as it was.
+
     `keys` are match keys; their places are sorted. Places are worked out from each
     condition's fields, not its stored key, so a dry run before :func:`rekey` sees
     the groups the real run will. `dry_run` asks the model and records what it
     would merge in :attr:`Folded.merges`, and changes nothing.
     """
-    from tracker.llm import LLMError, parse_json_object, spend_stage, without_thinking
-    from tracker.spend import ceiling_reached
+    from tracker import judged
+    from tracker.llm import parse_json_object, without_thinking
 
     quick = without_thinking(extractor)
 
-    def ask(user: str) -> Any:
-        with spend_stage("conditions fold"):
-            reply = extractor.complete(system=FOLD_SYSTEM, user=user, max_tokens=FOLD_TOKENS)
-            try:
-                return parse_json_object(reply.text)
-            except ValueError:
-                if quick is None:
-                    raise
-            # The answer was lost inside the reasoning: ask again with reasoning off.
-            reply = quick.complete(system=FOLD_SYSTEM, user=user, max_tokens=4096)
+    def ask(user: str, _db: Session | None) -> Any:
+        reply = extractor.complete(system=FOLD_SYSTEM, user=user, max_tokens=FOLD_TOKENS)
+        try:
+            return parse_json_object(reply.text)
+        except ValueError:
+            if quick is None:
+                raise
+        # The answer was lost inside the reasoning: ask again with reasoning off.
+        reply = quick.complete(system=FOLD_SYSTEM, user=user, max_tokens=4096)
         return parse_json_object(reply.text)
 
     wanted = None if keys is None else {place_of(k) for k in keys}
@@ -1125,23 +1132,17 @@ def fold(
         if wanted is None or place in wanted:
             places.setdefault(place, []).append(condition)
     out = Folded()
-    for place, rows in sorted(places.items()):
-        if len(rows) < 2:
-            continue
-        why = ceiling_reached()
-        if why:
-            out.ceiling = why
-            break
+
+    def question(place: str) -> str:
         lines = "\n".join(
             f"{n}. [{c.kind}, {c.channel}, {c.status}, {c.first_reported}..{c.last_reported}] "
             f"{c.title} — {c.summary}"
-            for n, c in enumerate(rows, 1)
+            for n, c in enumerate(places[place], 1)
         )
-        try:
-            payload = ask(f"Place: {place}\n\n{lines}")
-        except (LLMError, ValueError) as exc:
-            log.warning("conditions fold: %s kept apart, no usable answer: %s", place, exc)
-            continue
+        return f"Place: {place}\n\n{lines}"
+
+    def merge(place: str, _question: str, payload: Any) -> judged.Done:
+        rows = places[place]
         out.asked += 1
         groups = payload.get("same") if isinstance(payload, dict) else None
         gone: set[int] = set()
@@ -1183,8 +1184,24 @@ def fold(
                     merge_into(session, keeper, other)
             out.groups += 1
             out.merged += len(rest)
-        if commit and not dry_run:
-            session.commit()
+        return judged.Done(None)
+
+    run = judged.run(
+        session,
+        [place for place in sorted(places) if len(places[place]) > 1],
+        kind=None,
+        subject=lambda place: place,
+        fingerprint=lambda _place: "",
+        projects=lambda _place: (),
+        prepare=question,
+        ask=ask,
+        apply=merge,
+        workers=workers,
+        commit=commit and not dry_run,
+        stage="conditions fold",
+        label="conditions fold",
+    )
+    out.ceiling = run.ceiling
     return out
 
 

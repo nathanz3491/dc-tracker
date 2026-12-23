@@ -376,7 +376,8 @@ fields nobody has published are the same idea, kept in the row's notes by
 `tracker/attempts.py`.
 
 Every paid judgement pass — `duplicates resolve`, `audit resolve`, `risks confirm`,
-`logic resolve`, `tranches review` and enrich's settle and agent steps — runs through
+`logic resolve`, `tranches review`, `conditions read` and the comparison of rules after
+it, and enrich's settle and agent steps — runs through
 one loop, `tracker/judged.py`: each answer is committed as it lands, one item's
 failure is rolled back while the rest go on, the money ceiling is asked before each
 wave, and the model calls overlap — `TRACKER_LLM_CONCURRENCY` at once (one for a local

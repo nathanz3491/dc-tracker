@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
+import time
 from pathlib import Path
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import event, select
 
 from tracker import conditions
 from tracker.cli import app
+from tracker.config import get_settings
+from tracker.db import make_engine, session_scope
+from tracker.llm import LLMError
 from tracker.models import (
     Condition,
     ConditionRead,
@@ -471,11 +477,13 @@ def test_a_dry_fold_lists_its_merges_and_changes_nothing(session):
         )  # fmt: skip
     held = [c.id for c in session.scalars(select(Condition).order_by(Condition.id))]
 
-    got = conditions.fold(session, _Grouper([[1, 2]]), commit=False, dry_run=True)
+    got = conditions.fold(session, _Grouper([[1, 2]]), dry_run=True)
 
     assert got.merged == 1
     assert got.merges == [((held[0], SOCORRO["title"]), [(held[1], SOCORRO["title"])], "")]
     assert [c.id for c in session.scalars(select(Condition).order_by(Condition.id))] == held
+    session.rollback()
+    assert session.scalars(select(Condition)).all() == [], "nor does it commit what it was handed"
 
 
 def test_bill_numbers_are_read_in_every_spelling():
@@ -540,6 +548,123 @@ def test_the_fold_reads_reasons_and_the_checks_overrule_it(session):
     ]
     assert [(k, o) for k, o, _ in got.refused] == [(pause.id, ban.id)]
     assert sorted(c.id for c in session.scalars(select(Condition))) == [rows[0], rows[2]]
+
+
+class _SlowGrouper(_Grouper):
+    """Merges each place's first two rules, taking longest over the places asked first."""
+
+    def __init__(self, *, fails=(), on_ask=lambda n: None):
+        super().__init__([[1, 2]])
+        self.out = self.most = 0
+        self.lock = threading.Lock()
+        self.fails, self.on_ask = fails, on_ask
+
+    def complete(self, *, system, user, max_tokens=None):
+        with self.lock:
+            self.out += 1
+            self.most = max(self.most, self.out)
+            nth = len(self.asked)
+            reply = super().complete(system=system, user=user, max_tokens=max_tokens)
+        self.on_ask(nth)
+        time.sleep(0.03 / (1 + nth))
+        with self.lock:
+            self.out -= 1
+        if any(place in user for place in self.fails):
+            raise LLMError("the provider gave up")
+        return reply
+
+
+def _towns(session, n: int) -> list[str]:
+    """`n` Ohio towns, each with one moratorium filed twice."""
+    towns = [f"Town{chr(65 + i)}" for i in range(n)]
+    for town in towns:
+        for channel in ("permitting", "community_opposition"):
+            _held(session, title=f"{town}, OH moratorium ({channel})", kind="moratorium",
+                  scope="place", state="OH", place=town, status="in_force", channel=channel)  # fmt: skip
+    session.commit()
+    return towns
+
+
+def test_places_compared_side_by_side_end_as_one_at_a_time_did(tmp_path, migrated_copy):
+    """92 questions one after another took 33 minutes on 2026-12-23. Each place is a list
+    of its own, so which answer comes back first must change nothing."""
+    left, groupers = {}, {}
+    main = threading.get_ident()
+    for workers in (1, 6):
+        engine = make_engine(migrated_copy(tmp_path / f"w{workers}" / "tracker.db"))
+        threads: set[int] = set()
+        event.listen(
+            engine, "before_cursor_execute", lambda *a, t=threads: t.add(threading.get_ident())
+        )
+        groupers[workers] = _SlowGrouper()
+        with session_scope(engine) as session:
+            _towns(session, 9)
+            got = conditions.fold(session, groupers[workers], workers=workers)
+        with session_scope(engine, commit=False) as session:
+            held = [(c.id, c.title, len(c.sources)) for c in session.scalars(select(Condition))]
+        left[workers] = (got, held)
+        assert threads == {main}, "a place's rules are read and merged on one thread"
+        engine.dispose()
+    assert left[6] == left[1]
+    assert left[1][0].asked == left[1][0].merged == 9 and len(left[1][1]) == 9
+    assert [kept[1][:5] for kept, _, _ in left[6][0].merges] == [f"Town{c}" for c in "ABCDEFGHI"]
+    assert groupers[1].most == 1 and 2 <= groupers[6].most <= 6
+
+
+def test_a_place_without_an_answer_keeps_its_rules_and_the_rest_are_compared(session, caplog):
+    _towns(session, 5)
+    _held(session, title="Lone, OH ban", kind="ban", scope="place", state="OH", place="Lone",
+          status="in_force")  # fmt: skip
+    got = conditions.fold(session, _SlowGrouper(fails=("TownB",)), workers=6)
+    assert (got.asked, got.merged) == (4, 4), "nor is a place with one rule asked about"
+    assert "place|OH:townb: the provider gave up" in caplog.text
+    left = [c.place for c in session.scalars(select(Condition).order_by(Condition.id))]
+    assert left == ["TownA", "TownB", "TownB", "TownC", "TownD", "TownE", "Lone"]
+
+
+def test_the_nights_money_is_asked_before_each_place(session, tmp_path, monkeypatch):
+    """Those already out when it runs out are paid for, so they are kept."""
+    ledger = tmp_path / "night.spend"
+    ledger.write_text("", encoding="utf-8")
+    monkeypatch.setenv("TRACKER_SPEND_LEDGER", str(ledger))
+    monkeypatch.setenv("TRACKER_SPEND_CEILING_CNY", "1")
+    get_settings.cache_clear()
+    _towns(session, 9)
+
+    def spend_it_all(nth):
+        line = "2026-12-23T12:00:00Z\t1\tconditions\tdeepseek-flash\t0\t9000000\t0\t0\n"
+        ledger.write_text(line, encoding="utf-8")
+
+    grouper = _SlowGrouper(on_ask=spend_it_all)
+    got = conditions.fold(session, grouper, workers=3)
+    assert got.ceiling and len(grouper.asked) <= 3
+    assert got.merged == len(grouper.asked) >= 1, "what was out is merged"
+
+
+@pytest.mark.parametrize("command", ["read", "fold"])
+def test_the_commands_compare_as_many_places_at_once_as_the_model_allows(
+    command, engine, db_path, monkeypatch
+):
+    """`conditions read` is the one the night runs; `conditions fold` is the same by hand."""
+    from typer.testing import CliRunner
+
+    from tracker import judged
+
+    monkeypatch.setenv("TRACKER_LLM_CONCURRENCY", "6")
+    get_settings.cache_clear()
+    monkeypatch.setattr("tracker.llm.judgement_extractor", lambda *a, **k: _Grouper([]))
+    monkeypatch.setattr(conditions, "pages", lambda *a, **k: ([_page()], 1))
+    monkeypatch.setattr(conditions, "read", lambda *a, **k: judged.Run())
+    asked = []
+
+    def fold(session, extractor, *, workers=1, **kw):
+        asked.append(workers)
+        return conditions.Folded()
+
+    monkeypatch.setattr(conditions, "fold", fold)
+    done = CliRunner().invoke(app, ["--db", str(db_path), "conditions", command])
+    assert done.exit_code == 0, done.output
+    assert asked == [6]
 
 
 def test_a_town_spelled_city_of_is_the_town_and_a_town_of_is_not():
