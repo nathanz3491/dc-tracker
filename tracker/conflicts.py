@@ -356,7 +356,7 @@ def _quote_for(project: Project, url: str, field: str) -> str | None:
 
 def solve(dispute: Dispute, *, extractor: Any) -> Outcome:
     """Decide one dispute. At most `MAX_CALLS_PER_FIELD` model calls."""
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
     from tracker.prompts import load_prompt
 
     outcome = Outcome(dispute=dispute, verdict="refused", reason="not attempted")
@@ -371,7 +371,7 @@ def solve(dispute: Dispute, *, extractor: Any) -> Outcome:
         options="\n\n".join(o.render() for o in dispute.options),
     )
     try:
-        reply = extractor.complete(system=prompt.system, user=user)
+        reply = complete_json(extractor, system=prompt.system, user=user)
         outcome.calls += 1
         answer = parse_json_object(reply.text)
     except (LLMError, LLMJsonError) as exc:
@@ -425,7 +425,7 @@ def _challenge(dispute: Dispute, chosen: Option, reason: str, *, extractor: Any)
     because a second request timed out would make the outcome depend on the
     network.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
     from tracker.prompts import load_prompt
 
     prompt = load_prompt("resolve-check-v1")
@@ -439,7 +439,7 @@ def _challenge(dispute: Dispute, chosen: Option, reason: str, *, extractor: Any)
         rivals="\n\n".join(o.render() for o in rivals),
     )
     try:
-        reply = extractor.complete(system=prompt.system, user=user)
+        reply = complete_json(extractor, system=prompt.system, user=user)
         answer = parse_json_object(reply.text)
     except (LLMError, LLMJsonError) as exc:
         log.warning("re-check failed for #%d %s: %s", dispute.project_id, dispute.field, exc)

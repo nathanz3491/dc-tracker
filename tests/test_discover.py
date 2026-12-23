@@ -1361,6 +1361,129 @@ def test_the_retry_limit_is_the_streak_not_the_request_count(session):
     assert [r.url for r in discover.retryable(session)] == ["https://a.test/unlucky"]
 
 
+# --- Pages lost at the model come back -------------------------------------------
+#
+# The provider went away on 2026-12-01 while the news was being read. Three weeks later
+# 140 of the 156 pages lost that night, and 38 from 11-02, had been read by nobody: the
+# nightly read looks at what nobody has tried, and those had been tried.
+
+
+def _lost(session, url: str, *, nights_ago: int = 1, minute: int = 0, **values) -> IngestUrl:
+    night = dt.datetime.combine(utcnow().date(), dt.time(11)) - dt.timedelta(days=nights_ago)
+    row = IngestUrl(
+        **{
+            "url": url,
+            "run_id": "r",
+            "status": "llm_error",
+            "error": "provider unreachable for 0s",
+            "attempts": 1,
+            "failures": 1,
+            "last_tried_at": night + dt.timedelta(minutes=minute),
+            **values,
+        }
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def test_only_pages_the_model_failed_on_come_back(session):
+    lost = _lost(session, "https://a.test/outage")
+    garbled = _lost(session, "https://a.test/garbled", status="parse_error", failures=2)
+    kept = [
+        _lost(session, f"https://a.test/{status}", status=status)
+        for status in ("fetch_error", "thin_content", "ok", "no_project", "skipped")
+    ]
+    given_up = _lost(session, "https://a.test/thrice", failures=discover.MAX_SAME_FAILURES)
+    link = _lost(session, "https://www.google.com/goto?url=CAES1")
+
+    assert discover.requeue_lost(session) == 2
+    assert {(r.status, r.error, r.failures) for r in (lost, garbled)} == {
+        ("discovered", None, 1),
+        ("discovered", None, 2),
+    }
+    assert [r.status for r in kept] == [
+        "fetch_error",
+        "thin_content",
+        "ok",
+        "no_project",
+        "skipped",
+    ]
+    assert (given_up.status, link.status) == ("llm_error", "llm_error")
+
+
+def test_the_latest_night_comes_back_first_in_the_order_it_was_read(session):
+    """A night reads its news first, so what it lost first mattered most."""
+    for minute, page in enumerate(("news", "watch", "backlog")):
+        _lost(session, f"https://a.test/yesterday/{page}", minute=minute)
+    _lost(session, "https://a.test/october", nights_ago=60)
+
+    assert discover.requeue_lost(session, limit=2) == 2
+    back = {r.url.rsplit("/", 1)[1] for r in session.scalars(select(IngestUrl)) if not r.error}
+    assert back == {"news", "watch"}
+
+
+def test_a_night_takes_back_a_quarter_of_what_it_may_read(session):
+    """Eight places, so two: a night after a long outage still reads its own news."""
+    for n in range(5):
+        _lost(session, f"https://a.test/{n}", minute=n)
+    prep = discover.prepare_queue(session, None, limit=8)
+    assert prep.lost == 2 and len(pending(session)) == 2
+
+
+def test_a_page_the_model_keeps_failing_on_is_given_up_whatever_the_reason(session):
+    """Three tries in all. Two outages word their errors differently, and a streak of the
+    same failure alone would have let the page come back every night for ever."""
+    from tracker.ingest.crawl import ExtractionOutcome, record_url
+
+    url = "https://a.test/unreadable"
+    queue_candidates(
+        session, [Candidate(url=url, title="x", feed="f")], run_id="r", report=DiscoverReport()
+    )
+    tries = 0
+    for night in range(6):
+        if night and not discover.requeue_lost(session):
+            break
+        status = "llm_error" if night % 2 else "parse_error"
+        failure = ExtractionOutcome(url=url, status=status, error=f"{'abcdef'[night]} new reason")
+        record_url(session, f"n{night}", failure)
+        tries += 1
+    assert tries == discover.MAX_SAME_FAILURES == 3
+    assert [r.url for r in discover.given_up(session)] == [url]
+
+
+def test_a_lost_page_is_read_before_the_backlog_and_after_the_news(session):
+    now = utcnow()
+    for url, feed, days in (
+        ("https://a.test/backlog", "dcpulse-archive", 300),
+        ("https://a.test/watch-find", "watch:#1", 3),
+        ("https://a.test/todays-news", "industry-news", 0),
+    ):
+        _queued(session, url, feed)
+        row = session.scalar(select(IngestUrl).where(IngestUrl.url == url))
+        row.published_at = now - dt.timedelta(days=days)
+    _lost(session, "https://a.test/lost", feed="watch:#2", published_at=now - dt.timedelta(days=90))
+    discover.requeue_lost(session)
+    session.flush()
+
+    assert [r.url.rsplit("/", 1)[1] for r in pending(session, new_first=True)] == [
+        "todays-news",
+        "lost",
+        "watch-find",
+        "backlog",
+    ]
+
+
+def test_a_lost_story_read_elsewhere_since_is_not_read_again(session):
+    """Its other copies got its turn the night after it failed. Back in the queue it is
+    held to the same rules as any page: one copy of a story, no refusing publisher."""
+    title = "Developer files plans for 300 MW data center campus near Waco"
+    _lost(session, "https://a.test/first-copy", title=title)
+    _lost(session, "https://b.test/other-copy", title=title, status="ok", error=None)
+    prep = discover.prepare_queue(session, None)
+    assert (prep.lost, prep.copies) == (1, 1) and pending(session) == []
+
+
 # --- Queue inspection -------------------------------------------------------
 
 

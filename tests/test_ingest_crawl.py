@@ -1632,26 +1632,15 @@ class BudgetLLM(FakeLLM):
         return super().complete(system=system, user=user, max_tokens=max_tokens)
 
 
-def test_a_starved_reply_is_retried_within_the_configured_ceiling(prompt):
-    """The retry after a reply that ran out of room asked for double the ceiling —
-    65,536 tokens at today's 32,768 — so one article could cost ~98,000 output tokens
-    and fail anyway: the 9 URLs failing "reply truncated" on a copy of production
-    failed that way on every one of their 66 tries. The ceiling is documented as a
-    limit; the retry now stays under it once it is that large."""
-    settings = get_settings()
+def test_a_starved_reply_never_asks_for_more_room(prompt):
+    """Every reply may already run to the provider's maximum, so there is none to give:
+    a model with no reasoning to switch off is asked again only with the instruction not
+    to deliberate. The 9 URLs failing "reply truncated" on a copy of production had
+    failed that way on every one of their 66 tries, each with twice the room."""
     llm = BudgetLLM(['{"projects": [', '{"projects": ['], finish_reason="length")
-    crawl.extract_one(fetched(), prompt=prompt, extractor=llm, settings=settings)
-    assert llm.budgets[0] is None, "the first call takes the provider default ceiling"
-    assert llm.budgets[1] is not None
-    assert llm.budgets[1] <= max(settings.max_completion_tokens, crawl.MAX_STARVED_RETRY_TOKENS)
-
-
-def test_a_small_ceiling_still_gets_room_to_answer_on_the_retry(prompt):
-    """The doubling was measured to rescue a reply starved at 4,096; that case keeps it."""
-    settings = get_settings().model_copy(update={"max_completion_tokens": 4096})
-    llm = BudgetLLM(['{"projects": [', '{"projects": ['], finish_reason="length")
-    crawl.extract_one(fetched(), prompt=prompt, extractor=llm, settings=settings)
-    assert llm.budgets[1] == 8192
+    crawl.extract_one(fetched(), prompt=prompt, extractor=llm)
+    assert llm.budgets == [None, None]
+    assert "Do not deliberate" in llm.seen[1][1]
 
 
 class ThinkingLLM(BudgetLLM):
@@ -1726,13 +1715,13 @@ def test_a_cut_off_answer_is_retried_as_a_different_request(prompt):
     assert "reasoning" not in llm.seen[1][1].split("ARTICLE:")[-1], "and is not told a false cause"
 
 
-def test_a_cut_off_answer_without_reasoning_to_switch_off_gets_more_room(prompt):
+def test_a_cut_off_answer_without_reasoning_to_switch_off_is_told_so(prompt):
     llm = BudgetLLM([_CUT_OFF, _CUT_OFF])
     outcome = crawl.extract_one(fetched(), prompt=prompt, extractor=llm)
 
     assert outcome.status == "parse_error"
     assert "cut off" in (outcome.error or "")
-    assert llm.budgets[0] is None and llm.budgets[1] is not None
+    assert "cut off before its JSON object was complete" in llm.seen[1][1]
 
 
 def test_an_answer_that_is_not_json_keeps_the_ordinary_retry(prompt):

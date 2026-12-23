@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 from tracker import attempts
 from tracker.config import Settings, get_settings
 from tracker.gaps import FILLED, NOT_APPLICABLE, FieldState, for_project
-from tracker.llm import LLMUnavailable, spend_stage
+from tracker.llm import LLMUnavailable, spend_about, spend_stage
 from tracker.llm import judgement_extractor as _judgement_extractor
 from tracker.models import IngestUrl, Project, Source, utcnow
 from tracker.spend import CEILING_REACHED, ceiling_reached
@@ -614,7 +614,8 @@ def harvest_search(
             reused += 1
         else:
             try:
-                hits = provider.search(query, limit=settings.search_results_per_query)
+                with spend_about(projects=[project.id]):
+                    hits = provider.search(query, limit=settings.search_results_per_query)
             except QuotaExhausted as exc:
                 log.warning("%s", exc)
                 note = f"quota exhausted after {ran} quer(ies): {exc}"
@@ -964,7 +965,7 @@ def run(
             report.stopped_because = "dry run — harvested only, nothing fetched or extracted"
             break
 
-        with spend_stage("extract"):
+        with spend_stage("extract"), spend_about(projects=[project_id]):
             ingest = crawl.run(
                 session,
                 batch,

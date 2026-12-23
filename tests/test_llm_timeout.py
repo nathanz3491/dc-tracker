@@ -289,17 +289,35 @@ def test_a_stream_cut_short_is_asked_again(ledgered, monkeypatch):
     assert reply.text == "{}" and route.call_count == 2
 
 
-def test_a_stream_past_its_deadline_is_ended():
+def test_a_stream_past_its_deadline_is_cut_off_there():
+    """By the clock instead of the length, and said the same way, so every caller's
+    retry without reasoning applies. What had arrived is kept: it was paid for."""
     import json
 
     from tracker import llm
 
     ticks = iter([0.0, 10.0, 10_000.0])
     lines = iter(["data: " + json.dumps(_delta(content="x"))] * 3)
-    with pytest.raises(httpx.ReadTimeout, match="deadline") as ended:
-        llm.assemble_stream(lines, deadline=600.0, clock=lambda: next(ticks))
-    # What had arrived is kept on the error: it was paid for.
-    assert ended.value.partial["choices"][0]["message"]["content"] == "xx"
+    data = llm.assemble_stream(lines, deadline=600.0, clock=lambda: next(ticks))
+    (choice,) = data["choices"]
+    assert choice["message"]["content"] == "xx" and choice["finish_reason"] == "length"
+
+
+def test_a_reply_that_runs_past_its_time_is_not_asked_for_again(ledgered, monkeypatch, caplog):
+    """It was raised as a failed connection, so the same request went out twice more: a
+    model that had rambled for ten minutes was paid to ramble for thirty."""
+    from tracker import llm
+
+    monkeypatch.setattr(ledgered, "deepseek_timeout_s", 1e-9)
+    body = _sse(_delta(reasoning_content="r" * 300), _delta(content="{}"), _finish())
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(return_value=_streamed(body))
+        reply = llm.DeepSeekExtractor(ledgered, effort="high").complete(system="s", user="u")
+    assert reply.finish_reason == "length" and route.call_count == 1
+    (line,) = ledgered.spend_ledger.read_text(encoding="utf-8").splitlines()
+    assert int(line.split("\t")[5]) > 0, "and it is in the ledger, as an estimate"
+    assert "was cut off there" in caplog.text
+    assert not llm._STREAM_OFF.is_set(), "missing counts were our doing, not the provider's"
 
 
 def test_a_stream_cut_short_is_still_paid_for(ledgered, monkeypatch):

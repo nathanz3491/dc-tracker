@@ -616,15 +616,15 @@ class _Reply:
 
 
 class _Extractor:
-    """Returns a canned reply, and records the budget it was asked for."""
+    """Returns a canned reply, and counts how often it was asked."""
 
     def __init__(self, text: str, finish_reason: str | None = "stop") -> None:
         self._text = text
         self._finish = finish_reason
-        self.max_tokens: int | None = None
+        self.calls = 0
 
-    def complete(self, *, system, user, max_tokens):
-        self.max_tokens = max_tokens
+    def complete(self, *, system, user, max_tokens=None):
+        self.calls += 1
         return _Reply(self._text, self._finish)
 
 
@@ -634,7 +634,7 @@ def test_the_provider_saying_length_is_believed_over_the_text(session):
     The first version sniffed for an unclosed `<think>` tag, which catches a cut
     mid-reasoning and misses one mid-JSON. Observed live: a reply that had
     finished thinking and was then severed got reported as "unusable JSON", which
-    sends the reader to look at the prompt when the answer was the budget.
+    sends the reader to look at the prompt when the answer was the room it had.
     """
     project = _project(session, name="A")
     severed = _Extractor(
@@ -651,7 +651,7 @@ def test_the_provider_saying_length_is_believed_over_the_text(session):
 def test_a_reply_cut_off_mid_thought_is_a_failure_not_a_clean_row(session):
     """The expensive confusion this whole distinction exists to prevent.
 
-    A reasoning model spends most of its budget inside `<think>` before writing
+    A reasoning model spends most of its reply inside `<think>` before writing
     any JSON. Cut it off there and the reply has no closing tag, so the parser
     cannot strip the reasoning, finds no object, and returns nothing — which in a
     sweep is indistinguishable from a row with no contradictions. It is not: the
@@ -665,7 +665,7 @@ def test_a_reply_cut_off_mid_thought_is_a_failure_not_a_clean_row(session):
 
 
 def test_malformed_json_is_reported_differently_from_truncation(session):
-    """They call for opposite responses: a bigger budget, or a look at the prompt."""
+    """They call for opposite responses: ask again, or look at the prompt."""
     project = _project(session, name="A")
     read = logic.examine(project, [], extractor=_Extractor("<think>done</think> not json at all"))
     assert read.failure == "unusable"
@@ -680,15 +680,6 @@ def test_a_complete_reply_is_read(session):
     read = logic.examine(project, [], extractor=_Extractor(body))
     assert read.failure is None
     assert len(read.findings) == 1
-
-
-def test_the_budget_is_large_enough_for_a_reasoning_model(session):
-    """2048 truncated every time on a real project; `infer` had already found this."""
-    project = _project(session, name="A")
-    extractor = _Extractor('{"contradictions": []}')
-    logic.examine(project, [], extractor=extractor)
-    assert extractor.max_tokens == logic.MAX_TOKENS
-    assert logic.MAX_TOKENS >= 4096
 
 
 def test_a_sweep_counts_what_it_could_not_read(session):
@@ -1093,7 +1084,7 @@ class _Chooser:
     def __init__(self, body: str) -> None:
         self._body = body
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.user = user
         return _Reply(self._body)
 
@@ -1566,7 +1557,7 @@ def test_a_row_with_no_quotes_is_not_worth_a_call(session):
     extractor = _Extractor('{"mismatches": []}')
     read = logic.audit_evidence(project, extractor=extractor)
     assert read.findings == [] and read.failure is None
-    assert extractor.max_tokens is None, "no call should have been made"
+    assert extractor.calls == 0, "no call should have been made"
 
 
 def test_the_audit_reads_costliest_rows_first(session):

@@ -42,15 +42,6 @@ from tracker.vocab import NEST_RELATIONS, NEST_TARGETED
 
 log = logging.getLogger(__name__)
 
-#: Room for a reasoning model to weigh every tranche of a campus and then answer.
-#:
-#: 8,192 was the first figure, from `logic`. The first rehearsal on a production copy
-#: (2026-10-21) had 6 of 12 replies cut off mid-reasoning with no answer — PORTS-Pike's
-#: five tranches among them, so it is the deliberation and not the size of the campus
-#: — which paid for twelve calls and got six. The prompt asks it to keep the reasoning
-#: short; this is the ceiling, not the expectation.
-MAX_TOKENS: Final = 24_000
-
 #: Below this a ruling is discarded and the tranche left as it was. The bar
 #: `riskcheck` uses: a ruling here moves a company's figures, so a guess costs more
 #: than a skip.
@@ -389,12 +380,18 @@ def question(project: Any, *, prompt_name: str = "nest-v1") -> Question:
 
 def ask(found: Question, *, extractor) -> Reply:
     """The one model call. Touches no database: everything it needs is in `found`."""
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import (
+        LLMError,
+        LLMJsonError,
+        complete_json,
+        parse_json_object,
+        ran_out_of_room,
+    )
     from tracker.prompts import load_prompt
 
     try:
-        reply = extractor.complete(
-            system=load_prompt(found.prompt_name).system, user=found.user, max_tokens=MAX_TOKENS
+        reply = complete_json(
+            extractor, system=load_prompt(found.prompt_name).system, user=found.user
         )
     except LLMError as exc:
         log.warning("tranche review failed for project %s: %s", found.project_id, exc)
@@ -402,12 +399,8 @@ def ask(found: Question, *, extractor) -> Reply:
     try:
         return Reply(payload=parse_json_object(reply.text))
     except (LLMJsonError, ValueError):
-        from tracker.logic import _ran_out_of_room
-
-        if _ran_out_of_room(reply):
-            return Reply(
-                failure=f"the reply ran out of room before its answer ({MAX_TOKENS:,} tokens)"
-            )
+        if ran_out_of_room(reply):
+            return Reply(failure="the reply was cut off before its answer")
         return Reply(failure="unusable reply")
 
 
@@ -676,7 +669,6 @@ def project_with_rulings(session: Session, project_id: int) -> Project | None:
 
 __all__ = [
     "KIND",
-    "MAX_TOKENS",
     "MIN_CONFIDENCE",
     "MODEL",
     "Outcome",

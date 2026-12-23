@@ -378,8 +378,7 @@ def _warm_verdict(
     stay, because every rail below reads structured arguments — a confidence, a
     quote — and parsing those out of prose is what terminal tools removed.
     """
-    from tracker.agent import MAX_TOKENS, MAX_TOKENS_ESCALATED
-    from tracker.llm import LLMError
+    from tracker.llm import LLMError, without_thinking
 
     body = context.body()
     schemas = [t.schema() for t in _verdict_tools(candidate.id)]
@@ -394,23 +393,17 @@ def _warm_verdict(
 
     verdict = _Verdict(outcome="error", via="warm", articles={context.url: body})
     try:
-        reply = extractor.converse(
-            system=SYSTEM_WARM, messages=messages, tools=schemas, max_tokens=MAX_TOKENS
-        )
+        reply = extractor.converse(system=SYSTEM_WARM, messages=messages, tools=schemas)
         verdict.prompt_tokens += reply.prompt_tokens or 0
         verdict.completion_tokens += reply.completion_tokens or 0
         verdict.cache_hit_tokens += reply.cache_hit_tokens or 0
         verdict.cache_miss_tokens += reply.cache_miss_tokens or 0
-        if reply.finish_reason == "length" and not reply.tool_calls:
-            # Mirrors `agent.run`: a turn that ran out of room mid-reasoning is
-            # retried once at the bigger budget rather than thrown away, because
-            # the prompt has already been paid for.
-            reply = extractor.converse(
-                system=SYSTEM_WARM,
-                messages=messages,
-                tools=schemas,
-                max_tokens=MAX_TOKENS_ESCALATED,
-            )
+        quiet = without_thinking(extractor)
+        if quiet is not None and reply.finish_reason == "length" and not reply.tool_calls:
+            # Mirrors `agent.run`: a turn that ran out of room mid-reasoning is asked
+            # once more with reasoning off rather than thrown away, because the prompt
+            # has already been paid for.
+            reply = quiet.converse(system=SYSTEM_WARM, messages=messages, tools=schemas)
             verdict.prompt_tokens += reply.prompt_tokens or 0
             verdict.completion_tokens += reply.completion_tokens or 0
             verdict.cache_hit_tokens += reply.cache_hit_tokens or 0
@@ -465,6 +458,7 @@ def same_site_arbiter(
     ) -> int | None:
         from tracker.agent import verbatim
         from tracker.dupresolve import FAR_APART_KM, km_apart
+        from tracker.llm import spend_about
 
         urls = _incoming_urls(record)
         if not urls:
@@ -482,24 +476,25 @@ def same_site_arbiter(
             # this properly through `agent.run`, so fall back rather than fail.
             warm = False
 
-        if warm:
-            verdict = _warm_verdict(
-                extractor,
-                session=session,
-                context=context,
-                payload=payload,
-                candidate=candidate,
-                key=key,
-            )
-        else:
-            verdict = _cold_verdict(
-                extractor,
-                session=session,
-                payload=payload,
-                candidate=candidate,
-                urls=urls,
-                allow_search=allow_search,
-            )
+        with spend_about(url=urls[0]):  # what this page cost to read, this question included
+            if warm:
+                verdict = _warm_verdict(
+                    extractor,
+                    session=session,
+                    context=context,
+                    payload=payload,
+                    candidate=candidate,
+                    key=key,
+                )
+            else:
+                verdict = _cold_verdict(
+                    extractor,
+                    session=session,
+                    payload=payload,
+                    candidate=candidate,
+                    urls=urls,
+                    allow_search=allow_search,
+                )
 
         decision = {
             "key": key,

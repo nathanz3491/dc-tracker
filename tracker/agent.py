@@ -47,20 +47,6 @@ log = logging.getLogger(__name__)
 #: verdict — seven. The cap is a runaway guard, not a budget.
 MAX_STEPS: int = 12
 
-#: Tokens per turn. Well above `logic.MAX_TOKENS` (8000), which was measured
-#: truncating replies mid-reasoning — one unusable answer in a 63-finding run, and
-#: a duplicates verdict lost outright to "the reply was cut off while reasoning".
-#: An agent turn also carries the whole tool transcript, so it needs more than a
-#: one-shot call ever did.
-MAX_TOKENS: int = 20_000
-
-#: The retry budget when a turn comes back `finish_reason == "length"`. Truncation
-#: is the one failure worth paying twice for: the model had the answer and ran out
-#: of room saying it, and a second try at the same budget would stop in the same
-#: place. Applied per turn and reset after, so one long deliberation does not
-#: raise the price of every step behind it.
-MAX_TOKENS_ESCALATED: int = 50_000
-
 #: Turns left when the model is told to stop gathering and answer.
 #:
 #: Without it a run that has not converged simply stops at `MAX_STEPS`, and every
@@ -158,7 +144,7 @@ class AgentResult:
     steps: list[Step] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    #: Turns that were retried at the bigger budget after being cut off.
+    #: Turns asked again, with reasoning off, after being cut off.
     escalations: int = 0
     #: Prompt tokens the provider served from its prefix cache, and those it did
     #: not. A healthy agent run is mostly hits after turn one — the loop appends
@@ -228,8 +214,6 @@ def run(
     extractor: Any,
     system: str,
     max_steps: int = MAX_STEPS,
-    max_tokens: int = MAX_TOKENS,
-    escalated: int = MAX_TOKENS_ESCALATED,
     on_step: Callable[[Step], None] | None = None,
     limits: dict[str, int] | None = None,
 ) -> AgentResult:
@@ -246,7 +230,7 @@ def run(
     Three things bound what a run costs without cutting one short: `limits` (default
     :data:`TOOL_LIMITS`) caps how often each tool may be called; with
     :data:`WRAP_UP_TURNS` turns left the model is told to answer; and a turn cut off
-    mid-reasoning is retried with reasoning off rather than at a bigger budget.
+    mid-reasoning is asked again with reasoning off.
     """
     from tracker.llm import LLMError, without_thinking
 
@@ -275,35 +259,23 @@ def run(
             # the message before it is a tool result, which a user turn may follow.
             messages.append({"role": "user", "content": _wrap_up(terminal)})
         try:
-            reply = extractor.converse(
-                system=system, messages=messages, tools=schemas, max_tokens=max_tokens
-            )
+            reply = extractor.converse(system=system, messages=messages, tools=schemas)
             result.prompt_tokens += reply.prompt_tokens or 0
             result.completion_tokens += reply.completion_tokens or 0
             result.cache_hit_tokens += reply.cache_hit_tokens or 0
             result.cache_miss_tokens += reply.cache_miss_tokens or 0
-            if reply.finish_reason == "length" and not reply.tool_calls:
+            if quiet is not None and reply.finish_reason == "length" and not reply.tool_calls:
                 # It ran out of room before it said anything usable. Retried once,
                 # and only when there are no tool calls: a truncated reply that still
                 # produced a complete call is usable as it stands.
                 #
-                # With reasoning off where the provider allows it, at the same
-                # budget: a turn that spent 20,000 tokens deliberating was not short
-                # of room, and the old retry — the same request at 50,000 — was
-                # measured running to that ceiling too. Without reasoning the reply
-                # is the tool call itself. The bigger budget stays for an extractor
-                # with no reasoning to switch off.
+                # With reasoning off: a turn that spent all its room deliberating was
+                # not short of it, and an older retry, the same request with twice
+                # the room, was measured running to the end of that too. Without
+                # reasoning the reply is the tool call itself.
                 result.escalations += 1
-                if quiet is not None:
-                    log.debug("turn truncated at %s tokens; retrying without reasoning", max_tokens)
-                    reply = quiet.converse(
-                        system=system, messages=messages, tools=schemas, max_tokens=max_tokens
-                    )
-                else:
-                    log.debug("turn truncated at %s tokens; retrying at %s", max_tokens, escalated)
-                    reply = extractor.converse(
-                        system=system, messages=messages, tools=schemas, max_tokens=escalated
-                    )
+                log.debug("turn cut off while reasoning; asking again without it")
+                reply = quiet.converse(system=system, messages=messages, tools=schemas)
                 result.prompt_tokens += reply.prompt_tokens or 0
                 result.completion_tokens += reply.completion_tokens or 0
                 # Counted like any other turn: the retry re-sends the same prefix and
@@ -859,8 +831,6 @@ def _search_web(query: str, limit: int = 5) -> str:
 __all__ = [
     "MAX_RESULT_CHARS",
     "MAX_STEPS",
-    "MAX_TOKENS",
-    "MAX_TOKENS_ESCALATED",
     "SEARCH_REFUSED",
     "TOOL_LIMITS",
     "WRAP_UP_TURNS",

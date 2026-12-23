@@ -146,7 +146,7 @@ def _ask(extractor: Extractor, chunk: Sequence[Line]) -> dict[int, str]:
         for number, line in enumerate(chunk, 1)
     )
     try:
-        reply = extractor.complete(system=SYSTEM, user=user, max_tokens=2048)
+        reply = extractor.complete(system=SYSTEM, user=user)
         payload = parse_json_object(reply.text)
     except (LLMError, ValueError) as exc:
         log.warning("headline screen: a batch of %d kept unjudged: %s", len(chunk), exc)

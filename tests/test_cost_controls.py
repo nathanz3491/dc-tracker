@@ -292,6 +292,115 @@ def test_the_no_reasoning_sibling_is_a_copy_with_only_the_effort_changed():
     assert without_thinking(object()) is None
 
 
+class _Deliberates:
+    """Reasons until its reply is cut off, every time it is allowed to reason."""
+
+    model = "fake-flash"
+
+    def __init__(self, answer: str, *, cut: str = "<think>weighing it", effort="high"):
+        self.answer, self.cut, self.effort = answer, cut, effort
+        self.efforts: list[str | None] = []
+
+    def complete(self, *, system, user, max_tokens=None):
+        from tracker.llm import LLMReply
+
+        self.efforts.append(self.effort)
+        if self.effort is None:
+            return LLMReply(self.answer, "stop")
+        return LLMReply(self.cut, "length" if self.cut.startswith("<think>") else "stop")
+
+
+def test_a_question_lost_in_the_reasoning_is_asked_once_more_without_it():
+    from tracker.llm import LLMReply, complete_json, ran_out_of_room
+
+    model = _Deliberates('{"key": "a"}')
+    reply = complete_json(model, system="s", user="u")
+    assert reply.text == '{"key": "a"}' and model.efforts == ["high", None]
+    assert model.effort == "high", "the caller's extractor is untouched"
+
+    answered = _Deliberates("unused", cut='{"key": "b"}')
+    assert complete_json(answered, system="s", user="u").text == '{"key": "b"}'
+    assert answered.efforts == ["high"], "an answer is not asked for twice"
+
+    # Cut off with nothing to switch off: handed back as it is, and called what it is.
+    class Plain:
+        def complete(self, *, system, user, max_tokens=None):
+            return LLMReply("<think>weighing it", "length")
+
+    assert ran_out_of_room(complete_json(Plain(), system="s", user="u"))
+
+
+def _judges():
+    """Every step that puts one question and reads one JSON answer, with an answer it
+    accepts and what it then says. The rule reader and the fold have tests of their own."""
+    from tracker import audit, conflicts, nesting, riskcheck
+
+    def obstacle(model):
+        question = riskcheck.Question(1, "the article", "the question")
+        return riskcheck.ask(question, extractor=model).verdict
+
+    def figure(model):
+        shown = dict.fromkeys(
+            ("project_id", "name", "company", "location", "finding", "options", "evidence"), "x"
+        )
+        return audit.ask_context(shown, "block_out_of_scale", extractor=model).note
+
+    def tranches(model):
+        return nesting.ask(nesting.Question(7, "the question"), extractor=model).payload
+
+    def dispute(model):
+        options = (
+            conflicts.Option("a", 100, "q", ("https://a.test/",), "news", 1, "2026-01-01"),
+            conflicts.Option("b", 200, "q", ("https://b.test/",), "news", 1, "2026-02-01"),
+        )
+        found = conflicts.Dispute(7, "A campus", "mw_planned", 100, options)
+        return conflicts.solve(found, extractor=model).verdict
+
+    return {
+        "obstacle": (obstacle, '{"verdict": "refuted", "confidence": 0.9}', "refuted"),
+        "figure": (figure, '{"key": "s", "confidence": 0.9, "reason": "neither"}', "neither"),
+        "tranches": (tranches, '{"tranches": []}', {"tranches": []}),
+        "dispute": (dispute, '{"pick": "r", "reason": "both stand"}', "refused"),
+    }
+
+
+@pytest.mark.parametrize("step", ["obstacle", "figure", "tranches", "dispute"])
+def test_no_judge_drops_a_question_whose_reply_was_cut_off(step):
+    """An obstacle, a figure or a campus's tranches whose reply ran out of room was paid
+    for and dropped, about seven a night in the week to 2026-12-22."""
+    ask, answer, expected = _judges()[step]
+    model = _Deliberates(answer)
+    assert ask(model) == expected
+    assert model.efforts[:2] == ["high", None]
+
+
+def test_every_question_answered_in_json_goes_through_that_retry():
+    """Named here are the steps that need not: three never reason, so there is nothing to
+    switch off, and the article reader keeps a retry of its own, which says why."""
+    import ast
+
+    from tracker.config import package_root
+
+    def names(node):
+        calls = [n.func for n in ast.walk(node) if isinstance(n, ast.Call)]
+        return {getattr(f, "attr", None) or getattr(f, "id", None) for f in calls}
+
+    found = set()
+    for path in package_root().rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.FunctionDef) and {"complete", "parse_json_object"} <= names(
+                node
+            ):
+                found.add(f"{path.relative_to(package_root()).as_posix()}:{node.name}")
+    assert found == {
+        "llm.py:complete_json",
+        "ingest/crawl.py:extract_one",
+        "ingest/headlines.py:_ask",
+        "ingest/search.py:generate_queries",
+        "prospect.py:propose_campuses",
+    }
+
+
 def test_the_judgement_tier_alone_can_go_to_the_local_model():
     """The local extractor asks its server for a version when built; mocked, so the
     test does not depend on one running on this machine (it failed on 2026-10-19

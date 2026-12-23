@@ -340,7 +340,7 @@ def test_the_first_call_offers_every_tool_at_the_providers_maximum(tmp_path, mig
     review = _analyst(model, _db(tmp_path, migrated_copy)).run()
     (only,) = model.calls
     assert only["tools"] == [*analyst.READING, *analyst.ANSWERING]
-    assert only["max_tokens"] == analyst.MAX_TOKENS == 65_536
+    assert only["max_tokens"] is None, "the one setting, `max_completion_tokens`"
     assert review.outcome == "answered" and review.note == NOTE
 
 
@@ -372,20 +372,21 @@ def test_a_flag_must_rest_on_records_it_was_shown_and_on_a_value_a_row_holds(
     assert review.flags == []
 
 
-def test_a_reply_cut_off_at_the_length_limit_is_asked_once_more_with_reasoning_off(
+def test_a_reply_cut_off_before_it_ended_is_asked_once_more_with_reasoning_off(
     tmp_path, migrated_copy
 ):
-    """12-18: both of the director's first replies spent their whole limit reasoning."""
+    """12-18: both of the director's first replies spent their whole limit reasoning. The
+    client says the same of one that ran past the time a reply may take."""
     model = _Model(LLMReply(text="", finish_reason="length"), _answer(), _answer("b"))
     review = _analyst(model, _db(tmp_path, migrated_copy)).run()
     first, retry = model.calls
     assert (first["effort"], retry["effort"]) == ("high", None)
     assert retry["tools"] == list(analyst.ANSWERING), "only the answering tools"
-    assert retry["max_tokens"] == analyst.MAX_TOKENS
+    assert retry["max_tokens"] is None
     roles = [m["role"] for m in retry["messages"]]
     assert roles == ["user"], "the instruction joins the briefing: never two user turns"
     assert retry["messages"][0]["content"].startswith("BRIEFING")
-    assert "was cut off at the length limit" in retry["messages"][0]["content"]
+    assert "was cut off before it ended" in retry["messages"][0]["content"]
     assert review.retried and review.outcome.startswith("answered, with reasoning off")
     assert len(model.turns) == 1, "the conversation is not continued after the retry"
 
@@ -421,31 +422,9 @@ def test_a_retry_that_is_cut_off_too_ends_the_review_with_what_it_has(tmp_path, 
     review = _analyst(model, _db(tmp_path, migrated_copy)).run()
     assert len(model.calls) == 2
     assert review.outcome == (
-        "no answer: a reply was cut off at the length limit, and the reasoning-off retry "
+        "no answer: a reply was cut off before it ended, and the reasoning-off retry "
         "was cut off too"
     )
-
-
-def test_a_reply_that_runs_past_its_time_is_a_cut_off_too_and_is_not_asked_again(
-    tmp_path, migrated_copy
-):
-    """A reply allowed 65,536 tokens can reason past the client's whole-reply deadline;
-    asking again would ask for the same long reply, so it is retried with reasoning off."""
-    import httpx
-
-    from tracker.llm import LLMError, assemble_stream
-
-    with pytest.raises(httpx.ReadTimeout, match=analyst._PAST_DEADLINE):
-        assemble_stream(iter(["data: {}"]), deadline=0.0, clock=lambda: 1.0)
-    late = LLMError(
-        "LLM request failed after 3 attempts: ReadTimeout the reply ran past its deadline"
-    )
-    waited: list[float] = []
-    model = _Model(late, _answer(), _answer("b"))
-    review = _analyst(model, _db(tmp_path, migrated_copy), sleep=waited.append).run()
-    assert waited == [] and len(model.calls) == 2 and model.calls[1]["effort"] is None
-    assert "ran past the time a reply may take" in model.calls[1]["messages"][-1]["content"]
-    assert review.outcome.startswith("answered, with reasoning off")
 
 
 def test_a_provider_that_fails_is_asked_again_after_a_wait(tmp_path, migrated_copy):

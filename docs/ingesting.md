@@ -147,7 +147,9 @@ truncated silently** — an extraction would quietly read half the article and
 the evidence gate would reject quotes the model never saw.
 `TRACKER_OLLAMA_TIMEOUT_S` (default 600) is far above the API's, because a
 local model generates at tens of tokens a second and a timeout that fires
-mid-generation wastes everything already computed.
+mid-generation wastes everything already computed. A local reply is also held to
+that context window, the one reply limit left (see the next section): here the prompt
+and the reply share it, and a reply that outgrows it pushes the instructions out.
 
 The flag is named `--llm-provider`, not `--llm`, because `--llm/--no-llm`
 already means "let a model decide at all" on the three resolve commands — the
@@ -167,6 +169,62 @@ model is worth trying first. `scripts/overnight.sh --local-judgement` sets it fo
 night. The model has to be pulled first (`ollama pull`, the tag in
 `TRACKER_OLLAMA_MODEL`), and the same caveat applies: read a night's rulings.
 
+## How long a reply may be, and what becomes of one cut off
+
+Every call may answer at the provider's maximum, 65,536 tokens for this model.
+`TRACKER_MAX_COMPLETION_TOKENS` is the one place that is set. Reasoning is spent from
+the same room as the answer, so a small limit saves nothing: it cuts the model off on
+the way to its answer and the reply is paid for all the same. Until 2026-12-23 a dozen
+steps each had a limit of their own, from 1,024 to 24,000 tokens, and about 25 replies a
+night ended exactly on one, ¥1.5 of them. Of the article readings since 12-01 that
+passed 12,000 tokens with room to go on, 97% finished by themselves, at 16,400 on
+average. A night's cost is bounded by its money, not by the length of a reply.
+
+A reply can still be cut off: at that maximum, at the ten minutes one reply may take
+(`TRACKER_DEEPSEEK_TIMEOUT_S`), or by the provider, which stopped twelve replies at
+exactly 16,000 tokens on 2026-12-23, whatever had been asked for. It is then asked
+**once more with reasoning off**, never with more room, because a model still
+deliberating at the end of one reply deliberates to the end of the next. The question
+that still has no answer is said to have been cut off, which is not the same as an
+answer of "nothing found", and is asked again another night.
+
+## When the provider stops answering
+
+A call that fails is tried three times, a few seconds apart: a connection that will not
+open or breaks, a reply that goes silent for three minutes, "too many requests", and
+every answer that says the provider or the gateway in front of it is in trouble (408,
+425, 429, 500, 502-504, and the gateway's own 520-530). So is a 404 that says the
+*model* is missing, which is what a gateway that has lost its way to the model says; any
+other 404 is a wrong address and fails at once, like every refusal that is about the
+request.
+
+**Then a command waits, and loses none of its work** (`llm._Outage`). The first call to
+fail all three tries asks the provider for one word. If that is not answered either, the
+provider is gone, and every call of the command stops where it is, an agent part-way
+through a row included. One small question goes out at a time, after 10, 20 and 40
+seconds and then every minute, and when one is answered everything carries on. If the
+word is answered at once, it was only that call: it is tried once more and then reported.
+
+A command waits twenty minutes in all, and not past the end of the night
+(`TRACKER_NIGHT_ENDS_AT`, which the nightly loop sets). After that its calls fail as they
+come, one tried every five minutes, and the log says so; the pages it could not read come
+back [the next night](workflows/sync.md#where-the-queued-rows-come-from). Nothing waits
+while it holds the database: a dry run, which keeps its writes open to the end, fails its
+call instead, because the console could not sign anybody in meanwhile. Ctrl-C ends a wait
+at once.
+
+Why it waits: on 2026-12-01 the provider was gone for some eighteen minutes, and one step
+after another put its whole queue through in under a minute. 156 pages, 116 rule pages,
+46 obstacles and 36 findings failed, in a night that then finished seven hours early. On
+12-19 the gateway answered "model not found" for twelve minutes, which was not even tried
+again: 88 pages, and 72 of the 75 rows an agent was to look into after their pages had
+been read and paid for.
+
+The console does not wait, because somebody is looking at it. After six calls in a row
+have failed it stops asking for five minutes, and the panel says the provider is not
+answering. `tracker ingest crawl --check` does not wait either: an outage is what it is
+there to report.
+
 ## What a call costs, and when it costs double
 
 DeepSeek bills three things at three prices: prompt tokens it served from its
@@ -174,6 +232,25 @@ cache, prompt tokens it did not, and the reply. For the flash model, off-peak, p
 million: ¥0.02, ¥1 and ¥4. The reply — which includes the model's reasoning — is
 about 93% of what a night costs. `tracker/spend.py` holds the table and prices a
 spend ledger line by line; update it there when the pricing page changes.
+
+**The spend ledger** is one line for each paid call, tab-separated
+(`TRACKER_SPEND_LEDGER`: a file a night, and one a month for everything else):
+
+| column | what it holds |
+| --- | --- |
+| 1-4 | the time in UTC, the process, the command, the model (`serper` for a web search, `deepseek-fetch` for a page bought through DeepSeek's fetch) |
+| 5-8 | tokens: the prompt, the reply, the part of the prompt served from the cache, the part that was not |
+| 9 | which part of the command asked (`extract`, `settle`, `agent`), or `-` |
+| 10, when there is something to say | for a call sent with reasoning switched off: `off`, or `ignored` when the provider reasoned all the same |
+| 11, when the call was about one | the page, by the first twelve digits of the sha1 of its address, which its saved text is named by; a campus as `#12`; a pair as `#12#34`; a page enrich read for a campus as both, `0f1e2d3c4b5a#12` |
+
+The last says what one page or one campus cost, second tries and identity checks
+included. A campus's lines hold the pages read for it, because those are most of what
+looking for its missing values costs: 71% of enrich's bill in the week to 2026-12-22.
+Until then either could only be guessed from the clock. The news watch's searches name
+nothing here; what each was for is on the pages it queued (`ingest_url.feed`,
+`watch:#12`). A column is left off when nothing after it is set and is `-` when something
+is, so lines have nine to eleven of them; `tracker.spend.parse` reads every length.
 
 Between 09:00 and 12:00 and 14:00 and 18:00 Beijing time, Monday to Friday, every
 price doubles. **A command that spends will not start in those hours**: building a

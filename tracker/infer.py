@@ -214,21 +214,17 @@ def analyse(
     *,
     extractor: Extractor,
     prompt_name: str = "infer-v1",
-    max_tokens: int | None = None,
 ) -> Analysis:
     """Ask a reasoning model what is obstructing this project and what to watch.
 
     Raises nothing on a useless reply: an empty Analysis is a valid outcome and the
     caller stores nothing.
 
-    `max_tokens` defaults to None so the extractor applies
-    `Settings.max_completion_tokens`. It used to hardcode 4096, which stopped being
-    safe the moment this tier began reasoning: the budget is spent on deliberation
-    before the answer starts, and the failure here is silent — an empty Analysis is
+    A reply cut off inside its reasoning fails silently here: an empty Analysis is
     indistinguishable from "the model had nothing to say", so a starved panel looks
-    like a quiet one. One number to raise, in the one place that documents why.
+    like a quiet one. Hence `llm.complete_json`, which asks again with reasoning off.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object, spend_about
     from tracker.prompts import load_prompt
     from tracker.tracks import standing
 
@@ -236,9 +232,10 @@ def analyse(
     context = build_context(project, standing(project.id, project.events, project.risks))
 
     try:
-        reply = extractor.complete(
-            system=prompt.system, user=prompt.render_user(**context), max_tokens=max_tokens
-        )
+        with spend_about(projects=[project.id]):
+            reply = complete_json(
+                extractor, system=prompt.system, user=prompt.render_user(**context)
+            )
     except LLMError as exc:
         log.warning("inference failed for project %s: %s", project.id, exc)
         return Analysis(project_id=project.id)

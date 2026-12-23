@@ -16,7 +16,9 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -242,6 +244,7 @@ def make_engine(db_path: Path | str, *, readonly: bool = False, echo: bool = Fal
     engine = create_engine(url, echo=echo, future=True)
     event.listen(engine, "connect", _apply_pragmas)
     event.listen(engine, "connect", _read_company_aliases)
+    event.listen(engine, "connect", _remember)
     return engine
 
 
@@ -253,8 +256,6 @@ def memory_copy(db_path: Path | str) -> Engine:
     of a live file (`tracker.unaided`). The production database is about 300 MB, so this
     is for one question at a time, not one per row.
     """
-    import sqlite3
-
     from sqlalchemy.pool import StaticPool
 
     resolved = Path(db_path).resolve()
@@ -272,6 +273,34 @@ def memory_copy(db_path: Path | str) -> Engine:
     event.listen(engine, "connect", _apply_pragmas)
     event.listen(engine, "connect", _read_company_aliases)
     return engine
+
+
+#: The pool's record of every SQLite connection this process has open, for
+#: :func:`writing`. The records, because sqlite3's own connections cannot be weakly held.
+_OPEN: weakref.WeakSet = weakref.WeakSet()
+_OPEN_LOCK = threading.Lock()
+
+
+def _remember(_dbapi_conn, record) -> None:
+    with _OPEN_LOCK:
+        _OPEN.add(record)
+
+
+def writing() -> bool:
+    """Whether this process has written something and not committed it, on any thread.
+
+    It then holds SQLite's one write lock, and every other writer is waiting for it. Asked
+    by the wait for a model provider that is down (`llm._Outage`), which is minutes long:
+    the console's sign-in gives up after five seconds.
+    """
+    with _OPEN_LOCK:
+        records = list(_OPEN)
+    for record in records:
+        conn = record.dbapi_connection
+        with contextlib.suppress(sqlite3.ProgrammingError):  # closed while we looked
+            if conn is not None and conn.in_transaction:
+                return True
+    return False
 
 
 def _read_company_aliases(dbapi_conn, _record) -> None:

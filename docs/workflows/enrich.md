@@ -387,9 +387,9 @@ publisher that refuses its fourth page goes last for the rows that follow, and o
 lets a page be read comes back, as before.
 
 A reply that runs out of room inside its own reasoning is retried with reasoning off
-(`llm.without_thinking`), not at a bigger budget: with reasoning on, a model told
-not to deliberate deliberates anyway, and 31 calls hit the 32,768-token ceiling in
-four nights, most of them twice. So is an answer that began as JSON and did not
+(`llm.without_thinking`), not with more room: with reasoning on, a model told
+not to deliberate deliberates anyway, and 31 calls hit the ceiling, 32,768 tokens then
+and the provider's own maximum now, in four nights, most of them twice. So is an answer that began as JSON and did not
 parse (`LLMJsonError.cut_off`), whatever the provider said about truncation: four
 long multi-project replies on 2026-10-19 stopped short with the provider reporting
 "stop", the retry repeated the identical request, and one article ended as a parse
@@ -466,7 +466,9 @@ would throw away every article the run paid to read.
 `--agent` (on by default) runs the agent per project **after** the harvest rounds
 (`gapfill.fill_rows`, through the shared runner `tracker.judged.run`), committed per
 project so a provider failure on row 20 keeps the first 19, and a row whose write
-raises is rolled back while the rest go on. The runs overlap — up to
+raises is rolled back while the rest go on. A provider that goes away mid-run is waited
+for, each row where it was
+([when the provider stops answering](../ingesting.md#when-the-provider-stops-answering)). The runs overlap — up to
 `TRACKER_LLM_CONCURRENCY` rows at once, one for a local model — each reading through a
 session of its own, since its evidence tools only read (`gapfill.investigate`); what
 it found is stored on the main thread, in input order (`gapfill.conclude`).
@@ -729,7 +731,8 @@ Touching any of these means the poster is in scope. Re-render with
 | Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation` (`finds`, `absorb`), `_carry_finds`, `fold_reading`, `_beside_a_find`, `agent_finds`, `any_claim`; `tracker/backfill.py` — `_reading`, `_regate_money`; `tracker/vocab.py` — `AGENT_ONLY`, `UNQUOTED_REASONS`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | No searches left | `tracker/ingest/search.py` — `out_of_searches`, `CachedProvider.holds`; `tracker/ingest/enrich.py` — `run_many` (`needs_search`), `BatchReport.unsearched`; `tracker/gapfill.py` — `fill_rows` (`room`); `tracker/overnight.py` — `Night.no_search`, `Night.run_fixed` |
-| Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
+| Spend by stage, page and campus | `tracker/llm.py` — `spend_stage`, `spend_about`, `record_spend`; `tracker/spend.py` — `parse`, `Call` |
+| Waiting out a provider that is down | `tracker/llm.py` — `_Outage`, `OUTAGE_PATIENCE_S`, `arm_patience`, `providers_trouble`; `tracker/db.py` — `writing`; `tracker/overnight.py` — `Night.main` (`TRACKER_NIGHT_ENDS_AT`) |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |
 | Not asking twice | `tracker/attempts.py` — `exhausted`, `Attempt.waiting`, `WAIT_DAYS`, `MAX_WAIT_DAYS`, `owed`, `published_since`, `record`, `evidence_count`, `note_unusable`, `unusable_since`, `resting` |
 | Parties and the megawatt basis | inherited: the harvesters run the crawl reader, so a citation from this command carries both. The agent pass builds its own citation and derives the basis, whether a figure is one building's, and how precisely a date was stated, itself (`gapfill._fact_axes`, `normalize.precision_in_quote`) — but unlike the crawl reader it does not move a month, quarter or half written as 1 January to its first day (`normalize.period_named_in_quote`); such a date reads as its year until `backfill precision` moves it; its parties come from `parties._inferred_parties`, which reads any citation's own claims |

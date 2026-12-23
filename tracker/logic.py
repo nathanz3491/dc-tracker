@@ -1423,20 +1423,6 @@ def parse_contradictions(project: Project, payload: dict[str, Any]) -> list[Find
     return out[:MAX_PER_PROJECT]
 
 
-#: Room for the reply.
-#:
-#: A reasoning model spends most of its budget inside `<think>` before writing a
-#: line of JSON, and a reply cut off mid-thought has no closing `</think>` — so
-#: the parser cannot strip the reasoning, finds no object, and the call is a total
-#: loss that reads in the log as "the model returned nothing useful". Measured at
-#: 2048 on a project with an obvious contradiction: truncated every time; raised
-#: to 4096 to match `infer`. Then the first live evidence-audit sweep truncated
-#: 5 of 20 rows at 4096 — a quarter of the spend paid for and thrown away — so
-#: it is 8192 now. The rows that truncate are precisely the evidence-heavy ones
-#: the audit most needs to finish reading.
-MAX_TOKENS: Final = 8192
-
-
 @dataclass(frozen=True)
 class Read:
     """What one model call produced. A failure is not an absence of findings.
@@ -1461,15 +1447,21 @@ def examine(
     Never raises: one unreadable row is not a reason to abandon a sweep of two
     hundred. It is reported rather than swallowed — see :class:`Read`.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import (
+        LLMError,
+        LLMJsonError,
+        complete_json,
+        parse_json_object,
+        ran_out_of_room,
+    )
     from tracker.prompts import load_prompt
 
     prompt = load_prompt(prompt_name)
     try:
-        reply = extractor.complete(
+        reply = complete_json(
+            extractor,
             system=prompt.system,
             user=prompt.render_user(**build_context(project, found)),
-            max_tokens=MAX_TOKENS,
         )
     except LLMError as exc:
         log.warning("logic check failed for project %s: %s", project.id, exc)
@@ -1478,45 +1470,18 @@ def examine(
         payload = parse_json_object(reply.text)
     except (LLMJsonError, ValueError) as exc:
         # Distinguish the two, because they call for opposite responses: a reply
-        # that never left its reasoning block needs a bigger budget, and a reply
-        # that produced malformed JSON needs a look at the prompt.
-        if _ran_out_of_room(reply):
+        # that never left its reasoning was cut off by a limit, and a reply that
+        # produced malformed JSON needs a look at the prompt.
+        if ran_out_of_room(reply):
             log.warning(
-                "logic check for project %s ran out of room while reasoning — it never "
-                "reached the JSON. Raise MAX_TOKENS (currently %d); this is not a finding "
-                "of 'no contradictions'.",
+                "logic check for project %s: every reply was cut off before its answer; "
+                "this is not a finding of 'no contradictions'",
                 project.id,
-                MAX_TOKENS,
             )
             return Read(failure="truncated")
         log.warning("logic check for project %s returned unusable JSON: %s", project.id, exc)
         return Read(failure="unusable")
     return Read(findings=parse_contradictions(project, payload))
-
-
-def _ran_out_of_room(reply) -> bool:
-    """Did the budget cut this reply off, rather than the model finishing badly?
-
-    `finish_reason == "length"` is the provider saying so, and it is the only
-    signal that works wherever the cut landed. The first version of this sniffed
-    for an unclosed `<think>` tag, which catches a reply severed mid-reasoning and
-    misses one severed mid-JSON — and the second is indistinguishable from a model
-    that simply returned prose. Observed live: a reply that had closed its
-    reasoning and was then cut off got reported as "unusable JSON", sending the
-    reader to look at the prompt when the answer was the budget.
-
-    The tag check stays as a fallback for a provider that omits the field.
-
-    Deliberately not retried at a larger budget. The first call is already paid
-    for and a retry doubles it, which is worth doing only if truncation is rare —
-    and there is no measurement of how often it happens at 4096, so a retry would
-    be a guess spending somebody's money. Reported instead, with the number to
-    raise.
-    """
-    if (getattr(reply, "finish_reason", None) or "").lower() in {"length", "max_tokens"}:
-        return True
-    lowered = (getattr(reply, "text", "") or "").lower()
-    return "<think>" in lowered and "</think>" not in lowered
 
 
 # --- Layer 3b: the evidence audit ------------------------------------------------
@@ -1624,7 +1589,13 @@ def audit_evidence(project: Project, *, extractor, prompt_name: str = "evidence-
     Never raises, for the same reason `examine` never does: one unreadable row
     is not a reason to abandon a sweep.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import (
+        LLMError,
+        LLMJsonError,
+        complete_json,
+        parse_json_object,
+        ran_out_of_room,
+    )
     from tracker.prompts import load_prompt
 
     shown, lines = _evidence_lines(project)
@@ -1645,21 +1616,18 @@ def audit_evidence(project: Project, *, extractor, prompt_name: str = "evidence-
         "today": str(_today()),
     }
     try:
-        reply = extractor.complete(
-            system=prompt.system, user=prompt.render_user(**context), max_tokens=MAX_TOKENS
-        )
+        reply = complete_json(extractor, system=prompt.system, user=prompt.render_user(**context))
     except LLMError as exc:
         log.warning("evidence audit failed for project %s: %s", project.id, exc)
         return Read(failure="error")
     try:
         payload = parse_json_object(reply.text)
     except (LLMJsonError, ValueError) as exc:
-        if _ran_out_of_room(reply):
+        if ran_out_of_room(reply):
             log.warning(
-                "evidence audit for project %s ran out of room while reasoning — "
-                "raise MAX_TOKENS (currently %d); this is not a clean audit.",
+                "evidence audit for project %s: every reply was cut off before its "
+                "answer; this is not a clean audit",
                 project.id,
-                MAX_TOKENS,
             )
             return Read(failure="truncated")
         log.warning("evidence audit for project %s returned unusable JSON: %s", project.id, exc)
@@ -2089,7 +2057,7 @@ def decide(project: Project, finding: Finding, *, extractor, prompt_name: str = 
     right", it feeds `confidence`, and a model may not say it. The option is not
     offered and is rejected if volunteered.
     """
-    from tracker.llm import LLMError, LLMJsonError, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
     from tracker.prompts import load_prompt
 
     actions = ACTIONS.get(finding.code, ())
@@ -2098,10 +2066,10 @@ def decide(project: Project, finding: Finding, *, extractor, prompt_name: str = 
 
     prompt = load_prompt(prompt_name)
     try:
-        reply = extractor.complete(
+        reply = complete_json(
+            extractor,
             system=prompt.system,
             user=prompt.render_user(**_triage_context(project, finding, actions)),
-            max_tokens=MAX_TOKENS,
         )
     except LLMError as exc:
         log.warning("triage failed for project %s: %s", project.id, exc)
@@ -2439,6 +2407,8 @@ def review(
         rows: every row, already loaded with `models.preload_options` by a caller
             that holds them — loading them again fetches each collection again.
     """
+    from tracker.llm import spend_about
+
     # Every collection with the rows, one query each rather than four per row; the
     # checks read the same rows either way (`models.preload_options`).
     if rows is not None and only is None:
@@ -2460,7 +2430,8 @@ def review(
         if on_examine is not None:
             on_examine(project)
         report.examined += 1
-        read = examine(project, found, extractor=extractor)
+        with spend_about(projects=[project.id]):
+            read = examine(project, found, extractor=extractor)
         report.findings.extend(read.findings)
         if read.failure:
             report.unreadable[read.failure] = report.unreadable.get(read.failure, 0) + 1
@@ -2478,7 +2449,8 @@ def review(
             if on_audit is not None:
                 on_audit(project)
             report.audited += 1
-            read = audit_evidence(project, extractor=extractor)
+            with spend_about(projects=[project.id]):
+                read = audit_evidence(project, extractor=extractor)
             report.findings.extend(read.findings)
             if read.failure:
                 report.unreadable[read.failure] = report.unreadable.get(read.failure, 0) + 1
@@ -2491,7 +2463,6 @@ __all__ = [
     "AUDIT_VERDICTS",
     "ERROR",
     "MAX_PER_PROJECT",
-    "MAX_TOKENS",
     "MIN_CONFIDENCE",
     "TRIAGE_MIN_CONFIDENCE",
     "WARNING",

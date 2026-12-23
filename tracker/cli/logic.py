@@ -183,10 +183,9 @@ def logic_check(
     # produced nothing, and the one reading it must not take that for "clean".
     if report.unreadable.get("truncated"):
         console.print(
-            f"[yellow]{report.unreadable['truncated']} row(s) ran out of room while the "
-            f"model was reasoning[/yellow] [dim]— those calls were paid for and returned "
-            f"nothing. That is not the same as finding no contradictions; raise "
-            f"MAX_TOKENS in tracker/logic.py (currently {logic_mod.MAX_TOKENS}).[/dim]"
+            f"[yellow]{report.unreadable['truncated']} row(s) had every reply cut off "
+            "before its answer[/yellow] [dim]— those calls were paid for and returned "
+            "nothing. That is not the same as finding no contradictions.[/dim]"
         )
     if report.unreadable.get("unusable") or report.unreadable.get("error"):
         console.print(
@@ -333,7 +332,7 @@ def logic_conflicts(
         )
         raise typer.Exit(1)
 
-    from tracker.llm import LLMUnavailable, judgement_extractor
+    from tracker.llm import LLMUnavailable, judgement_extractor, spend_about
 
     try:
         extractor = judgement_extractor(get_settings())
@@ -353,7 +352,8 @@ def logic_conflicts(
     console.rule("[bold]settle[/bold]", align="left")
     with _explain_db_locks(), session_scope(engine, commit=apply) as session:
         for project_id, dispute in chosen:
-            outcome = conflicts_mod.solve(dispute, extractor=extractor)
+            with spend_about(projects=[dispute.project_id]):
+                outcome = conflicts_mod.solve(dispute, extractor=extractor)
             report.calls += outcome.calls
             report.outcomes.append(outcome)
             if outcome.verdict == "resolved":

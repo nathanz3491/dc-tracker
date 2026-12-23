@@ -981,6 +981,8 @@ def test_every_child_gets_the_nights_settings(tmp_path):
         "TRACKER_SPEND_CEILING_TOKENS": "29508196",
         "TRACKER_SEARCH_CAP": "1700",
         "TRACKER_DEEPSEEK_JUDGEMENT_EFFORT": "high",
+        # Ten hours after 18:01 in New York: no command waits for a provider past it.
+        "TRACKER_NIGHT_ENDS_AT": "2026-10-30T08:01:00+00:00",
     }
     assert run.stub.envs and all(env == expected for env in run.stub.envs)
 
@@ -1030,6 +1032,7 @@ def test_the_exported_names_are_the_settings_they_mean(monkeypatch, tmp_path):
         "TRACKER_JUDGEMENT_PROVIDER": "ollama",
         "TRACKER_SEARCH_CAP": "123",
         "TRACKER_SPEND_LEDGER": str(tmp_path / "x.spend"),
+        "TRACKER_NIGHT_ENDS_AT": "2026-10-29T20:01:00+00:00",
     }.items():
         monkeypatch.setenv(name, value)
     s = Settings()
@@ -1039,6 +1042,7 @@ def test_the_exported_names_are_the_settings_they_mean(monkeypatch, tmp_path):
     assert s.judgement_provider == "ollama"
     assert s.search_cap == 123
     assert s.spend_ledger == tmp_path / "x.spend"
+    assert s.night_ends_at == dt.datetime(2026, 10, 29, 20, 1, tzinfo=dt.UTC)
 
 
 def test_no_merge_never_folds(tmp_path):

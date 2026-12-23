@@ -312,7 +312,8 @@ class IngestUrl(Base):
     #: Tries in a row that failed the same way (migration 0027). Reset by a success
     #: or by a different failure; `discover.MAX_SAME_FAILURES` is where a streak
     #: stops being retried automatically. On a URL that was read successfully it
-    #: counts consecutive failed re-reads instead, which the refresh backs off on.
+    #: counts consecutive failed re-reads instead, which the refresh backs off on. On a
+    #: queued one it says that an earlier night lost the page (`discover.requeue_lost`).
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     # Discovery metadata: NULL for a URL supplied by hand via --urls. The title is

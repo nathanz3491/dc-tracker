@@ -155,7 +155,7 @@ def identify(query: str, candidates: list[Candidate], *, extractor, prompt_name:
     what every failure returns: an unreachable model, an unparseable reply and a
     hedged answer all mean "do not fold this into an existing row".
     """
-    from tracker.llm import LLMError
+    from tracker.llm import LLMError, complete_json
     from tracker.prompts import load_prompt
 
     if not candidates:
@@ -164,10 +164,10 @@ def identify(query: str, candidates: list[Candidate], *, extractor, prompt_name:
     prompt = load_prompt(prompt_name)
     listing = "\n".join(f"  {c.project_id}  {c.label}" for c in candidates)
     try:
-        reply = extractor.complete(
+        reply = complete_json(
+            extractor,
             system=prompt.system,
             user=prompt.render_user(query=query, candidates=listing),
-            max_tokens=2048,
         )
     except LLMError as exc:
         log.warning("could not identify %r: %s", query, exc)
@@ -303,16 +303,16 @@ def identify_extracted(
     if not candidates:
         return Match(None, 1.0, "nothing in the database shares a distinctive word with it")
 
-    from tracker.llm import LLMError
+    from tracker.llm import LLMError, complete_json
     from tracker.prompts import load_prompt
 
     prompt = load_prompt(prompt_name)
     listing = "\n".join(f"  {c.project_id}  {c.label}" for c in candidates)
     try:
-        reply = extractor.complete(
+        reply = complete_json(
+            extractor,
             system=prompt.system,
             user=prompt.render_user(identity=identity.as_block(), candidates=listing),
-            max_tokens=2048,
         )
     except LLMError as exc:
         log.warning("could not identify %r: %s", identity.as_query(), exc)

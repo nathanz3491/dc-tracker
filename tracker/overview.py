@@ -44,22 +44,6 @@ from tracker.vocab import TRACKED_FIELDS
 
 log = logging.getLogger(__name__)
 
-#: Room for the briefing. Truncation mid-sentence is worse than no briefing.
-#:
-#: Raised from 4096 with `overview-v3`, which asks for 220 to 400 words across
-#: three sections instead of a sentence and two bullets. It is a ceiling, not a
-#: target — the capex hover card shares it and still asks for 35 to 60 words.
-#:
-#: **This panel is served by `llm.fast_extractor`, the one tier that does not
-#: think**, so the whole budget is visible answer and none of it is reasoning. That
-#: is a deliberate arrangement and the longer format does not change it: the
-#: briefing generates when a row is opened, so the model's speed is the page's
-#: speed, and a reasoning model would spend most of its budget before the first
-#: visible word — a blank card for as long as it took. Streaming is what makes the
-#: longer answer affordable to *read*: the opening prose, which is the part a
-#: reader needs, arrives first and the sections fill in under it.
-MAX_TOKENS: Final = 8192
-
 
 class BriefingFailed(RuntimeError):
     """The model could not be asked, with the reason in a reader's words.
@@ -73,18 +57,17 @@ class BriefingFailed(RuntimeError):
 
 
 _STATUS = re.compile(r"(OpenCode Go|OpenKodo|DeepSeek) returned HTTP (\d{3})")
-#: Statuses that mean the provider is busy or down for now, not that the request
-#: is wrong: the same set the client retries (`llm.RETRYABLE_STATUS`).
-_PASSING = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 
 def reader_reason(exc: Exception) -> str:
     """Why a briefing could not be written, said to the person waiting for it."""
+    from tracker.llm import providers_trouble
+
     text = str(exc)
     found = _STATUS.search(text)
     if found:
         who, status = found.group(1), int(found.group(2))
-        if status in _PASSING:
+        if providers_trouble(status, text):
             return (
                 f"{who}, the model provider, is not answering right now (HTTP {status}). "
                 "It usually comes back within minutes — try again shortly."
@@ -256,16 +239,16 @@ def write(project: Project, *, extractor, prompt_name: str = "overview-v3") -> O
     sentence apologising for itself is clutter in a drawer that already has a lot
     to say.
     """
-    from tracker.llm import LLMError
+    from tracker.llm import LLMError, spend_about
     from tracker.prompts import load_prompt
 
     prompt = load_prompt(prompt_name)
     try:
-        reply = extractor.complete(
-            system=prompt.system,
-            user=prompt.render_user(**build_context(project)),
-            max_tokens=MAX_TOKENS,
-        )
+        with spend_about(projects=[project.id]):
+            reply = extractor.complete(
+                system=prompt.system,
+                user=prompt.render_user(**build_context(project)),
+            )
     except LLMError as exc:
         log.warning("could not write an overview for project %s: %s", project.id, exc)
         return None
@@ -343,7 +326,6 @@ def stream(project: Project, *, extractor, prompt_name: str = "overview-v3") -> 
         for piece in extractor.stream(
             system=prompt.system,
             user=prompt.render_user(**build_context(project)),
-            max_tokens=MAX_TOKENS,
         ):
             candidate = sent + piece
             end = RUNAWAY.search(candidate)
@@ -536,9 +518,7 @@ def stream_position(
 
     if not hasattr(extractor, "stream"):
         try:
-            reply = extractor.complete(
-                system=prompt.system, user=prompt.render_user(**context), max_tokens=MAX_TOKENS
-            )
+            reply = extractor.complete(system=prompt.system, user=prompt.render_user(**context))
         except LLMError as exc:
             log.warning("position briefing for %r failed: %s", position.name, exc)
             raise BriefingFailed(reader_reason(exc)) from exc
@@ -563,7 +543,6 @@ def stream_position(
         for piece in extractor.stream(
             system=prompt.system,
             user=prompt.render_user(**context),
-            max_tokens=MAX_TOKENS,
         ):
             candidate = sent + piece
             end = RUNAWAY.search(candidate)
@@ -597,7 +576,6 @@ def stream_position(
 
 __all__ = [
     "CACHE_SIZE",
-    "MAX_TOKENS",
     "RUNAWAY",
     "BriefingFailed",
     "Overview",

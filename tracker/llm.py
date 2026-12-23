@@ -46,6 +46,9 @@ One platform, one host (``https://api.deepseek.com``), OpenAI-compatible.
 from __future__ import annotations
 
 import atexit
+import contextvars
+import hashlib
+import itertools
 import json
 import logging
 import os
@@ -55,7 +58,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -89,8 +92,33 @@ No key at all? A local model works instead of the API: `--llm-provider ollama` o
 command that spends LLM calls, against an Ollama server. See docs/ingesting.md.
 """
 
-#: HTTP statuses worth retrying.
-RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+#: HTTP statuses worth retrying: the provider is busy or down, or the gateway in front
+#: of it says so, and the same request may go through in a moment.
+#:
+#: 520 to 530 are the gateway's own words for it: "web server is down" (521), "a timeout
+#: occurred" (524). Left out, they read as the request's fault: on 2026-12-16 a 521
+#: ended all 13 rule comparisons of a pass, and none was asked twice.
+RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504, *range(520, 531)})
+
+#: What a 404 says when it is the model that is missing, and not the address.
+_MODEL_MISSING = re.compile(
+    r"model_not_found"
+    r"|\bmodel\b[^{}]{0,120}?\b(?:not (?:found|available|exist)|unavailable|does not exist)",
+    re.IGNORECASE,
+)
+
+
+def providers_trouble(status: int, text: str) -> bool:
+    """Whether an error answer is the provider's trouble, to be asked again, and not the
+    request's, which no asking mends.
+
+    A 404 is a wrong address and stays one, unless it says the *model* is missing: a
+    gateway that has lost its way to a model it served a minute earlier answers so.
+    OpenKodo did for up to twelve minutes on 2026-12-19, and 94 calls of one enrich pass
+    were failed on the spot, with 88 pages and 72 of its 75 agent rows.
+    """
+    return status in RETRYABLE_STATUS or (status == 404 and bool(_MODEL_MISSING.search(text)))
+
 
 #: DeepSeek's answer when the account's balance is empty. Not retried — waiting
 #: does not refill it — and the one status that moves a process onto the reserve
@@ -294,68 +322,236 @@ _BROKEN_CONNECTION = (
     httpx.WriteError,
 )
 
-#: Calls in a row that must fail on the network, every attempt, before the
-#: provider is treated as unreachable.
+#: How long a command sits out an outage before it gives up, in seconds, every outage
+#: it meets added together.
+#:
+#: Twenty minutes. On 2026-12-01 the provider was gone for some eighteen from the news
+#: read's first lost call. That step and the ones after it each put a whole queue
+#: through in under a minute: 156 pages, 116 rule pages, 46 obstacles and 36 findings
+#: failed, in a night that then ended seven hours early. On 12-19 it was twelve minutes.
+#: One outage since October was longer, 39 minutes on 11-02: there the next command
+#: arrives with twenty minutes of its own, and the pages the first one lost come back
+#: the next night (`discover.requeue_lost`).
+OUTAGE_PATIENCE_S: float = 1200.0
+
+#: Seconds between one word to a silent provider and the next, the last repeated.
+OUTAGE_GAPS_S: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)
+
+#: How long a waiting call puts up with the database being held, in seconds. Another
+#: thread saving an answer holds it for a moment; a write still open after this long is
+#: one that is waiting for us.
+_HELD_S: float = 5.0
+
+#: Calls in a row that must fail, every attempt, before a caller that does not wait
+#: treats the provider as unreachable.
 OUTAGE_FAILURES: int = 6
 
-#: How long an unreachable provider is not asked, in seconds, before one call
-#: tries again. Five minutes: a proxy that restarts is back well inside it, and a
+#: How long that caller does not ask an unreachable provider, in seconds, before one
+#: call tries again. Five minutes: a proxy that restarts is back well inside it, and a
 #: run that waited ten minutes per call for three hours is the thing this replaces.
 OUTAGE_COOLDOWN_S: float = 300.0
 
+#: Set by every command that spends (:func:`arm_patience`), cleared when one is stopped.
+_PATIENT = threading.Event()
+
+
+def arm_patience() -> None:
+    """Have this process sit out an outage instead of failing its work, from here on.
+
+    For a command, whose work is lost when a call fails and which has hours to spare. The
+    console never calls it, because a reader is waiting, and neither does the night's own
+    process, whose director has minutes of its own.
+    """
+    _PATIENT.set()
+
+
+def stop_waiting() -> None:
+    """Fail the calls now sitting out an outage, and let no later one wait.
+
+    For a command stopped at the keyboard: its main thread waits for its workers before
+    it ends, and they would otherwise sit there for the rest of the outage.
+    """
+    _PATIENT.clear()
+    with _OUTAGE.turn:
+        _OUTAGE.turn.notify_all()
+
 
 class _Outage:
-    """Process-wide memory of a provider that has stopped answering.
+    """Process-wide memory of a provider that has stopped answering, and the wait for it.
 
-    After `OUTAGE_FAILURES` calls in a row have each failed every attempt on the
-    network, calls fail at once — an `LLMError`, which every caller already handles
-    per item — for `OUTAGE_COOLDOWN_S`. Then one call is let through; if it
-    answers, everything resumes, and if not, the wait starts again. So a run in an
-    outage finishes its work as failures in minutes rather than hanging for hours,
-    and a run whose network comes back picks up where it was.
+    **A command waits** (:func:`arm_patience`). The first call to fail every attempt asks
+    the provider one word (`alive`). With no answer the whole process stops where it is:
+    one thread goes on asking, at growing gaps, the others sleep until it hears
+    something, and then each puts its own question again. So an outage costs a run its
+    length and none of its work: an agent eleven turns into a row goes on to its twelfth.
+    One small question at a time, and not the calls themselves, because one of those may
+    be what is failing. After :data:`OUTAGE_PATIENCE_S`, or when the night ends
+    (`Settings.night_ends_at`), it gives up, and calls fail as below.
+
+    **Anyone else is told at once**: after :data:`OUTAGE_FAILURES` calls in a row have
+    each failed every attempt, calls fail unsent, an `LLMError` every caller handles per
+    item, for :data:`OUTAGE_COOLDOWN_S`. Then one is let through; if it answers everything
+    resumes, and if not, the wait starts again.
+
+    **Nothing waits holding the database.** SQLite has one writer, and the console's
+    sign-in gives up on it after five seconds. A real run saves every answer before the
+    next question, but a dry run keeps its writes open to the end, so a wait that finds
+    this process holding a write (`db.writing`) ends there, and the call fails.
     """
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        #: Guards the rest; notified whenever a waiter may have something to do.
+        self.turn = threading.Condition()
         self.failures = 0
+        #: When a call may next be let through, while the provider is unreachable.
         self.until = 0.0
+        #: When the provider was first found gone; None while it answers.
         self.since: float | None = None
+        #: Answers heard so far. A waiter goes on when it moves.
+        self.heard = 0
+        #: Whether a thread is asking the provider for all of them.
+        self.asking = False
+        #: Seconds spent waiting in the outages already over.
+        self.waited = 0.0
 
-    def check(self) -> None:
-        with self.lock:
+    def check(self, alive: Callable[[], bool] | None = None, ends: Any = None) -> None:
+        """Before a call: wait out an outage already known of, or fail at once."""
+        if self.since is None or (alive is not None and self.sit_out(alive, ends)):
+            return
+        with self.turn:
             now = time.monotonic()
-            if self.until and now < self.until:
+            if self.since is None:
+                return
+            if now < self.until:
                 raise LLMError(
-                    f"provider unreachable for {now - (self.since or now):.0f}s; "
+                    f"provider unreachable for {now - self.since:.0f}s; "
                     f"not asking again for {self.until - now:.0f}s"
                 )
-            if self.until:
-                # Cool-down over: this call is the probe. Re-arm at once so the other
-                # workers keep failing fast until it reports back.
-                self.until = now + OUTAGE_COOLDOWN_S
+            # Cool-down over: this call is the probe. Re-arm at once so the other
+            # workers keep failing fast until it reports back.
+            self.until = now + OUTAGE_COOLDOWN_S
 
-    def failed(self) -> None:
-        with self.lock:
+    def failed(
+        self, why: str = "", alive: Callable[[], bool] | None = None, ends: Any = None
+    ) -> str:
+        """After a call failed every attempt, `why`: whether to put it again.
+
+        "up" when the provider answers and was there all along, "back" when it answers
+        after an outage, and "" when it does not and this caller waits no longer.
+        """
+        if alive is not None and (came := self.sit_out(alive, ends, why)):
+            return came
+        with self.turn:
             self.failures += 1
-            if self.failures >= OUTAGE_FAILURES:
+            if self.failures >= OUTAGE_FAILURES or self.since is not None:
                 now = time.monotonic()
                 if not self.until:
                     log.error(
-                        "LLM provider unreachable: %d calls in a row failed on the network; "
+                        "LLM provider unreachable: %d call(s) in a row failed; "
                         "failing fast for %.0fs before trying again",
                         self.failures,
                         OUTAGE_COOLDOWN_S,
                     )
                 self.since = self.since or now
                 self.until = now + OUTAGE_COOLDOWN_S
+        return ""
 
     def answered(self) -> None:
-        with self.lock:
-            if self.until:
-                log.warning("LLM provider answering again; resuming")
+        with self.turn:
+            if self.since is not None:
+                gone = time.monotonic() - self.since
+                self.waited += gone
+                log.warning("LLM provider answering again after %.0fs; resuming", gone)
             self.failures = 0
             self.until = 0.0
             self.since = None
+            self.heard += 1
+            self.turn.notify_all()
+
+    def sit_out(self, alive: Callable[[], bool], ends: Any = None, why: str = "") -> str:
+        """Wait until the provider answers: "up", "back" or "", as :meth:`failed` says."""
+        began = time.monotonic()
+        limits = self._limits(ends)
+        with self.turn:
+            if limits():  # this run's waiting is done, and was said to be
+                return ""
+            heard = self.heard
+            away = False
+            while self.asking:
+                away = away or self.since is not None
+                self.turn.wait(1.0)
+                if self.heard != heard:
+                    return "back" if away else "up"
+                if limits():
+                    return ""
+            self.asking = True
+        try:
+            for gap in itertools.chain((0.0,), OUTAGE_GAPS_S, itertools.repeat(OUTAGE_GAPS_S[-1])):
+                if over := self._pause(gap, heard, limits):
+                    log.error("not waiting for the LLM provider: %s; its calls fail", over)
+                    return ""
+                away = self.since is not None
+                if self.heard == heard and alive():
+                    # A word back, or a refusal that is about us; either way it is there.
+                    self.answered()
+                if self.heard != heard:
+                    return "back" if away else "up"
+                if not away:
+                    self.since = began
+                    log.error(
+                        "LLM provider unreachable, calls wait for it up to %.0f minutes: %s",
+                        (OUTAGE_PATIENCE_S - self.waited) / 60,
+                        " ".join(why.split())[:200],
+                    )
+            return ""  # pragma: no cover - the gaps never end
+        finally:
+            with self.turn:
+                self.asking = False
+                self.turn.notify_all()
+
+    def _pause(self, seconds: float, heard: int, limits: Callable[[], str]) -> str:
+        """Sleep `seconds`, or until an answer comes in, or the database is let go.
+        Returns why to wait no longer, or ""."""
+        from tracker import db
+
+        until = time.monotonic() + seconds
+        with self.turn:
+            while self.heard == heard:
+                if why := limits():
+                    return why
+                left = until - time.monotonic()
+                if left <= 0 and not db.writing():
+                    return ""
+                self.turn.wait(min(1.0, max(left, 0.05)))
+        return ""
+
+    def _limits(self, ends: Any) -> Callable[[], str]:
+        """What ends one call's wait, as a test to repeat: the reason, or "" to go on."""
+        import datetime as dt
+
+        from tracker import db
+
+        held: list[float] = []
+
+        def reached() -> str:
+            now = time.monotonic()
+            if not _PATIENT.is_set():
+                return "the command was stopped"
+            if ends is not None and dt.datetime.now(dt.UTC) >= ends:
+                return "the night is over"
+            if self.waited + (now - self.since if self.since is not None else 0.0) > (
+                OUTAGE_PATIENCE_S
+            ):
+                return f"{OUTAGE_PATIENCE_S / 60:.0f} minutes are up"
+            if not db.writing():
+                held.clear()
+            elif not held:
+                held.append(now)
+            elif now - held[0] > _HELD_S:
+                return "this run is holding the database"
+            return ""
+
+        return reached
 
 
 _OUTAGE = _Outage()
@@ -409,6 +605,10 @@ class LLMError(RuntimeError):
     """The provider call failed after retries."""
 
 
+class _Unanswered(LLMError):
+    """Every attempt failed on the provider or on the way to it, none on the request."""
+
+
 class LLMJsonError(ValueError):
     """The reply could not be parsed as a JSON object.
 
@@ -416,9 +616,9 @@ class LLMJsonError(ValueError):
     generic message sent a real investigation down the wrong path. A reply that
     opens `<think>` and never closes it did not "fail to return JSON" — it never
     got as far as answering, having spent the whole completion budget reasoning.
-    Retrying that verbatim reproduces it; the fix is a bigger budget or a shorter
-    prompt. Every path that parses JSON raises this, so naming the cause here
-    names it in all of them.
+    Retrying that verbatim reproduces it, and so does more room; the fix is to ask
+    again with reasoning off (:func:`complete_json`). Every path that parses JSON
+    raises this, so naming the cause here names it in all of them.
 
     `cut_off` is the third case and wants the same response: the answer had begun
     — after any reasoning and code fence its first character opens an object or a
@@ -698,9 +898,8 @@ _LEDGER_LOCK = threading.Lock()
 #: can run several paid stages — `enrich` reads articles, settles disputes and runs
 #: an agent — and with only the command name the morning report could say that
 #: enrich cost ¥14 but not which of the three it was. A process-wide value rather
-#: than a context variable, because extraction runs on worker threads
-#: (`parallel.map_ordered`) that a context variable set on the main thread would not
-#: reach, and one process runs its stages one after another.
+#: than a context variable, because a pass's worker threads (`judged.run`) do not see
+#: one set on the main thread, and one process runs its stages one after another.
 _STAGE: list[str] = [""]
 
 
@@ -713,6 +912,36 @@ def spend_stage(name: str) -> Iterator[None]:
         yield
     finally:
         _STAGE[0] = previous
+
+
+#: The page and the campus this thread's calls are about, for the ledger's last column
+#: (:func:`spend_about`). A context variable where the stage is not: a pass has one stage
+#: at a time, and six pages or campuses at once, each named on the thread that asks.
+_ABOUT: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
+    "spend_about", default=("", "")
+)
+
+
+@contextmanager
+def spend_about(*, url: str = "", projects: Iterable[int] = ()) -> Iterator[None]:
+    """Name the page, or the campus, that the paid calls inside this block are about.
+
+    A page by the first twelve digits of its address's sha1, the name its saved text goes
+    by (`fetch.cache_path`); a campus as `#12`, a pair as `#12#34`. Whichever a block does
+    not name stands as the block around it had it, so a page enrich reads for a campus is
+    both, `0f1e2d3c4b5a#12`. Reading those pages is 71% of what enrich spends (¥8.68 of
+    ¥12.18 a night in the week to 2026-12-22), so without the second half most of what a
+    campus cost would be on lines that do not say so.
+    """
+    page, campuses = _ABOUT.get()
+    if url:
+        page = hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+    campuses = "".join(f"#{n}" for n in projects) or campuses
+    before = _ABOUT.set((page, campuses))
+    try:
+        yield
+    finally:
+        _ABOUT.reset(before)
 
 
 #: A command name that replaces argv's for the ledger: the loop director's calls are
@@ -802,43 +1031,23 @@ def _switch(settings: Settings, body: dict[str, Any], data: dict[str, Any]) -> s
 def record_spend(settings: Settings, data: dict[str, Any], model: str, *, switch: str = "") -> None:
     """Append one paid call's token counts to :data:`Settings.spend_ledger`.
 
-    Tab-separated: UTC time, pid, command, model, prompt tokens, completion tokens,
-    cached prompt tokens, uncached prompt tokens, stage (see :func:`spend_stage`;
-    `-` when none was set), and for a call sent with reasoning switched off, whether
-    it was (`off`) or came back reasoned all the same (`ignored`). Unknown counts are
-    written as 0 — the ledger is read by `awk` in a shell script, and an empty field
-    is one more thing for it to get wrong. `tracker.spend` turns the same lines into
-    money.
+    One line a call, tab-separated: UTC time, pid, command, model, prompt tokens,
+    completion tokens, cached prompt tokens, uncached prompt tokens, stage
+    (:func:`spend_stage`); then, when there is something to say, whether a call sent with
+    reasoning switched off was answered without it (`off`) or reasoned all the same
+    (`ignored`), and what the call was about (:func:`spend_about`). Unknown counts are 0
+    and an empty column before a full one is `-`, so that a line splits the same way by
+    any tool. `tracker.spend` reads it back, and turns it into money.
 
-    **A failure to write is logged, never raised.** The call has already been paid
-    for and its answer is in hand; losing the answer because a log file could not be
-    opened would be paying twice for one piece of bookkeeping.
+    The last column is what makes the cost of one page or one campus a fact. Matching
+    replies to pages by the clock tied 1,356 of 7,536 readings to a line.
     """
-    path = settings.spend_ledger
-    if path is None or not isinstance(data, dict):
+    if not isinstance(data, dict):
         return
     usage = data.get("usage") or {}
     hit, miss = cache_counts(usage)
-    fields = (
-        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        os.getpid(),
-        _command(),
-        data.get("model") or model,
-        usage.get("prompt_tokens") or 0,
-        usage.get("completion_tokens") or 0,
-        hit or 0,
-        miss or 0,
-        _STAGE[0] or "-",
-        *((switch,) if switch else ()),
-    )
-    line = "\t".join(str(value) for value in fields) + "\n"
-    try:
-        # One short write under a lock: `llm_concurrency` workers share a process,
-        # and O_APPEND keeps separate processes' lines whole.
-        with _LEDGER_LOCK, open(path, "a", encoding="utf-8") as handle:
-            handle.write(line)
-    except OSError as exc:
-        log.warning("could not append to the spend ledger %s: %s", path, exc)
+    counts = (usage.get("prompt_tokens"), usage.get("completion_tokens"), hit, miss)
+    _write_ledger(settings, data.get("model") or model, counts, _STAGE[0], switch)
 
 
 def record_search(settings: Settings, kind: str, *, model: str | None = None) -> None:
@@ -854,23 +1063,38 @@ def record_search(settings: Settings, kind: str, *, model: str | None = None) ->
     """
     from tracker.spend import SEARCH_MODEL
 
+    _write_ledger(settings, model or SEARCH_MODEL, (0, 0, 0, 0), _STAGE[0] or kind)
+
+
+def _write_ledger(
+    settings: Settings, model: str, counts: Iterable[int | None], stage: str, switch: str = ""
+) -> None:
+    """One line, in the columns :func:`record_spend` lists.
+
+    **A failure to write is logged, never raised.** The call has already been paid
+    for and its answer is in hand; losing the answer because a log file could not be
+    opened would be paying twice for one piece of bookkeeping.
+    """
     path = settings.spend_ledger
     if path is None:
         return
-    fields = (
+    fields = [
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         os.getpid(),
         _command(),
-        model or SEARCH_MODEL,
-        0,
-        0,
-        0,
-        0,
-        _STAGE[0] or kind,
-    )
+        model,
+        *(count or 0 for count in counts),
+        stage or "-",
+    ]
+    if about := "".join(_ABOUT.get()):
+        fields += [switch or "-", about]
+    elif switch:
+        fields.append(switch)
     try:
+        # One short write under a lock: `llm_concurrency` workers share a process,
+        # and O_APPEND keeps separate processes' lines whole.
         with _LEDGER_LOCK, open(path, "a", encoding="utf-8") as handle:
-            handle.write("\t".join(str(value) for value in fields) + "\n")
+            handle.write("\t".join(map(str, fields)) + "\n")
     except OSError as exc:
         log.warning("could not append to the spend ledger %s: %s", path, exc)
 
@@ -951,11 +1175,17 @@ def assemble_stream(
     asked for them (`stream_options.include_usage`); a reply without them comes back
     with `usage` empty and the caller decides.
 
+    **A reply still being written at `deadline` is cut off there**, and says so the way
+    the provider says it of one that reached its length: `finish_reason` "length". It is
+    the same event by another clock, and every caller already knows what to do with it,
+    which is to ask again with reasoning off. It used to be raised as a network failure,
+    so the same request went out twice more, and a model that had rambled for ten
+    minutes was paid to ramble for thirty.
+
     Raises :class:`StreamCut` for a stream that stops before saying it is finished,
-    or that carries an error part-way, and `httpx.ReadTimeout` past `deadline`. Any
-    transport error raised here carries what had arrived as `partial`, in the same
-    shape: the provider bills a reply it had begun, so the caller still owes the
-    ledger for it (`DeepSeekExtractor._owe`).
+    or that carries an error part-way. Any transport error raised here carries what had
+    arrived as `partial`, in the same shape: the provider bills a reply it had begun, so
+    the caller still owes the ledger for it (`DeepSeekExtractor._owe`).
     """
     content: list[str] = []
     reasoning: list[str] = []
@@ -983,7 +1213,8 @@ def assemble_stream(
     try:
         for raw in lines:
             if deadline is not None and now() > deadline:
-                raise httpx.ReadTimeout("the reply ran past its deadline")
+                finish = finish or "length"
+                break
             line = raw.strip()
             # Blank lines separate events; a line starting ":" is a keep-alive comment.
             if not line.startswith("data:"):
@@ -1269,9 +1500,20 @@ def _scan(text: str) -> str | None:
 #: is chosen for the *task* while the ceiling belongs to the *model*, and nothing
 #: that picks a budget should have to know the roster — MiniMax's `M2-her` answered
 #: HTTP 400 to anything over 2048, so a caller asking for the ordinary 4096 got
-#: nothing at all rather than a shorter reply. The v4 models take 384K, far above
-#: anything this tool asks for, so today the clamp is a no-op.
+#: nothing at all rather than a shorter reply. Every caller now asks for the most the
+#: model in use will give (`Settings.max_completion_tokens`), so today the clamp is a
+#: no-op.
 MODEL_TOKEN_CAP: dict[str, int] = {}
+
+#: One word, to see whether a provider answers. Not a tiny reply: reasoning is off, so it
+#: should take a few tokens, but a limit of 16 would report a truncated thought rather
+#: than the answer the moment anything is thinking; 512 is enough to see a real reply
+#: and still costs almost nothing.
+_PING: Final[dict[str, Any]] = {
+    "system": "Reply with the single word OK.",
+    "user": "ping",
+    "max_tokens": 512,
+}
 
 
 class DeepSeekExtractor:
@@ -1458,9 +1700,12 @@ class DeepSeekExtractor:
         return LLMError(f"{who} returned HTTP {response.status_code}: {response.text[:500]}")
 
     def complete(self, *, system: str, user: str, max_tokens: int | None = None) -> LLMReply:
-        data = self._post(
-            self._payload(system=system, user=user, max_tokens=max_tokens, stream=False)
+        return self._reply(
+            self._post(self._payload(system=system, user=user, max_tokens=max_tokens, stream=False))
         )
+
+    def _reply(self, data: dict[str, Any]) -> LLMReply:
+        """A finished answer out of the provider's JSON."""
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -1593,7 +1838,7 @@ class DeepSeekExtractor:
         """Yield the answer as it is generated.
 
         Retried only before the first token, the way `_post` retries: a refusal the
-        provider may lift (`RETRYABLE_STATUS`) or a connection that failed, with
+        provider may lift (:func:`providers_trouble`) or a connection that failed, with
         nothing yet on the reader's screen. Once a token has been shown a retry
         would restart the paragraph mid-sentence, so a stream that breaks after that
         is reported as broken and the caller can ask again. It used to retry nothing:
@@ -1629,7 +1874,8 @@ class DeepSeekExtractor:
                         break
                     if response.status_code >= 400:
                         response.read()
-                        if response.status_code not in RETRYABLE_STATUS or attempt == attempts:
+                        passing = providers_trouble(response.status_code, response.text)
+                        if not passing or attempt == attempts:
                             raise self._refused(response)
                         wait = _backoff(
                             attempt, settings=self.settings, after=_retry_after(response)
@@ -1702,13 +1948,18 @@ class DeepSeekExtractor:
         except httpx.ReadTimeout as exc:
             # httpx's own message is empty or generic; say which wait ran out.
             idle = self.settings.deepseek_idle_timeout_s
-            why = str(exc) if "deadline" in str(exc) else f"nothing sent for {idle:.0f}s"
-            again = httpx.ReadTimeout(why)
+            again = httpx.ReadTimeout(f"nothing sent for {idle:.0f}s")
             again.partial = getattr(exc, "partial", None)  # type: ignore[attr-defined]
             raise again from exc
         if not data.get("usage"):
             data["usage"] = estimated_usage(body, data)
-            if not _STREAM_OFF.is_set():
+            if time.monotonic() > deadline:
+                # Cut off by us, before the chunk that carries the counts.
+                log.warning(
+                    "a reply still being written after %.0fs was cut off there",
+                    self.settings.deepseek_timeout_s,
+                )
+            elif not _STREAM_OFF.is_set():
                 log.warning(
                     "a streamed reply came back without its token counts; the ledger "
                     "estimates this one, and the rest of this run is sent whole"
@@ -1740,9 +1991,44 @@ class DeepSeekExtractor:
             partial["usage"] = estimated_usage(body, partial)
         record_spend(self.settings, partial, body["model"])
 
-    def _post(self, payload: dict[str, Any], *, attempts: int = 3) -> dict[str, Any]:
-        _OUTAGE.check()
-        last: Exception | None = None
+    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """One call, waiting for the provider if it goes away meanwhile (:class:`_Outage`).
+
+        Asked again after an outage, as often as there are outages. With none, once: a
+        call that fails three times while the provider is there is usually unlucky, up to
+        four times a night, and one that then fails again is itself at fault.
+        """
+        alive = self._alive if _PATIENT.is_set() else None
+        ends = self.settings.night_ends_at
+        unlucky = False
+        while True:
+            _OUTAGE.check(alive, ends)
+            try:
+                return self._ask(payload)
+            except _Unanswered as exc:
+                came = _OUTAGE.failed(str(exc), alive, ends)
+                if not came or (came == "up" and unlucky):
+                    raise
+                unlucky = unlucky or came == "up"
+
+    def _alive(self) -> bool:
+        """Whether the provider answers one word, asked the way every call is.
+
+        A refusal that is about us, a bad key or an empty balance, is an answer: the call
+        that wanted to know will be told the same, and will say so.
+        """
+        quiet = without_thinking(self) or self
+        try:
+            quiet._ask(quiet._payload(**_PING, stream=False), attempts=1)
+        except _Unanswered:
+            return False
+        except (LLMError, LLMUnavailable):
+            return True
+        return True
+
+    def _ask(self, payload: dict[str, Any], *, attempts: int = 3) -> dict[str, Any]:
+        """The attempts one call gets; :class:`_Unanswered` when the provider failed them all."""
+        last = ""
         for attempt in range(1, attempts + 1):
             # Inside the loop: another worker in this process may have moved it
             # onto the reserve while this one was waiting out a backoff.
@@ -1756,7 +2042,9 @@ class DeepSeekExtractor:
             try:
                 response, streamed = self._send(client, streams, url, headers, body)
             except httpx.RequestError as exc:
-                last = exc
+                last = (
+                    f"LLM request failed after {attempts} attempts: {type(exc).__name__} {exc}"
+                ).rstrip()
                 self._owe(exc, body)
                 if isinstance(exc, _BROKEN_CONNECTION):
                     reset_client(client, keep_s=_longest_reply_s(self.settings))
@@ -1770,22 +2058,28 @@ class DeepSeekExtractor:
                     exc,
                 )
             else:
-                if response.status_code in RETRYABLE_STATUS and attempt < attempts:
-                    delay = _backoff(attempt, settings=self.settings, after=_retry_after(response))
-                    log.warning(
-                        "LLM HTTP %d, retrying in %.1fs (attempt %d/%d)",
-                        response.status_code,
-                        delay,
-                        attempt,
-                        attempts,
-                    )
-                    time.sleep(delay)
+                if response.status_code >= 400 and providers_trouble(
+                    response.status_code, response.text
+                ):
+                    last = str(self._refused(response))
+                    if attempt < attempts:
+                        delay = _backoff(
+                            attempt, settings=self.settings, after=_retry_after(response)
+                        )
+                        log.warning(
+                            "LLM HTTP %d, retrying in %.1fs (attempt %d/%d)",
+                            response.status_code,
+                            delay,
+                            attempt,
+                            attempts,
+                        )
+                        time.sleep(delay)
                     continue
                 if response.status_code == INSUFFICIENT_BALANCE:
                     # Raises unless there is a reserve to move to. The retry is a
                     # fresh set of attempts there, not one of DeepSeek's.
                     self._fall_back(response)
-                    return self._post(payload, attempts=attempts)
+                    return self._ask(payload, attempts=attempts)
                 if response.status_code >= 400:
                     raise self._refused(response)
                 _OUTAGE.answered()
@@ -1796,10 +2090,7 @@ class DeepSeekExtractor:
                 return data
             if attempt < attempts:
                 time.sleep(_backoff(attempt, settings=self.settings))
-        _OUTAGE.failed()
-        raise LLMError(
-            f"LLM request failed after {attempts} attempts: {type(last).__name__} {last}".rstrip()
-        )
+        raise _Unanswered(last)
 
     def check(self) -> dict[str, Any]:
         """Cheap round-trip, for `tracker ingest crawl --check`.
@@ -1809,13 +2100,12 @@ class DeepSeekExtractor:
         MiniMax migration it also answers the first question anyone will have —
         `thinking_tokens` reports whether `thinking: disabled` is actually being
         honoured, which MiniMax never did.
+
+        Asked without the wait for a provider that is down: that is what it is here to
+        report.
         """
         started = time.monotonic()
-        # Not a tiny budget. Reasoning is disabled by default so this should answer
-        # in a few tokens, but a 16-token cap would report a truncated thought
-        # rather than the answer the moment anything is thinking; 512 is enough to
-        # see a real reply and still costs almost nothing.
-        reply = self.complete(system="Reply with the single word OK.", user="ping", max_tokens=512)
+        reply = self._reply(self._ask(self._payload(**_PING, stream=False)))
         answer, thinking = split_thinking(reply.text)
         return {
             "provider": self.provider,
@@ -1931,7 +2221,14 @@ class OllamaExtractor:
                 # provider does not also switch temperament.
                 "temperature": 0.1,
                 "top_p": 0.9,
-                "num_predict": max_tokens or self.settings.max_completion_tokens,
+                # Held to the window, which the API's replies are not: here the prompt
+                # and the reply share it, and one that outgrows it pushes the
+                # instructions out to make room and writes on without them, at tens of
+                # tokens a second.
+                "num_predict": min(
+                    max_tokens or self.settings.max_completion_tokens,
+                    self.settings.ollama_num_ctx,
+                ),
                 # The silent-truncation guard this class exists for.
                 "num_ctx": self.settings.ollama_num_ctx,
             },
@@ -2048,7 +2345,7 @@ class OllamaExtractor:
         returns, and the operator comparing providers should be reading one table.
         """
         started = time.monotonic()
-        reply = self.complete(system="Reply with the single word OK.", user="ping", max_tokens=512)
+        reply = self.complete(**_PING)
         answer, thinking = split_thinking(reply.text)
         return {
             "base_url": self.base_url,
@@ -2116,6 +2413,50 @@ def without_thinking(extractor: Any) -> Any | None:
     quiet = copy.copy(extractor)
     quiet.effort = None
     return quiet
+
+
+def ran_out_of_room(reply: Any) -> bool:
+    """Did a limit cut this reply off, rather than the model finishing badly?
+
+    `finish_reason == "length"` is the provider saying so, and it is the only signal
+    that works wherever the cut landed. The first version of this sniffed for an
+    unclosed `<think>` tag, which catches a reply severed mid-reasoning and misses one
+    severed mid-JSON — and the second is indistinguishable from a model that simply
+    returned prose. Observed live: a reply that had closed its reasoning and was then
+    cut off got reported as "unusable JSON", sending the reader to look at the prompt
+    when the answer was the room it had.
+
+    The tag check stays as a fallback for a provider that omits the field.
+    """
+    if (getattr(reply, "finish_reason", None) or "").lower() in {"length", "max_tokens"}:
+        return True
+    lowered = (getattr(reply, "text", "") or "").lower()
+    return _THINK_OPEN in lowered and _THINK_CLOSE not in lowered
+
+
+def complete_json(extractor: Extractor, *, system: str, user: str) -> LLMReply:
+    """One question whose answer is a JSON object, asked once more with reasoning off
+    when the reply holds none.
+
+    A model that is still reasoning when its reply is cut off, by its length or by its
+    time, never reached the answer, and asked the same way again it reasons as long
+    again. With reasoning off the reply *is* the answer (:func:`without_thinking`). One
+    rule for every such question, because only the article reader, the rule reader and
+    the agent had it: an obstacle, an implausible figure or a campus's tranches whose
+    reply ran out was paid for and dropped, about seven a night in the week to
+    2026-12-22.
+
+    Returns the reply for the caller to parse, and to report when the second one holds no
+    answer either (:func:`ran_out_of_room` says which way it failed).
+    """
+    reply = extractor.complete(system=system, user=user)
+    quiet = without_thinking(extractor)
+    if quiet is not None:
+        try:
+            parse_json_object(reply.text)
+        except ValueError:
+            return quiet.complete(system=system, user=user)
+    return reply
 
 
 def default_extractor(settings: Settings | None = None) -> Extractor:
@@ -2252,19 +2593,25 @@ __all__ = [
     "OllamaUnavailable",
     "PeakHours",
     "ResponseTruncated",
+    "arm_patience",
     "arm_peak_guard",
     "began_json",
     "build_extractor",
     "check_peak",
     "choose_route",
+    "complete_json",
     "deepseek_balance",
     "default_extractor",
     "fast_extractor",
     "judgement_extractor",
     "parse_json_object",
+    "providers_trouble",
+    "ran_out_of_room",
     "reasoning_extractor",
+    "spend_about",
     "spend_command",
     "spend_stage",
     "split_thinking",
+    "stop_waiting",
     "without_thinking",
 ]

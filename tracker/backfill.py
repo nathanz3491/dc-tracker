@@ -360,7 +360,7 @@ def run(
         # Measured on the first live tranche: 5 of 25 articles failed to parse, every
         # one of them a reply that spent its whole budget inside `<think>` and never
         # reached the JSON. A verbatim retry reproduces that ramble, so the crawl path
-        # already learned to send a *different* request with a doubled budget — 20% of
+        # already learned to send a *different* request, with reasoning off — 20% of
         # the articles were being thrown away for want of reusing it.
         outcome = extract_one(
             FetchResult(url=pick.url, ok=True, markdown=text),

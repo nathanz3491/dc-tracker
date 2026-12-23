@@ -167,11 +167,6 @@ ARTICLE_CHARS: Final = 24_000
 #: last two nights, so a night that did not run is caught up.
 DEFAULT_DAYS: Final = 2
 
-#: Room for the reasoning and the answer. At 4,096 the first dry run lost 18 of 40
-#: replies inside the reasoning; a reply that still runs out is asked again with
-#: reasoning off (:func:`read`).
-MAX_TOKENS: Final = 12_000
-
 # --- which pages are worth a call ---------------------------------------------
 
 #: Words a rule is stated in. Three of them, a word for a jurisdiction, and data
@@ -969,10 +964,6 @@ naming the single measure they share:
 {"same": [{"lines": [1, 4], "why": "both are the county's 18-month moratorium adopted in May"}]}
 {"same": []} when every line is its own rule. When unsure, keep lines apart."""
 
-#: Room for the fold's reasoning and its answer. The longest list, the national
-#: rules, is about 40 lines.
-FOLD_TOKENS: Final = 16_384
-
 #: Kinds that last only until a set date, and kinds that last until repealed. A town's
 #: moratorium and the ban it adopts after are two rules: the 2026-12-10 dry run merged
 #: the moratorium and then the ban in Trumbull, West Haven, New Haven and Morris, CT,
@@ -1108,19 +1099,10 @@ def fold(
     would merge in :attr:`Folded.merges`, and changes nothing.
     """
     from tracker import judged
-    from tracker.llm import parse_json_object, without_thinking
-
-    quick = without_thinking(extractor)
+    from tracker.llm import complete_json, parse_json_object
 
     def ask(user: str, _db: Session | None) -> Any:
-        reply = extractor.complete(system=FOLD_SYSTEM, user=user, max_tokens=FOLD_TOKENS)
-        try:
-            return parse_json_object(reply.text)
-        except ValueError:
-            if quick is None:
-                raise
-        # The answer was lost inside the reasoning: ask again with reasoning off.
-        reply = quick.complete(system=FOLD_SYSTEM, user=user, max_tokens=4096)
+        reply = complete_json(extractor, system=FOLD_SYSTEM, user=user)
         return parse_json_object(reply.text)
 
     wanted = None if keys is None else {place_of(k) for k in keys}
@@ -1255,7 +1237,7 @@ def read(
     wave and every page's answer is committed as it lands.
     """
     from tracker import judged
-    from tracker.llm import LLMJsonError, parse_json_object, without_thinking
+    from tracker.llm import LLMJsonError, complete_json, parse_json_object, spend_about
 
     now = now or utcnow()
 
@@ -1263,19 +1245,8 @@ def read(
         return _Asked(page, question(page, known_rules(session, page.text)))
 
     def ask(asked: _Asked, _db: Session | None) -> Any:
-        reply = extractor.complete(system=SYSTEM, user=asked.user, max_tokens=MAX_TOKENS)
-        try:
-            parse_json_object(reply.text)
-            return reply
-        except (LLMJsonError, ValueError):
-            pass
-        # The first dry run, 2026-11-09: 18 of 40 replies spent the whole budget
-        # reasoning and never wrote the answer. With reasoning off the reply is the
-        # JSON, as on the article reader's retry (`llm.without_thinking`).
-        quiet = without_thinking(extractor)
-        if quiet is None:
-            return reply
-        return quiet.complete(system=SYSTEM, user=asked.user, max_tokens=MAX_TOKENS)
+        with spend_about(url=asked.page.url):
+            return complete_json(extractor, system=SYSTEM, user=asked.user)
 
     def apply(page: Page, _asked: _Asked, reply: Any) -> judged.Done:
         result = Read(page.url, page.title)

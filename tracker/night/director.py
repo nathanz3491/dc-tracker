@@ -55,7 +55,6 @@ CHECK_IN_MINUTES: Final = 15
 PATIENCE: Final = (30, 60, 120, 240)
 #: Prompt tokens past which the conversation is folded into a table.
 FOLD_AT: Final = 100_000
-MAX_TOKENS: Final = 20_000
 #: Characters of any lookup result handed back.
 RESULT_CHARS: Final = 12_000
 
@@ -408,7 +407,6 @@ class ModelDirector:
                         system=self.system,
                         messages=self.messages,
                         tools=self.schemas,
-                        max_tokens=MAX_TOKENS,
                     )
             except LLMUnavailable as exc:
                 raise DirectorFailed(f"the model failed: {exc}") from exc

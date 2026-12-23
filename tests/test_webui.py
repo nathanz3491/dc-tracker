@@ -1365,7 +1365,7 @@ def test_a_briefing_already_written_needs_no_confirmation(server, seeded_db):
     from tracker.models import Project
 
     class _Writer:
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             class R:
                 text = "A short briefing about this campus, long enough to be kept."
                 model = "test-model"

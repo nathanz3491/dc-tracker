@@ -192,6 +192,24 @@ def test_num_ctx_rides_on_every_request():
 
 
 @respx.mock
+def test_a_local_reply_is_held_to_the_window_it_shares_with_the_prompt():
+    """The one limit that stays. Asked for the API's 65,536 tokens, a local model past
+    its window drops the instructions to make room and writes on without them."""
+    mock_version(respx)
+
+    def predict(settings, max_tokens=None):
+        payload = OllamaExtractor(settings)._payload(
+            system="s", user="u", max_tokens=max_tokens, stream=False
+        )
+        return payload["options"]["num_predict"]
+
+    assert ollama_settings().max_completion_tokens > ollama_settings().ollama_num_ctx
+    assert predict(ollama_settings()) == 32768
+    assert predict(ollama_settings(ollama_num_ctx=8192)) == 8192
+    assert predict(ollama_settings(), max_tokens=512) == 512, "a smaller ask stands"
+
+
+@respx.mock
 def test_effort_collapses_to_the_think_flag():
     mock_version(respx)
     thinking = OllamaExtractor(ollama_settings(), effort="high")

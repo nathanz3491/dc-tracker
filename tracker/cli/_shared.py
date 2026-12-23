@@ -22,7 +22,9 @@ import contextlib
 import json
 import logging
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 from typing import Annotated
 
@@ -329,12 +331,15 @@ def _use_llm(provider: str | None) -> None:
     run ahead of it.
 
     Which also makes it the place that arms the peak-hours guard
-    (`tracker.llm.check_peak`): it runs in exactly the commands that can spend, and
-    in no request the console serves.
+    (`tracker.llm.check_peak`) and the wait for a provider that is down
+    (`tracker.llm.arm_patience`): it runs in exactly the commands that can spend, and in
+    no request the console serves.
     """
-    from tracker.llm import arm_peak_guard
+    from tracker.llm import arm_patience, arm_peak_guard
 
     arm_peak_guard()
+    arm_patience()
+    _stop_waits_on_interrupt()
     if provider is None:
         return
     from tracker.llm import LLM_PROVIDERS
@@ -344,6 +349,28 @@ def _use_llm(provider: str | None) -> None:
         return
     os.environ["TRACKER_LLM_PROVIDER"] = provider
     get_settings.cache_clear()
+
+
+def _stop_waits_on_interrupt() -> None:
+    """Make Ctrl-C end a wait for the provider, on whichever thread it is.
+
+    Python delivers the signal to the main thread alone, which then waits for its
+    workers: one sitting out an outage would hold the command for up to twenty minutes.
+    """
+    from tracker.llm import stop_waiting
+
+    before = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or not callable(before):
+        return
+    if getattr(before, "stops_waits", False):
+        return
+
+    def stop(signum, frame):
+        stop_waiting()
+        return before(signum, frame)
+
+    stop.stops_waits = True
+    signal.signal(signal.SIGINT, stop)
 
 
 def _read_engine():

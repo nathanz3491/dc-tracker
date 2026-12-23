@@ -75,7 +75,7 @@ class _Model:
         self.replies = list(replies)
         self.prompts: list[str] = []
 
-    def complete(self, *, system, user, max_tokens):
+    def complete(self, *, system, user, max_tokens=None):
         self.prompts.append(user)
         reply = self.replies.pop(0) if self.replies else '{"key": "s", "confidence": 0}'
 
@@ -715,7 +715,7 @@ def test_a_failed_look_is_held_for_the_night_and_an_unusable_reply_is_one():
     assert audit.held_back_as(audit.Resolution(finding, failed=True)) == declines.ERROR
 
     class Garbled:
-        def complete(self, *, system, user, max_tokens):
+        def complete(self, *, system, user, max_tokens=None):
             return LLMReply(text="I would rather not say")
 
     verdict = audit.ask_context({}, "giant_capacity_unconfirmed", extractor=Garbled())

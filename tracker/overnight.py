@@ -298,9 +298,13 @@ SAFETY, since nobody is watching:
   (`tracker.db.take_snapshot`, verified; a snapshot that fails stops the rounds,
   because the next phase may delete a row);
 * one run at a time — the shell's lock;
-* every phase is its own `tracker` process, and its exit status is ignored: a
-  provider failure at 3am, a crash or a kill loses that phase, not the night, and
-  every command commits as it goes;
+* every phase is its own `tracker` process, and its exit status is ignored: a crash
+  or a kill at 3am loses that phase, not the night, and every command commits as it
+  goes;
+* a model provider that goes away is waited for, twenty minutes a command and never past
+  the night's end (`llm._Outage`, `TRACKER_NIGHT_ENDS_AT`): on 2026-12-01 every step put
+  its queue through eighteen minutes of refusals, and the night finished seven hours
+  early;
 * the night runs on one version of the code: the shell waits out a deploy already
   under way, and the deployer holds any commit while the lock is live. Still, do not
   push to main while it runs: the held commit goes live unwatched when the night
@@ -1171,6 +1175,10 @@ class Night:
         # The start of the twin pass's lookback, in the same clock.
         self.twin_since = (started_utc - dt.timedelta(days=TWIN_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
         self.deadline = self.started + dt.timedelta(hours=o.hours)
+        # A command waits out a provider that is down, but not past the night.
+        self.env["TRACKER_NIGHT_ENDS_AT"] = self.deadline.astimezone(dt.UTC).isoformat(
+            timespec="seconds"
+        )
 
         log = self.log
         log.say(f"{STARTING}  (pid {self.pid})")

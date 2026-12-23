@@ -163,7 +163,7 @@ def propose_campuses(
         count=count,
     )
     try:
-        reply = extractor.complete(system=LEADS_PROMPT_SYSTEM, user=user, max_tokens=1024)
+        reply = extractor.complete(system=LEADS_PROMPT_SYSTEM, user=user)
     except LLMError as exc:
         raise ProspectError(f"could not propose campuses for {operator.name}: {exc}") from exc
     try:
