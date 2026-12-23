@@ -152,8 +152,8 @@ as a column of `none`.
 It also prints why fetches failed, because a timeout, a 403 and a 404 have three
 different remedies and one `fetch_error` count cannot tell them apart. That audit
 has already earned its place by coming back **negative**: of 1,081 failures, 625
-are HTTP 403 and 198 are 429 — deliberate blocks, which is what the `curl_cffi`
-rung exists for — not the swallowed timeouts that were suspected.
+are HTTP 403 and 198 are 429 — deliberate blocks, which is what the last rung of the
+fetch ladder is for — not the swallowed timeouts that were suspected.
 
 Everything is derived from `ingest_url` on each run, so there is no counter to
 drift. `/api/discover` serves the same payload to the console.

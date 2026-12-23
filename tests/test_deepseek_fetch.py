@@ -91,6 +91,32 @@ def test_it_is_the_last_rung_and_can_be_switched_off():
     ), "no key, no rung"
 
 
+def test_the_date_step_never_asks_it(tmp_path, monkeypatch, migrated_copy):
+    """It returns a page's text and no date, and takes a page once, ever: asked for a
+    date, it was paid for nothing and could not read the page afterwards."""
+    from typer.testing import CliRunner
+
+    from tracker import dates
+    from tracker.cli import app
+    from tracker.config import get_settings
+
+    monkeypatch.setenv("TRACKER_DEEPSEEK_API_KEY", "k")
+    get_settings.cache_clear()
+    ladders = []
+
+    def run(session, *, escalate=None, **kw):
+        ladders.append(escalate)
+        return dates.DateReport()
+
+    monkeypatch.setattr(dates, "run", run)
+    db = migrated_copy(tmp_path / "tracker.db")
+    done = CliRunner().invoke(app, ["--db", str(db), "backfill", "dates", "--refetch", "--yes"])
+    assert done.exit_code == 0, done.output
+    [ladder] = ladders
+    assert DeepSeekFetcher.available(get_settings()) and ladder is not None
+    assert not any(isinstance(rung, DeepSeekFetcher) for rung in ladder)
+
+
 @pytest.mark.parametrize("status", [403, 503])
 def test_a_blocked_page_climbs_to_it(status):
     blocked = FetchResult("https://x.test/a", False, status=status, via="httpx")

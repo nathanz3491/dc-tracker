@@ -3798,6 +3798,52 @@ async def test_a_rung_that_is_never_needed_is_never_entered():
     assert second.entered == 0 and second.exited == 0
 
 
+class _OurClient(_CurlCffiOk):
+    """A stronger client of our own, as the browser-like one and the browser are."""
+
+    reads_refused = False
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_passes_over_our_other_clients_to_the_last_rung():
+    """Of 6,032 pages answered 403 in seven weeks, our two stronger clients read 39 and
+    DeepSeek's fetch 1,872."""
+    from tracker.ingest.fetch import fetch_all
+
+    ours, paid = [_OurClient(), _OurClient()], _CurlCffiOk()
+    (result,) = await fetch_all([URL], fetcher=_Blocked(), escalate=[*ours, paid])
+    assert [rung.fetched for rung in ours] == [[], []] and paid.fetched == [URL]
+    assert result.ok and result.attempts == 2, "one request of ours, and the last rung's"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_with_no_reader_left_stays_refused():
+    from tracker.ingest.fetch import fetch_all
+
+    ours = _OurClient()
+    (result,) = await fetch_all([URL], fetcher=_Blocked(), escalate=[ours])
+    assert ours.fetched == []
+    assert (result.status, result.attempts) == (403, 1), "the site is asked once"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        FetchResult(URL, False, status=503, error="HTTP 503", fetched_at=NOW),
+        FetchResult(URL, True, status=200, markdown="a shell", fetched_at=NOW),
+    ],
+    ids=["unavailable", "a shell"],
+)
+@pytest.mark.asyncio
+async def test_every_other_page_still_climbs_through_our_clients_first(answer):
+    from tracker.ingest.fetch import fetch_all
+
+    ours, paid = _OurClient(), _CurlCffiOk()
+    (result,) = await fetch_all([URL], fetcher=_Answers(answer), escalate=[ours, paid])
+    assert ours.fetched == [URL] and paid.fetched == [], "the first that reads it ends the climb"
+    assert result.ok
+
+
 def test_the_ladder_puts_the_cheap_rung_below_the_browser():
     from tracker.ingest.fetch import CurlCffiFetcher, escalation_ladder
 

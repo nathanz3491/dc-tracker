@@ -55,6 +55,14 @@ def test_the_browser_is_on_the_ladder_whenever_it_is_installed(monkeypatch):
     assert [type(r).__name__ for r in fetch.escalation_ladder(browser=True)] == kinds
 
 
+def test_a_403_goes_to_the_browser_only_when_a_person_asks_for_it(monkeypatch):
+    """`tracker queue verify` sends its refused pages to `ingest crawl --browser`."""
+    monkeypatch.setattr(fetch.CurlCffiFetcher, "available", staticmethod(lambda: True))
+    monkeypatch.setattr(PlaywrightFetcher, "available", staticmethod(lambda: True))
+    assert [rung.reads_refused for rung in fetch.escalation_ladder()] == [False, False]
+    assert [rung.reads_refused for rung in fetch.escalation_ladder(browser=True)] == [False, True]
+
+
 def test_crawl4ai_is_only_a_fallback_when_asked_for(monkeypatch):
     monkeypatch.setattr(fetch.CurlCffiFetcher, "available", staticmethod(lambda: False))
     monkeypatch.setattr(PlaywrightFetcher, "available", staticmethod(lambda: False))

@@ -28,7 +28,9 @@ rule can separate them.
    has made, so the cost is a request per company, not per page (90 filings, 24
    companies). A filing is therefore never fetched for its date. `edgar.FilingDates`.
 3. **The page.** One GET each, no LLM. 7 of 10 sampled live pages carry a
-   machine-readable date.
+   machine-readable date. A page that comes back as a shell is asked for again by the
+   stronger clients of ours, and never by DeepSeek's fetch, whose text carries no date
+   (`escalation_ladder(paid=False)`).
 
 **One column, and only where it is NULL.** Nothing else on the row is touched —
 not `status`, not `attempts`, not `last_tried_at`, and never the article text or
@@ -459,8 +461,8 @@ def run(
 
     # Rung 3: ask the publisher. `fetch_all` rather than a bare loop, for the
     # per-host gate, the politeness delay and the escalation ladder — this is
-    # thousands of requests across a couple of thousand third-party hosts, and a
-    # WAF that fingerprints TLS answers 403 to httpx and 200 to curl_cffi.
+    # thousands of requests across a couple of thousand third-party hosts, and some
+    # pages come back as a shell to all but a browser.
     results = asyncio.run(
         fetch_all(still_undated, fetcher=fetcher, escalate=escalate, settings=settings)
     )

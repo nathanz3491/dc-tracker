@@ -530,10 +530,14 @@ extra used only for fetching**, and `httpx` is the default:
   Chromium is real cost for no benefit on those.
 
 It stays for the case where it earns its weight: `should_escalate()` sends a
-403/503, or an ok-but-suspiciously-thin body, to a real browser. Not a 429 since
+503, or an ok-but-suspiciously-thin body, to a real browser. Not a 429 since
 2026-10-20: a rate limit is not a different answer for a different client, and of
 116 pages the nightly log shows climbing on one, the ladder read one
-(`fetch.RATE_LIMITED_STATUS`).
+(`fetch.RATE_LIMITED_STATUS`). Nor a 403 since 2026-12-24: a site that refuses our plain
+client refuses the browser-like one and the browser as well, which read 39 of 6,032 such
+pages between November and then, so the page goes straight to DeepSeek's fetch
+(`fetch.REFUSED_STATUS`). `--browser` still sends it to the browser, because there a
+person has asked.
 
 **The browser rung is now plain Playwright, and Crawl4AI only a fallback.** Crawl4AI
 0.9 installs Patchright — a Playwright fork built to hide that a browser is

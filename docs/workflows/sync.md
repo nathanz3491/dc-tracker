@@ -418,8 +418,17 @@ was published. Every one was a read slot spent on a page that could not be read.
 
 So the crawl now learns those publishers from what it already records
 (`discover.refusing_publishers`). `ingest_url` holds the last answer each page gave,
-written once the ladder has had its turn: `fetch.fetch_all` climbs it for a 403 or a
-page too thin to be an article, and records a failure only when no rung read the page.
+written once the ladder has had its turn: `fetch.fetch_all` climbs it for a 403, a 503 or
+a page too thin to be an article, and records a failure only when no rung read the page.
+
+**A 403 passes over the browser-like client and the browser**, and goes straight to
+DeepSeek's fetch, or nowhere when that is not to be had (`fetch.REFUSED_STATUS`, since
+2026-12-24). A site that refuses the plain client refuses the other two as well: of the
+6,032 pages the nightly log shows answered 403 from November to 12-23 the first read 24
+and the second 15, DeepSeek's fetch 1,872, and the two cost an estimated four seconds on
+each of some 160 climbs a night. A 503 or a shell of a page still climbs every rung; of
+506 shells the browser read 198. `--browser` puts the browser back for a 403, for a
+person who asks for it.
 
 * **A publisher is refusing when the last four of its pages tried were all refused, on
   at least two days, with none of its pages read since** (`REFUSING_AFTER`,
@@ -456,7 +465,9 @@ these 403s (one of four local-news pages in a trial on 10-19), though in the nig
 loop every request it has made since 10-20 was answered 402, for an empty balance. Each
 publisher it can read comes back at its next check. The ladder climbs
 to DeepSeek only for a 403, a 503 or a shell of a page (`fetch.should_escalate`), so a
-publisher refusing with 402, 429, 451 or its robots.txt comes back only by relenting.
+publisher refusing with 402, 429, 451 or its robots.txt comes back only by relenting; and
+the step that only looks for publication dates never does (`escalation_ladder(paid=False)`,
+used by `backfill dates`): its text carries none, and a page is sent there once, ever.
 To check one now, read one of its
 pages: `tracker ingest crawl --url <page>`. A night's checks are capped at a tenth of
 `tracker ingest queue --limit`, longest unchecked first.
@@ -1215,7 +1226,7 @@ Touching any of these means the poster is in scope. Re-render with
 | A page set aside by its headline (`--screen`) | `tracker/ingest/headlines.py` — `KINDS`, `SYSTEM`, `STAMP`, `ASIDE`, `BATCH`, `judge`, `names_us_place`, `places_held`, `screen_queue`, `measure`; `tracker/ingest/screen.py` — `us_places`, `UsPlaces`; `tracker/cli/ingest.py` — `ingest_queue` (`--screen`), `_screen_headlines`; `tracker/cli/queue.py` — `queue screen`; `tracker/overnight.py` — `Options.screen` |
 | A story's second copy is set aside | `tracker/ingest/discover.py` — `drop_same_story`, `SAME_STORY`, `SAME_STORY_WORDS`, `SAME_STORY_WORDS_ACROSS_SITES`, `_headline`, `_page_key`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue duplicates` |
 | Pages nothing can read leave the queue, or go last | `tracker/ingest/discover.py` — `closed_domains`, `unreadable_test` (`refusing=`, `probing=`), `unreadable_now`, `prepare_queue`, `QueuePrep`, `discard_unreadable` (`refusing=`), `requeue_reopened`, `DISCARDED_UNREADABLE`, `DISCARDED_REFUSING`, `readable_first`, `pending(unreadable=)`, `retryable(unreadable=)`; `tracker/ingest/crawl.py` — `stale_sources(unreadable=)`; `tracker/cli/sync.py` — `sync` (extract, retry fill, refresh); `tracker/cli/ingest.py` — `ingest_queue`, `_print_prepared`; `tracker/cli/queue.py` — `queue unreadable`, `queue duplicates`; `tracker/ingest/enrich.py` — `run` |
-| Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |
+| Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate`, `REFUSED_STATUS`, `reads_refused`, `escalation_ladder` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |
 | What search looks for | `tracker/ingest/search.py` — `_PLACE_TEMPLATES`, `rank_places`, `plan_queries`, `PlannedQuery.label`, `templates`; `tracker/normalize.py` — `state_name` |
 | Judging a template | `tracker/funnel.py` — `feed_group`, `survey`, `verdicts`; `tracker/ingest/search.py` — `LabelStat` |
 | Queue ordering and counts | `tracker/ingest/discover.py` — `deciding` (a late campus's watch finds, ahead of every order), `pending` (`known_first`, `new_first`; news first by `feed.REPORT_WINDOW_DAYS`, read in turn across sources by `in_turn` and `_source_of`, then the watch's finds in turn with builders' posts, a future date as none), `pending_split`, `pending_risk_count`, `failed`, `retryable`, `given_up`, `MAX_SAME_FAILURES`, `failure_summary` |

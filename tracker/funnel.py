@@ -306,8 +306,8 @@ def fetch_failures(session: Session, *, limit: int = 8) -> list[tuple[str, int]]
     escalate the fetcher, and a 404 means the URL is gone.
 
     Measured on the live database it came back negative: of 1,081 failures, 625 are
-    HTTP 403 and 198 are 429 — deliberate blocks, which is what the `curl_cffi`
-    rung already exists for — plus ~23 TLS failures and a handful of 5xx. Timeouts
+    HTTP 403 and 198 are 429 — deliberate blocks, which is what the last rung of the
+    fetch ladder is for — plus ~23 TLS failures and a handful of 5xx. Timeouts
     are not the problem here. Kept as a standing check, since the answer is a
     property of the corpus and the corpus grows.
 
