@@ -119,7 +119,7 @@ def test_a_failed_call_is_held_for_the_night_as_an_error(session):
 
 
 def test_a_failed_call_is_asked_once_more_after_the_rest(session):
-    """17 suspect re-reads in ten nights were lost to a provider's "overloaded"."""
+    """17 value re-reads in ten nights were lost to a provider's "overloaded"."""
     ids = [p.id for p in _projects(session, 3)]
     calls: list[int] = []
 

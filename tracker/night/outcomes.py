@@ -59,8 +59,8 @@ COMPANY_TYPES: Final = ("hyperscaler", "developer", "ai_cloud", "other")
 #: share of re-read finds that held (`ranking.HoldRates`).
 REREADABLE: Final = ("mw_planned", "mw_built", "expected_online", "first_announced")
 
-#: A re-read's finding code, `survival_<field>`, as a suspect's is `suspect_<field>`:
-#: what the decline memory and the row's notes file the question under.
+#: A re-read's finding code, `survival_<field>`: what the decline memory and the row's
+#: notes file the question under.
 CODE_PREFIX: Final = "survival_"
 
 HELD: Final = "held"
@@ -380,13 +380,38 @@ def sample(
     return out
 
 
-def reread_finding(session: Any, find: Find) -> Any:
-    """A find as a question for the logic agent, worded as a suspect's is
-    (`suspect.suspects`): what the figure is of, and the citations that state it."""
-    from tracker.logic import Finding
-    from tracker.suspect import _carriers
+def _carriers(session: Any, project_id: int, field_name: str) -> list[int]:
+    """Ids of the citations whose live claim is the value the row holds."""
+    from tracker.models import Project
+    from tracker.upsert import DECIDED_REASONS, _same, claim_value
 
-    carriers = _carriers(session, {"project_id": find.project_id, "field": find.field})
+    project = session.get(Project, project_id)
+    held = getattr(project, field_name, None) if project is not None else None
+    if held is None:
+        return []
+    out = []
+    for source in project.sources or ():
+        try:
+            claims = json.loads(source.claims or "{}")
+            reasons = json.loads(source.unconfirmed_reasons or "{}") or {}
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(claims, dict) or claims.get(field_name) is None:
+            continue
+        if isinstance(reasons, dict) and reasons.get(field_name) in DECIDED_REASONS:
+            continue
+        if _same(claims[field_name], claim_value(held)):
+            out.append(source.id)
+    return sorted(out)
+
+
+def reread_finding(session: Any, find: Find) -> Any:
+    """A find as a question for the logic agent: what the figure is of, and the citations
+    that state it, so the agent starts from them instead of looking for them in a long
+    list. 28 re-reads in ten nights ended "cannot identify the citation"."""
+    from tracker.logic import Finding
+
+    carriers = _carriers(session, find.project_id, find.field)
     stated_by = (
         f" The citation(s) stating it: {', '.join(str(i) for i in carriers)} — "
         f"`list_sources` with field={find.field} shows each one's sentence."

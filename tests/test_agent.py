@@ -547,10 +547,13 @@ def test_the_toolkit_answers_for_a_row_that_does_not_exist(session):
     assert "no project #9999" in tools["list_sources"].run(project_id=9999)
 
 
-def test_search_can_be_withheld(session):
-    names = {t.name for t in agent.evidence_toolkit(session, allow_search=False)}
-    assert "search_web" not in names
-    assert "search_web" in {t.name for t in agent.evidence_toolkit(session, allow_search=True)}
+def test_the_shared_tools_are_four_and_the_search_that_can_be_withheld(session):
+    """Every tool's description is sent again on every turn, so one that changes nothing
+    costs on every run: agents asked a fifth, the suspicion score, 35 times a night, and
+    18 of 2,408 written reasons mentioned it."""
+    reading = ["list_sources", "read_article", "show_project", "find_projects"]
+    assert [t.name for t in agent.evidence_toolkit(session, allow_search=False)] == reading
+    assert [t.name for t in agent.evidence_toolkit(session)] == [*reading, "search_web"]
 
 
 # --- the cost property -------------------------------------------------------
@@ -780,7 +783,7 @@ def _many_citations(session, n: int):
 
 
 def test_a_field_lists_only_the_citations_that_claim_it_with_their_sentences(session):
-    """28 suspect re-reads in ten nights could not find the citation behind a figure
+    """28 re-reads of a value in ten nights could not find the citation behind a figure
     in a list cut off at 8,000 characters, and left the figure alone."""
     project = _many_citations(session, 40)
 

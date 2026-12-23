@@ -358,14 +358,6 @@ Findings something can be *done* about sort first. The list was ordered by proje
 id, so `--limit 30` handed over thirty questions whose only answers were "verify"
 and "skip", while the ones with a real edit behind them sat at position 190.
 
-**Then the ones about values likeliest to be wrong.** Within each group the order is
-the suspicion score's (`tracker suspect`): the round is capped — 60 findings a night
-— and reads in this order, so the cap falls on the least suspect findings rather than
-wherever the project ids happen to fall. Across the nights to 2026-11-11 the round
-read about 590 findings and changed a value in roughly 45%; the score is how the
-next 60 are chosen from the many more that are open. Nothing is skipped: a finding
-whose field the score does not rank sorts as 0 (`cli/logic._suspicion_of`).
-
 ### Why an agent, not the menu
 
 The menu could only answer with a key from `ACTIONS[code]`, and 16 of the 22 codes
@@ -490,43 +482,18 @@ the value as it was", `audit resolve` leaves them out of what it settled, and
 question, `audit.left_as_it_was`, which reads the sentence the way `settled_codes`
 does.
 
-### `--suspects N`: values no rule can see
+### What the agent is given, and what happens when a call fails
 
-Every finding above comes from a rule, and a rule only sees a value that disagrees
-with something. The answer key found 41% of the values it judged wrong while carrying
-a real sentence and no contradiction: a county total stored as one campus's
-investment, a power plant's output as the data center's load. `--suspects N` puts a
-different question to the same agent. Instead of the night's findings it offers the
-N values the suspicion score (`tracker suspect`, `tracker/suspect.py`) ranks likeliest
-wrong, as findings coded `suspect_<field>`, eight in ten from the top of the ranking
-and the rest drawn at random from below it, so the record does not only confirm the
-ranking. The agent re-reads the sources and keeps the value or rules out the claims
-behind it, exactly as for a finding, and the decline memory holds a value it could
-not settle until its citations change.
+**The citations come in pages, and one field's can be asked for alone.** 28 re-reads in
+ten nights ended "cannot identify the citation that carries the figure": the citation list
+was cut off at 8,000 characters, and one row's ran to 16,762. `list_sources` takes a
+`field` — only the citations claiming it, each with its sentence, its standing and whether
+it states the value the row holds — and comes in pages that end on a whole citation and
+give the next `offset`, so nothing is cut silently (`agent._list_sources`, `PAGE_CHARS`).
 
-**Every slot buys a question not already answered** (2026-11-11). Over the first ten
-nights the round re-read about 240 values and changed 23, and 30 rows took 172 of the
-reads — Madison County seven times — because the question was remembered by its
-wording, and its wording carries the night's rank and probability. A suspect is now
-remembered by the value and the citations that claim it (`declines.value_evidence`):
-a value left alone, ruled unusable or struck without moving is not offered again until
-a citation claiming that field changes, or a month passes. The selection
-(`suspect.suspects`) walks past those, past a value the row's notes record as
-answered, a field with no live claim and a field now empty, and takes the next one, so
-all 25 slots go to fresh questions; the random fifth is drawn the same way from the
-shuffled rest.
-
-**The agent is told where the value comes from.** 28 of those re-reads ended "cannot
-identify the citation that carries the figure": the citation list was cut off at
-8,000 characters, and one row's ran to 16,762. Each suspect now names the citations
-whose live claim is the held value, and `list_sources` takes a `field` — only the
-citations claiming it, each with its sentence, its standing and whether it states the
-value the row holds — and comes in pages that end on a whole citation and give the
-next `offset`, so nothing is cut silently (`agent._list_sources`, `PAGE_CHARS`).
-
-**A call the provider fails is asked once more.** 17 re-reads were lost to "overloaded"
-(HTTP 429). A finding whose run never reached an answer goes to the back of the round
-and is asked again after the rest, a minute later (`judged.run(retry_errors=True)`,
+**A call the provider fails is asked once more.** 17 re-reads in those nights were lost to
+"overloaded" (HTTP 429). A finding whose run never reached an answer goes to the back of
+the round and is asked again after the rest, a minute later (`judged.run(retry_errors=True)`,
 `judged.RETRY_WAIT`); only a second failure is reported and held for the night.
 
 The rest were mostly the agent's own hesitation: of about 50 rulings refused for
@@ -534,18 +501,10 @@ confidence below 0.75, 21 sat at 0.70-0.72. Eleven more ruled at 0.10-0.30, whic
 as the model scoring how right the row is rather than how wrong the claims are; the
 `rule_out_claims` schema now says which it means. The bar itself is unchanged.
 
-The nightly loop scores every stored MW, investment and online date before round 1
-(free), runs `logic resolve --suspects 25` in round 1 — and on a fixed night the next 25
-in round 2 (on 2026-11-13 the first 25 changed 8 values for ¥0.87) — and at the end of
-the night
-files what the passes decided about the ranked values — changed, kept, or left alone
-with a reason — beside the signals each value had when it was ranked
-(`data/runs/suspect-outcomes.jsonl`), then refits the score on the answer key. The
-filed outcomes test the ranking and, once there are 50, calibrate the probability the
-agent is shown; they do not train it, because adding them lowered the score on both the
-key and the passes' own verdicts (`docs/data-quality.md`, "The suspicion score").
-Stages and first-announced dates are not ranked: the score finds their errors no
-better than chance.
+**Values no rule flags are not re-read**, except the sample below. From 11-01 to 12-23 the
+night also put the 25 stored values a suspicion score ranked likeliest wrong to this agent
+(`--suspects`); it put one verified answer right in 41 nights and lost two, and was
+retired ([data quality](../data-quality.md#the-suspicion-score-and-why-it-is-gone)).
 
 ### `--survival N` and `--values`: did what the searches found hold?
 
@@ -554,9 +513,9 @@ The nightly search passes record which rows their finds came from
 but nothing re-reads a found value that no rule flags, so without a check every find
 would count as right for good. `--survival N` puts N of the previous night's finds to
 the same agent, drawn at random and split evenly between the test groups, as findings
-coded `survival_<field>` that ask what a suspect is asked: what the figure is of, with
-the citations that state it. Each verdict goes to `survival.jsonl`, beside the outcome
-log:
+coded `survival_<field>` that ask what the figure is of — this campus or another, the
+whole plan or one phase, the data center or its power plant — and name the citations that
+state it. Each verdict goes to `survival.jsonl`, beside the outcome log:
 
 * **held** — the agent kept the value, or struck one citation while another still
   states it;
@@ -578,7 +537,7 @@ row yield values that last ([enrich](enrich.md)); they never promote a model, a 
 or a rule.
 
 The nightly loop runs `logic resolve --survival 20` once, in round 1 right after the
-suspects and ahead of the night's searches, about ¥0.7 a night (`--survival N` on
+findings and ahead of the night's searches, about ¥0.7 a night (`--survival N` on
 `overnight.sh`; 0 turns it off).
 
 ### Two things a model may never do
@@ -756,9 +715,8 @@ A ruling made before 2026-11-14 has no date and counts as made that day
 ## When the loop director runs it
 
 On a directed night ([The loop director](../loop-director.md)) the director sizes the
-logic step, never below 60 findings a night, with the suspect re-read at 25 (floors
-since 2026-11-07: the first directed night ran six findings and no suspects) and the
-survival re-read at 20, and may
+logic step, never below 60 findings a night (a floor since 2026-11-07: the first
+directed night ran six), with the survival re-read at 20, and may
 narrow it: one kind of finding (`--code`) and the rows to work
 (`--project N`, repeatable — findings on any other row are not offered). The agent
 always runs at today's effort or above, because its rulings change published values.
@@ -787,8 +745,7 @@ Touching any of these means the poster is in scope. Re-render with
 | What a ruling cannot reach | `tracker/triage.py` — `can_rule_on`, `UNANSWERABLE_BY_RULING`, `has_live_claim`; `tracker/agent.py` — `_list_sources`, `_field_lines`, `_claims_line`, `PAGE_CHARS` |
 | The fixed menu and the keyboard walk | `tracker/logic.py` — `decide`, `TRIAGE_MIN_CONFIDENCE`; `tracker/cli/logic.py` — `_triage_by_agent`, `_triage_by_model`, `_triage` |
 | Settled-finding bookkeeping | `tracker/audit.py` — `settled_codes`, `_no_change`, `left_as_it_was`, `free_answer`, `fmt_value`; `tracker/cli/quality.py` — `_print_resolution_summary`; `tracker/changes.py` — `render` |
-| Suspects: the values the score ranks, as findings | `tracker/suspect.py` — `suspects`, `_still_open`, `_carriers`, `ranked`, `score`, `signals`, `SCORED`, `RANDOM_SHARE`, `record_outcomes`; `tracker/declines.py` — `value_evidence`, `field_citations`; `tracker/triage.py` — `finding_evidence`; `tracker/cli/logic.py` — `logic_resolve` (`--suspects`, `--project`), `_suspicion_by_field`, `_suspicion_of`; `tracker/agent.py` — `_director_note`; `tracker/overnight.py` — `Options.suspects` |
-| Survival: re-reading what the searches found | `tracker/night/outcomes.py` — `sample`, `finds`, `previous_night`, `reread_finding`, `verdict`, `REREADABLE`, `CODE_PREFIX`, `HELD`, `RULED_OUT`; `tracker/cli/logic.py` — `logic_resolve` (`--survival`, `--values`), `_rereads`, `_file_rereads`, `_parse_values`, `_triage_by_agent` (the run it returns); `tracker/night/steps.py` — `KINDS` (`survival`), `fixed_round`, `commands`; `tracker/night/referee.py` — `Rules.floor`; `tracker/overnight.py` — `Options.survival` |
+| Survival: re-reading what the searches found | `tracker/night/outcomes.py` — `sample`, `finds`, `previous_night`, `reread_finding`, `_carriers`, `verdict`, `REREADABLE`, `CODE_PREFIX`, `HELD`, `RULED_OUT`; `tracker/cli/logic.py` — `logic_resolve` (`--survival`, `--values`), `_rereads`, `_file_rereads`, `_parse_values`, `_triage_by_agent` (the run it returns); `tracker/night/steps.py` — `KINDS` (`survival`), `fixed_round`, `commands`; `tracker/night/referee.py` — `Rules.floor`; `tracker/overnight.py` — `Options.survival` |
 | How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `last_reads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
 | CLI | `tracker/cli/logic.py` — `logic_check`, `logic_conflicts`, `logic_resolve`, `logic_rule_out`, `_rule_out_blocks`, `logic_expire`; `tracker/blocks.py` — `RULED_OUT`, `rule_out`, `ruled_out`, `blocks_by_key`; `tracker/upsert.py` — `_carried_reasons`, `_same_claim` |
 

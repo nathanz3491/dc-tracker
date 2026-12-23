@@ -197,24 +197,6 @@ KINDS: Final[dict[str, Kind]] = {
             result="findings",
         ),
         Kind(
-            "suspects",
-            "values",
-            "the logic agent re-reads the values the suspicion score ranks likeliest "
-            "wrong tonight. Once a night.",
-            paid=True,
-            ruling=True,
-            effort_env=AGENT_EFFORT,
-            once=True,
-            lo=0,
-            hi=50,
-            default=25,
-            # Skipped altogether on 2026-11-06. Its verdicts are also what the suspicion
-            # score is retrained from each morning, so a night without them teaches it
-            # nothing.
-            floor=25,
-            result="values",
-        ),
-        Kind(
             "survival",
             "values",
             "the logic agent re-reads a random sample of the previous night's search "
@@ -331,7 +313,7 @@ FILL: Final = frozenset({"pipeline", "enrich", "rows"})
 #: The kinds that read a row the duplicate pass may fold, so it goes before them in a
 #: round; and the kinds the tranche review reads the result of.
 AFTER_DUPLICATES: Final = frozenset(
-    {"audit", "risks", "logic", "suspects", "survival", "tranches", "pipeline", "enrich", "rows"}
+    {"audit", "risks", "logic", "survival", "tranches", "pipeline", "enrich", "rows"}
 )
 AFTER_LOGIC: Final = frozenset({"tranches"})
 #: The enrich passes that pick their own rows: a second one the same night is `--fresh`.
@@ -436,8 +418,6 @@ def label(step: Step, c: Context) -> str:
             + (f", {step.code} only" if step.code else "")
             + (f", {len(step.rows)} named row(s)" if step.rows else "")
         )
-    if k == "suspects":
-        return f"suspects — a model re-reads the {n} likeliest-wrong value(s)"
     if k == "survival":
         return f"survival — a model re-reads {n} of last night's search finds, drawn at random"
     if k == "tranches":
@@ -560,8 +540,6 @@ def commands(step: Step, c: Context) -> list[Command]:
         for row in step.rows:
             args += ("--project", str(row))
         return [Command(args)]
-    if k == "suspects":
-        return [Command(("logic", "resolve", "--suspects", str(n), "--limit", str(n)))]
     if k == "survival":
         return [Command(("logic", "resolve", "--survival", str(n), "--limit", str(n)))]
     if k == "tranches":
@@ -637,10 +615,6 @@ def env(step: Step) -> dict[str, str]:
 PASS_YIELD: Final = 5
 #: Passes of one selecting kind a fixed night runs at most, the first two included.
 FIXED_PASSES: Final = 6
-#: The round of a fixed night that re-reads a second batch of the likeliest-wrong
-#: values: the next `--suspects` after round 1's. On 2026-11-13 round 1's 25 changed
-#: 8 values for ¥0.87, the cheapest correction any step makes.
-SECOND_SUSPECTS: Final = 2
 
 
 def split(step: Step, order: tuple[str, ...], ranked: frozenset[str] = frozenset()) -> list[Step]:
@@ -677,9 +651,8 @@ def fixed_round(
     The order is the argument the `tracker.overnight` docstring makes: the news first
     (round 1), the rule reader right after it (round 1: it reads the pages the news
     just saved), the twin pass, the free phase, duplicates ahead of every phase that
-    pays to read a row, audit, risks, logic, the suspects (rounds 1 and
-    :data:`SECOND_SUSPECTS`), the survival re-read of last night's finds (round 1,
-    ahead of tonight's searches, which cannot then spend its money), tranches, the
+    pays to read a row, audit, risks, logic, the survival re-read of last night's finds
+    (round 1, ahead of tonight's searches, which cannot then spend its money), tranches, the
     enrich passes (the first `enrich_rounds` rounds, `--fresh` after the first, and
     after those while `paid` names the kind: its last pass tonight filled
     :data:`PASS_YIELD` values), then reread and recheck (round 1).
@@ -710,8 +683,6 @@ def fixed_round(
     out.append(Step("audit", size=o.audit))
     out.append(Step("risks", size=o.risks))
     out.append(Step("logic", size=o.findings))
-    if number in (1, SECOND_SUSPECTS) and o.suspects > 0:
-        out.append(Step("suspects", size=o.suspects))
     if first and o.survival > 0:
         out.append(Step("survival", size=o.survival))
     out.append(Step("tranches", size=o.nest))
@@ -746,7 +717,6 @@ def defaults_per_night(o: Any) -> dict[str, int]:
         "audit": o.audit * 2,
         "risks": o.risks * 2,
         "logic": o.findings * 2,
-        "suspects": o.suspects * 2,
         "survival": o.survival,
         "tranches": o.nest * 2,
         "pipeline": o.pipeline * rounds,
@@ -795,7 +765,6 @@ __all__ = [
     "PASS_YIELD",
     "RANKED",
     "SEARCHES_KEPT",
-    "SECOND_SUSPECTS",
     "SELECTING",
     "TWINS",
     "TWIN_DAYS",

@@ -336,12 +336,33 @@ def test_the_agent_rereads_last_nights_finds_and_files_which_held(db, monkeypatc
     assert "of 2 value(s) put to the agent: 1 held, 1 ruled out, 0 not decided" in result.output
 
 
+def test_a_reread_names_the_citations_that_state_the_value(session):
+    """So the agent starts from them: 28 re-reads in ten nights ended without finding the
+    citation behind the figure in a long list."""
+    row = add_project(session, phase="construction", mw_planned=300.0)
+    for name, mw, ruled in (
+        ("states", 300, None),
+        ("other", 500, None),
+        ("struck", 300, "misread"),
+    ):
+        source = add_source(session, row.id, f"https://e.test/{name}")
+        source.claims = json.dumps({"mw_planned": mw})
+        source.unconfirmed_reasons = json.dumps({"mw_planned": ruled} if ruled else {})
+    session.refresh(row)
+    states = next(s for s in row.sources if s.url.endswith("states"))
+
+    find = outcomes.Find("20261223", "enrich", "A", row.id, "mw_planned", 300.0)
+    finding = outcomes.reread_finding(session, find)
+
+    assert f"The citation(s) stating it: {states.id} — " in finding.summary
+    assert "field=mw_planned" in finding.summary and finding.code == "survival_mw_planned"
+
+
 @pytest.mark.parametrize(
     "args",
     [
         ("--values", "12:name"),
         ("--values", "x:mw_planned"),
-        ("--survival", "4", "--suspects", "4"),
         ("--survival", "4", "--values", "1:mw_planned"),
         ("--survival", "4", "--auto"),
     ],

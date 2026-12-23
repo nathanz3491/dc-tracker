@@ -9,7 +9,7 @@ split by group, so an upkeep size acts on the whole night and is bounded instead
   stage, a missing field, company type or state): a segment weighs a row's score in the
   ranking table, so it acts only on passes the table orders (`enrich --rank table
   --segment`);
-* **upkeep sizes**: run an upkeep step (duplicates, audit, risks, logic, suspects,
+* **upkeep sizes**: run an upkeep step (duplicates, audit, risks, logic, survival,
   tranches, re-read, recheck) at a size between its nightly minimum and one and a half
   times its default;
 * **notes**: attach to group A's search passes a note for the search agents, chosen by

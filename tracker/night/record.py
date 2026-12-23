@@ -455,6 +455,7 @@ _PHASES: Final = (
     (re.compile(r"^audit — implausible figures, (\d+)"), "audit"),
     (re.compile(r"^risks — unquoted obstacles, (\d+)"), "risks"),
     (re.compile(r"^logic — a model reads the sources, (\d+)"), "logic"),
+    # Nights before 2026-12-24 also ran the suspicion score's re-read.
     (re.compile(r"^suspects — a model re-reads the (\d+)"), "suspects"),
     (re.compile(r"^tranches — a model nests the tranches of (\d+)"), "tranches"),
     (re.compile(r"^enrich — (\d+) campus\(es\) being built.*?, (\d+) article budget"), "pipeline"),

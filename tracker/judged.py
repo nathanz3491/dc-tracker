@@ -131,7 +131,7 @@ BACKLOG: int = 3
 
 #: Seconds to wait before a pass asks its failed calls again (`run(retry_errors=True)`).
 #: A provider answering "overloaded" (HTTP 429) usually recovers within a minute; 17
-#: of 241 suspect re-reads in ten nights were lost to it, each a slot the night had
+#: of 241 value re-reads in ten nights were lost to it, each a slot the night had
 #: chosen and then spent on nothing.
 RETRY_WAIT: float = 60.0
 

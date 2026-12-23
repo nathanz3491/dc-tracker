@@ -76,7 +76,7 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             One call per finding on the fixed-menu path, so it is also cheap.
   risks     reads the article behind each unquoted obstacle. Also T3, also cheap.
   logic     the agent: reads sources, rules wrong claims out of the merge.
-  survival  first round only, after the suspects: the logic agent re-reads 20 values
+  survival  first round only, after the logic step: the logic agent re-reads 20 values
             the previous night's search passes found, drawn at random and half per
             test group (`logic resolve --survival`), and files whether each held
             (`data/runs/survival.jsonl`). Without it a find would count as right for
@@ -449,11 +449,6 @@ class Options:
     audit: int = 60
     risks: int = 40
     nest: int = 20
-    # Values the suspicion score ranks most likely wrong, re-read by the logic agent
-    # in round 1 (`logic resolve --suspects`): the top of the ranking and a random
-    # fifth. Each answer lands in the verdict log the score is retrained from. A fixed
-    # night re-reads the next batch in round 2 (`steps.SECOND_SUSPECTS`).
-    suspects: int = 25
     # The previous night's search finds the logic agent re-reads in round 1 (`logic
     # resolve --survival`), drawn at random, half per test group: whether each held is
     # what the ranking of the search passes learns from (`tracker.night.ranking`).
@@ -588,13 +583,6 @@ def parser() -> argparse.ArgumentParser:
     a("--pairs", type=int, default=d.pairs, help="duplicate pairs per round (default 40)")
     a("--audit", type=int, default=d.audit, help="audit findings per round (default 60)")
     a("--risks", type=int, default=d.risks, help="obstacles per round (default 40)")
-    a(
-        "--suspects",
-        type=int,
-        default=d.suspects,
-        help="values the suspicion score ranks most likely wrong, re-read in round 1 "
-        "and, on a fixed night, the next batch in round 2 (default 25; 0 turns it off)",
-    )
     a(
         "--survival",
         type=int,
@@ -1233,11 +1221,6 @@ class Night:
         # The free checks' findings, each with the value it flagged, before the night
         # can change either: what later happens to that value is the finding's label.
         log.line(f"    findings recorded for training: {self.findings()}")
-        # Rank tonight's values by the suspicion score, free, before anything changes
-        # them; round 1's suspects phase re-reads the top of it.
-        if o.suspects > 0:
-            log.say("suspicion score")
-            self.tracker("suspect", "score")
         self.metrics = self.take_metrics()
         self.first_metrics = self.metrics
 
@@ -1642,8 +1625,8 @@ class Night:
 
     def fixed_allowed(self, step: Step, *, fallback: bool = False) -> bool:
         """After a director ran part of the night: no once-a-night step past what a fixed
-        night runs of it (the suspects twice, `steps.SECOND_SUSPECTS`; the rest once),
-        no third enrich pass, and a second one only on rows not yet asked today."""
+        night runs of it, no third enrich pass, and a second one only on rows not yet
+        asked today."""
         kind = steps_mod.KINDS[step.kind]
         if fallback:
             step.origin = "fallback"
@@ -2069,16 +2052,6 @@ class Night:
         # figures are a mixture. Read-only — the count and the worst row; a person
         # splits them.
         self.tracker("duplicates", "mixed", head=2)
-        # Refit the suspicion score's logistic regression on everything the night added
-        # (verdicts, findings, the snapshots' history). Free; it keeps its old weights
-        # unless the refit ranks the answer key at least as well. Not the transformer:
-        # every nightly retrain from 2026-11-02 to 11-28 lost to the 11-01 model (0.71-0.75
-        # against 0.77), so it is retrained by hand, when its labels have grown.
-        log.say("retrain the suspicion score")
-        if self.first_snapshot is not None:
-            self.tracker("suspect", "train", "--snapshots", self.first_snapshot.parent)
-        else:
-            self.tracker("suspect", "train")
 
         elapsed = int((self.clock() - self.started).total_seconds()) // 60
         log.say(f"{COMPLETE} — {elapsed}m, {self.spend_summary()}")

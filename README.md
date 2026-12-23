@@ -33,13 +33,10 @@ Then query: `tracker list`, `tracker show ID`, `tracker stats`, `tracker capex`,
 `tracker coverage`, `tracker duplicates`, `tracker blocks`, `tracker tranches`,
 `tracker company`, `tracker party list ID`, `tracker invariants`, `tracker facts`,
 `tracker review`, `tracker verify`,
-`tracker export {md,csv,json,facts,training}` (`training` is the suspicion score's
-training table, one JSON line per campus and judged field; `--snapshots DIR` adds each
-value's history from the nightly copies). `tracker suspect` ranks the stored values
-likeliest to be wrong, which the nightly loop re-reads (`suspect row ID` shows one
-row; the transformer half needs `pip install -e ".[head]"`; the night refits only the
-logistic half, and `suspect train --transformer` retrains the other). `tracker lock` says which
-command holds the database's write lock; `lock break` removes a dead holder's lock, and
+`tracker export {md,csv,json,facts,training}` (`training` is a table to learn from, one
+JSON line per campus and judged field; `--snapshots DIR` adds each value's history from
+the nightly copies). `tracker lock` says which command holds the database's write
+lock; `lock break` removes a dead holder's lock, and
 `lock break --force` a running one's (dangerous: it makes a second writer, so the
 first `--force` only warns and a second within ten minutes breaks it); `lock break
 --stop-process` ends the holder and then breaks its lock, in the same two steps. `tracker merge` folds rows that turned out to be
@@ -305,8 +302,7 @@ without a venv, and `scripts/overnight.sh --help` lists every option (the same a
 a row held at T1 by `fields_present`, pointed at the rows below T2 (`enrich --t2`); the
 second round takes rows the first did not ask about (`enrich --fresh`). A fixed night
 goes on enriching fresh rows in later rounds while the pass before filled at least
-five values, instead of stopping with hours and money unspent, and re-reads a second
-batch of the 25 likeliest-wrong values in round 2.
+five values, instead of stopping with hours and money unspent.
 Before it, a smaller enrich pass looks for the opening date and planned capacity of
 campuses being built or permitted that lack one (`--pipeline`, default 45 campuses
 and 180 articles), largest first: without a date a campus is missing from the

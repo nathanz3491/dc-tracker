@@ -310,12 +310,6 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             # answer key cannot be.
             "checks",
             "checks show",
-            # Beside `answers`: which stored values are likeliest wrong, ranked for
-            # the night's re-check, and one row's view from both models.
-            "suspect",
-            "suspect row",
-            "suspect score",
-            "suspect train",
             # How the news came in last night, per source.
             "news report",
             "queue",

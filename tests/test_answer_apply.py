@@ -182,10 +182,8 @@ def test_the_dry_run_writes_nothing(session, monkeypatch, db_path):
     assert session.get(Project, project.id).investment_usd == 9e9
 
 
-def test_the_keys_labels_are_frozen_before_it_corrects_the_rows(session, db_path):
-    """After a correction the row reads "right"; training must still see it as wrong."""
-    from tracker import suspect
-
+def _priced_wrong(session) -> Project:
+    """A campus holding a county's $11 billion, which the key says is $3 billion."""
     project = _cited(session, "Campus E", **{"https://a.example/county": {"investment_usd": 11e9}})
     _answer(
         session,
@@ -195,14 +193,39 @@ def test_the_keys_labels_are_frozen_before_it_corrects_the_rows(session, db_path
         source_url="https://b.example/release",
         quote="the campus will cost $3 billion",
     )
+    return project
 
-    assert suspect.freeze(session, db_path) == 1, "the answered field only"
-    assert suspect.freeze(session, db_path) == 0, "a campus is frozen once"
+
+def test_applying_the_key_first_keeps_what_the_row_held(session, db_path):
+    from typer.testing import CliRunner
+
+    from tracker import training
+    from tracker.cli import app
+
+    project = _priced_wrong(session)
+
+    result = CliRunner().invoke(app, ["--db", str(db_path), "answers", "apply", "--apply"])
+
+    assert result.exit_code == 0, result.output
+    session.expire_all()
+    assert session.get(Project, project.id).investment_usd == 3e9
+    kept = training.frozen(db_path)[(project.id, "investment_usd")]
+    assert kept["held"] == 11e9, "saved before the correction, not after"
+
+
+def test_the_keys_labels_are_frozen_before_it_corrects_the_rows(session, db_path):
+    """After a correction the row reads "right"; anything learning from the key must still
+    be able to see it as it was."""
+    from tracker import training
+
+    project = _priced_wrong(session)
+
+    assert training.freeze(session, db_path) == 1, "the answered field only"
+    assert training.freeze(session, db_path) == 0, "a campus is frozen once"
     answer_apply.apply(session, answer_apply.plan(session))
     session.commit()
 
-    live = suspect.entries(session, db_path, [project.id])
+    live = training.rows(session, [project.id], db_path=db_path)
     assert next(e for e in live if e["field"] == "investment_usd")["answer"]["verdict"] == "right"
-    frozen = suspect.with_frozen(live, db_path)
-    kept = next(e for e in frozen if e["field"] == "investment_usd")
+    kept = training.frozen(db_path)[(project.id, "investment_usd")]
     assert kept["answer"]["verdict"] == "wrong" and kept["held"] == 11e9

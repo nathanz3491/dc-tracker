@@ -12,8 +12,8 @@ The rules, and why each exists (the brainstorm of 2026-11-05 has the edge cases)
 * **The frame.** Round 1 starts with the news, the rule reader right after it (it
   reads the pages the news just saved), and the twin pass; every round starts with
   the free phase. The director sizes the news and nothing else of it.
-* **Once a night** for the news, the rule reader, the twins, the suspects, reread and
-  recheck — a frame step already run is not placed again either.
+* **Once a night** for the news, the rule reader, the twins, the survival re-read, reread
+  and recheck — a frame step already run is not placed again either.
 * **Ranges.** Every size and article budget is clamped to its kind's range.
 * **Drift.** A kind's units across the night may not pass one and a half times what
   fixed nights ask of it (the median of the record's fixed nights, or today's
@@ -27,12 +27,11 @@ The rules, and why each exists (the brainstorm of 2026-11-05 has the edge cases)
 * **A note** is cut to 300 characters. The gate is code, so a note can steer where
   effort goes, never what counts as evidence.
 * **Order** within a round: duplicates before every step that pays to read a row it
-  may fold; logic and the suspects before the tranche review.
+  may fold; logic before the tranche review.
 * **Floors**, added to round 1 when the plan leaves a kind short: the duplicates,
-  audit, risks, logic and tranche passes, the suspects, the survival re-read of last
-  night's finds, and the reread and recheck backlogs. Logic and the suspects since
-  2026-11-07: the first directed night ran six findings and no suspects, and open
-  findings rose by 17.
+  audit, risks, logic and tranche passes, the survival re-read of last night's finds,
+  and the reread and recheck backlogs. Logic since 2026-11-07: the first directed night
+  ran six findings, and open findings rose by 17.
 """
 
 from __future__ import annotations
@@ -139,8 +138,6 @@ class Rules:
         if kind == "tranches" and not o.nest:
             return 0
         if kind == "logic" and not o.findings:
-            return 0
-        if kind == "suspects" and not o.suspects:
             return 0
         if kind == "survival" and not o.survival:
             return 0
@@ -309,7 +306,6 @@ def order(steps: list[Step], notes: list[str]) -> list[Step]:
     for first, later in (
         ("duplicates", AFTER_DUPLICATES),
         ("logic", AFTER_LOGIC),
-        ("suspects", AFTER_LOGIC),
     ):
         moved = True
         while moved:

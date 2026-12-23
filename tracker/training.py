@@ -1,13 +1,19 @@
-"""One table to train the suspicion score on: every stored value with all that is known about it.
+"""One table to learn from: every stored value with all that is known about it.
+
+Built for the suspicion score, which ranked stored values by how likely each was to be
+wrong and was retired on 2026-12-24 (`docs/data-quality.md`, "The suspicion score, and why
+it is gone"). The table stayed: it is the one record that sets a value beside everything
+said about it, and `tracker answers apply` still keeps the key's own labels here
+(:func:`freeze`), which nothing could recover afterwards.
 
 `tracker export training` writes it as JSON lines, one per campus and field the answer
 key can judge (stage, planned MW, investment, online date, announced date). Each line
 carries:
 
 * **claims** — every statement any source makes about that field (the fact table's
-  rows: value, tier, why it was ruled out, date, publisher, source type, quote). The
-  model reads these one by one rather than as counts, because the errors the answer
-  key finds are about what a quote describes, which a count cannot see.
+  rows: value, tier, why it was ruled out, date, publisher, source type, quote), one by
+  one rather than as counts, because the errors the answer key finds are about what a
+  quote describes, which a count cannot see.
 * **row** — the row's identity as it holds it (name, company, city, county, state,
   customer) and how many different values its sources give each one: a row whose
   sources name three towns is often several sites under one name.
@@ -15,7 +21,7 @@ carries:
   (`--snapshots`, the directory of `VACUUM INTO` copies the loop takes), one entry
   per change. A value replaced a few nights later was probably wrong; one that stood
   for weeks while new reporting arrived was probably right. These are the plentiful
-  labels: thousands, free, and about stored values, which is what the score ranks.
+  labels: thousands, free, and about stored values.
 * **findings** — each night's rule-check findings on the field (`tracker.labels`),
   with an outcome read from what the value did next: `confirmed` (it changed),
   `dismissed` (the finding went away and the value stood), `open`.
@@ -23,8 +29,8 @@ carries:
 * **answer** — the answer key's answer and its verdict on the held value, when the
   key has one. The scarce, hand-checked labels; a trainer holds these out.
 
-It reads; it never writes. Snapshots are opened read-only with plain `sqlite3`, so an
-old snapshot from before a migration is read for whatever columns it has.
+The table only reads. Snapshots are opened read-only with plain `sqlite3`, so an old
+snapshot from before a migration is read for whatever columns it has.
 """
 
 from __future__ import annotations
@@ -237,6 +243,48 @@ def rows(
     return out
 
 
+#: The answer key's labels as they stood before the key corrected a row, beside the
+#: database.
+FROZEN = "key-labels-frozen.jsonl"
+
+
+def frozen(db_path: Path | str) -> dict[tuple[int, str], dict]:
+    """The labels :func:`freeze` has kept, by (project, field): what anything learning
+    from the key should read in place of those rows as they are now."""
+    path = Path(db_path).parent / "models" / FROZEN
+    if not path.is_file():
+        return {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    entries = [json.loads(line) for line in lines if line.strip()]
+    return {(int(e["project_id"]), e["field"]): e for e in entries}
+
+
+def freeze(session: Session, db_path: Path | str) -> int:
+    """Keep the entry of every answered field not kept yet. Returns how many.
+
+    `answers apply` copies the key's values onto the rows, after which every corrected
+    row reads "right" and the key has nothing left to teach. So before it corrects a
+    campus it saves that campus's entries — the claims, the row, the key's verdict on the
+    value then held. Answered fields only: a field kept before it had an answer would
+    hide the answer a later batch gives it.
+    """
+    from tracker import answer_key
+
+    pending = {(a.project_id, a.field) for a in answer_key.answers(session)} - set(frozen(db_path))
+    if not pending:
+        return 0
+    new = [
+        e
+        for e in rows(session, {p for p, _ in pending}, db_path=Path(db_path))
+        if (e["project_id"], e["field"]) in pending
+    ]
+    path = Path(db_path).parent / "models" / FROZEN
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(render_jsonl(new))
+    return len(new)
+
+
 def render_jsonl(entries: list[dict[str, Any]]) -> str:
     return "".join(
         json.dumps(e, ensure_ascii=False, sort_keys=True, default=str) + "\n" for e in entries
@@ -245,8 +293,11 @@ def render_jsonl(entries: list[dict[str, Any]]) -> str:
 
 __all__ = [
     "FIELDS",
+    "FROZEN",
     "IDENTITY",
     "finding_outcomes",
+    "freeze",
+    "frozen",
     "history",
     "render_jsonl",
     "rows",

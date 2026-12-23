@@ -227,8 +227,8 @@ def test_the_drift_baseline_is_the_records_fixed_nights_once_there_are_three():
 
 def test_a_once_a_night_step_runs_once():
     tonight = referee.Tonight()
-    tonight.add(Step("suspects", size=25))
-    got = _review([Step("suspects", size=10)], tonight=tonight)
+    tonight.add(Step("survival", size=20))
+    got = _review([Step("survival", size=10)], tonight=tonight)
     assert got.steps == [] and "once a night" in got.notes[0]
 
 
@@ -307,34 +307,31 @@ def test_round_one_adds_whatever_the_plan_leaves_short_of_a_floor():
         ("audit", 20),
         ("risks", 20),
         ("logic", 60),
-        ("suspects", 25),
         ("survival", 20),
         ("tranches", 10),
         ("reread", 180),
         ("recheck", 180),
     }
     order = [s.kind for s in got.steps]
-    assert order.index("tranches") > max(order.index("logic"), order.index("suspects"))
+    assert order.index("tranches") > order.index("logic")
 
 
 def test_a_night_that_ran_six_logic_findings_gets_the_rest_of_its_floor():
-    """11-06: six findings all night, no suspects, and open findings rose by 17."""
+    """11-06: six findings all night, and open findings rose by 17."""
     got = _review([Step("logic", size=6)], first_round=True)
     logic = [s.size for s in got.steps if s.kind == "logic"]
     assert logic == [6, 54]
-    assert ("suspects", 25) in {(s.kind, s.size) for s in got.steps}
 
 
 def test_a_floor_the_options_turned_off_is_not_added():
     rules = _rules(_options("--reread", "0", "--recheck", "0"))
     got = _review([], rules, first_round=True)
     assert {s.kind for s in got.steps} == {
-        "duplicates", "audit", "risks", "logic", "suspects", "survival", "tranches"
+        "duplicates", "audit", "risks", "logic", "survival", "tranches"
     }  # fmt: skip
     rules = _rules(
         _options(
-            "--findings", "0", "--suspects", "0", "--survival", "0", "--reread", "0",
-            "--recheck", "0",
+            "--findings", "0", "--survival", "0", "--reread", "0", "--recheck", "0",
         )
     )  # fmt: skip
     assert {s.kind for s in _review([], rules, first_round=True).steps} == {
@@ -466,6 +463,7 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
         "--- 18:20:00  conditions — rules that apply to a place, in up to 150 saved page(s) the news read\n"
         "--- 18:28:31  duplicates — one attempt per row created in the last 3 day(s), 60 at most\n"
         "--- 18:38:21  audit — implausible figures, 60 at a time\n"
+        "--- 18:41:00  suspects — a model re-reads the 25 likeliest-wrong value(s)\n"
         "--- 23:59:00  enrich — 75 row(s) below T2, 300 article budget\n"
         "--- 00:10:00  settle — re-derive and score\n",
         encoding="utf-8",
@@ -474,6 +472,7 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
     (tmp_path / "overnight-20261104-180101.spend").write_text(
         "2026-11-04T10:05:00Z\t1\tdiscover\tserper\t0\t0\t0\t0\tnews\n"
         "2026-11-04T10:40:00Z\t1\taudit resolve\tdeepseek-v4-flash\t100\t1000\t0\t100\t-\n"
+        "2026-11-04T10:45:00Z\t1\tlogic resolve\tserper\t0\t0\t0\t0\tsearch\n"
         "2026-11-04T16:05:00Z\t1\tenrich\tserper\t0\t0\t0\t0\tsearch\n",
         encoding="utf-8",
     )
@@ -483,10 +482,14 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
         ("conditions", 150, 1),
         ("twins", 60, 1),
         ("audit", 60, 1),
+        ("suspects", 25, 1),
         ("enrich", 75, 1),
     ]
-    news, _conditions, _twins, audit, enrich = got
+    news, _conditions, _twins, audit, suspects, enrich = got
     assert news.searches == 1 and audit.cny > 0 and enrich.searches == 1
+    assert (audit.searches, suspects.searches) == (0, 1), (
+        "a step no night runs any more still keeps its own calls, not the step's before it"
+    )
     assert enrich.minutes == pytest.approx(11.0), "past midnight, the day rolls over"
     assert all(r.result is None and r.origin == "backfill" for r in got)
 

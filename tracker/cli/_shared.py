@@ -151,11 +151,6 @@ app.add_typer(answers_app)
 checks_app = typer.Typer(name="checks", invoke_without_command=True)
 app.add_typer(checks_app)
 
-#: The suspicion score (`tracker.suspect`): bare `tracker suspect` lists tonight's
-#: ranking; `score` makes it, `train` refits both models, `row` shows one row's view.
-suspect_app = typer.Typer(name="suspect", invoke_without_command=True)
-app.add_typer(suspect_app)
-
 #: The database's write lock: bare `tracker lock` (or `check`) says who holds it;
 #: `break` removes a dead holder's, and `break --force` a live one's.
 lock_app = typer.Typer(name="lock", invoke_without_command=True)
