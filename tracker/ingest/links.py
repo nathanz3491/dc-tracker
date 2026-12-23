@@ -25,6 +25,13 @@ campus news, one copy of a story, the headline screen, the reading order.
 Google's other pages do (`discover.unreadable_test`), so it is set aside at no cost with
 :data:`UNRESOLVED`, and asked about again on the next nights while it is recent
 (:data:`RECENT`).
+
+**One link of a headline is enough, until its page is lost.** The same story is found again
+under a new link every night it is news, so the others stand behind the first as copies of
+its page. If that page cannot be read, the next of them has its turn (:func:`waiting`).
+
+The headline search for the trade papers closed to us (`discover.search_news`) is the other
+user of the :class:`Resolver`: it keeps a result by its publisher, which a link hides.
 """
 
 from __future__ import annotations
@@ -35,12 +42,13 @@ import time
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import ColumnElement, Engine, Row, and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, Engine, Row, and_, exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from tracker.config import Settings, get_settings
 from tracker.db import session_scope
@@ -55,9 +63,10 @@ log = logging.getLogger(__name__)
 #: It costs no search credit.
 ENDPOINT: Final = "https://google.serper.dev/resolve"
 
-#: Links sent in one call. It answers no more: of 40 sent 25 came back, of 25 all did
-#: (2026-12-23, when 250 links took ten calls and nine seconds, every one of them turned).
-#: The script that first did this sent 40, and 15 of each call were lost without a word.
+#: Links sent in one call. It answers no more: probed on 2026-12-23, 25 of 40 sent came back
+#: and all of 25, and 250 links from the production queue took ten calls and nine seconds,
+#: every one of them turned. The script that first did this sent 40, and 15 of each call
+#: were lost without a word.
 PER_CALL: Final = 25
 
 #: Seconds waited, in all, for links the resolver says are not ready. A link is ready about
@@ -65,8 +74,9 @@ PER_CALL: Final = 25
 #: that wait three times over.
 WAIT_S: Final = 90.0
 
-#: Seconds the asking may take in all, waits included. A night's 500 or so headlines take
-#: about twenty; a resolver answering slowly must not cost the night an hour of reading.
+#: Seconds the asking may take in all, waits included. The 967 headlines of 2026-12-22 are 39
+#: calls, about 35 seconds at the 0.9 a call took in the probe; a resolver answering slowly
+#: must not cost the night an hour of reading.
 LIMIT_S: Final = 600.0
 
 #: Calls that fail one after another before the rest are left for another night, and the
@@ -75,10 +85,11 @@ GIVE_UP_AFTER: Final = 3
 RETRY_S: Final = 5.0
 
 #: How far back the nightly read looks for links to turn into pages: the night a link is
-#: found and the two after it. One that has not resolved by then is not going to, and news
-#: still being reported is found again under a new link. Older links are the backlog (some
-#: 13,000 headlines on 2026-12-23), which `scripts/resolve_goto_links.py` takes on purpose
-#: and not every night, because every page it brings back is a page to pay for reading.
+#: found, or the page kept before it is lost, and the two after. One that has not resolved by
+#: then is not going to, and news still being reported is found again under a new link. The
+#: rest is backlog (20,589 links under 10,909 headlines on 2026-12-23, the last three days'
+#: 1,413 included), which `scripts/resolve_goto_links.py` takes when it is told to and not
+#: every night, because every page it brings back is a page to pay for reading.
 RECENT: Final = dt.timedelta(days=3)
 
 #: The `error` of a queued link nobody has turned into its page. A constant, not prose:
@@ -94,12 +105,25 @@ UNUSABLE: Final = "a Google redirect link to a page search never queues "
 
 _GOOGLE: Final = "google.com"
 
-#: Google's addresses that stand for another page.
+#: Google's addresses that stand for another page, and that the resolver is asked about.
 _REDIRECT_PATHS: Final = ("/goto", "/url")
+
+#: Google's hosts on which a news result is somebody else's page, whatever its path.
+_NEWS_HOSTS: Final = frozenset({_GOOGLE, f"news.{_GOOGLE}"})
 
 
 def _host(url: str) -> str:
     return urlsplit(url).netloc.lower().removeprefix("www.")
+
+
+def on_google(url: str) -> bool:
+    """Whether an address is still Google's, on google.com or news.google.com, and so not
+    yet the page of whoever wrote the story. Wider than :func:`is_redirect`, which knows two
+    forms: it is what notices a third."""
+    try:
+        return _host(url) in _NEWS_HOSTS
+    except ValueError:  # not an address at all: "https://[..."
+        return False
 
 
 def is_redirect(url: str) -> bool:
@@ -114,12 +138,13 @@ def is_redirect(url: str) -> bool:
     return parts.path in _REDIRECT_PATHS and bool(parts.query) and _host(url) == _GOOGLE
 
 
-def redirect_rows() -> ColumnElement[bool]:
-    """:func:`is_redirect` as SQL, for a query over `ingest_url`: of its 93,000 addresses on
-    2026-12-23, 35,000 were such links. An address is stored in lower case up to its path."""
+def redirect_rows(row: Any = IngestUrl) -> ColumnElement[bool]:
+    """:func:`is_redirect` as SQL, for a query over `ingest_url` (`row`, or an alias of it):
+    of its 93,353 addresses on 2026-12-23, 38,515 were such links. An address is stored in
+    lower case up to its path."""
     return or_(
         *(
-            IngestUrl.url.like(f"{scheme}://{host}{path}?%")
+            row.url.like(f"{scheme}://{host}{path}?%")
             for scheme in ("https", "http")
             for host in (f"www.{_GOOGLE}", _GOOGLE)
             for path in _REDIRECT_PATHS
@@ -127,19 +152,60 @@ def redirect_rows() -> ColumnElement[bool]:
     )
 
 
+def in_hand(row: Any = IngestUrl) -> ColumnElement[bool]:
+    """The SQL test for a row of the queue that settles its story, so that no other copy of
+    it is wanted.
+
+    It was read. Or it still can be: a page that is queued, or was itself set aside as a
+    copy, which goes back in the queue if the copy kept for it is lost
+    (`discover.drop_same_story`). Or it was set aside for what its headline says, which the
+    other copies say too. Not a page that failed, came back thin or is on a publisher that
+    refuses us; and not a redirect link, which nothing here may open, queued or not.
+    """
+    from tracker.ingest.discover import SAME_STORY
+    from tracker.ingest.headlines import ASIDE
+
+    aside = row.status == "skipped"
+    return or_(
+        row.status.in_(("ok", "no_project")),
+        and_(aside, row.error.startswith(ASIDE)),
+        and_(
+            or_(row.status == PENDING_URL_STATUS, and_(aside, row.error.startswith(SAME_STORY))),
+            ~redirect_rows(row),
+        ),
+    )
+
+
+def _copy_kept(test: Callable[[Any], ColumnElement[bool]]) -> ColumnElement[bool]:
+    """The SQL test for a row set aside as a copy (`discover.SAME_STORY`) whose kept copy is
+    in the table and passes `test`."""
+    from tracker.ingest.discover import SAME_STORY
+
+    kept = aliased(IngestUrl)
+    address = func.substr(IngestUrl.error, len(SAME_STORY) + 1)
+    return and_(
+        IngestUrl.error.startswith(SAME_STORY),
+        exists(select(kept.id).where(kept.url == address, test(kept))),
+    )
+
+
 def waiting() -> ColumnElement[bool]:
-    """The SQL test for a queued redirect link nothing has settled: never read, and neither
-    turned into its page nor retired.
+    """The SQL test for a redirect link nothing has settled: never read, neither turned into
+    its page nor retired, and its story not in hand.
 
     Queued; or failed, which says something about the link and nothing about the page
     behind it; or discarded as unreadable, under this module's reason or, before it was
-    written, as though google.com were a publisher. Not one set aside as another copy of a
-    story, or by its headline: what it reports is in hand, or is not wanted.
+    written, as though google.com were a publisher. **Or set aside as a copy of one that
+    does not have the story after all** (:func:`in_hand`): a page that could not be read, or
+    another link. That is asked of the kept copy each time, and written nowhere, so a copy
+    has its turn the first night after its page is lost, and keeps its place when the page is
+    read on a second try. Not one set aside by its headline: what it reports is not wanted.
     """
     from tracker.ingest.discover import (
         DISCARDED_REFUSING,
         DISCARDED_UNREADABLE,
         RETRYABLE_STATUSES,
+        SAME_STORY,
     )
 
     return and_(
@@ -148,10 +214,34 @@ def waiting() -> ColumnElement[bool]:
             IngestUrl.status.in_((PENDING_URL_STATUS, *RETRYABLE_STATUSES)),
             and_(
                 IngestUrl.status == "skipped",
-                IngestUrl.error.in_((UNRESOLVED, DISCARDED_REFUSING, DISCARDED_UNREADABLE)),
+                or_(
+                    IngestUrl.error.in_((UNRESOLVED, DISCARDED_REFUSING, DISCARDED_UNREADABLE)),
+                    and_(IngestUrl.error.startswith(SAME_STORY), ~_copy_kept(in_hand)),
+                ),
             ),
         ),
     )
+
+
+def _due(since: dt.datetime) -> ColumnElement[bool]:
+    """The SQL test for which of the :func:`waiting` links are recent: first seen since
+    `since`, or set aside for a page that was lost since then, however old the link.
+
+    A page can wait days for its reading place, and the links behind it are then older than
+    any find: going by their own age, the second link of a story whose first was paywalled
+    was never asked about.
+
+    **Only behind a page.** A link set aside behind another link, as the queue did before
+    links were turned into pages, was never kept for anything that could be read, and goes by
+    its own age. On 2026-12-23 there were 7,690 of them over three days old, under 3,484
+    headlines: however old, they would all have come back on the first night, with more than
+    two nights' reading in pages to pay for.
+    """
+
+    def lost_since(kept: Any) -> ColumnElement[bool]:
+        return and_(kept.last_tried_at >= since, ~redirect_rows(kept))
+
+    return or_(IngestUrl.first_seen_at >= since, _copy_kept(lost_since))
 
 
 # --- Asking Serper what page a link leads to ------------------------------------------
@@ -159,12 +249,12 @@ def waiting() -> ColumnElement[bool]:
 
 def _is_page(answer: str) -> bool:
     """Whether the resolver's answer is a page: a web address, and not one still on
-    google.com -- the same link unresolved, a results page, a check for robots."""
-    if not answer.lower().startswith(("https://", "http://")):
+    Google -- the same link unresolved, a results page, a check for robots."""
+    if not answer.lower().startswith(("https://", "http://")) or on_google(answer):
         return False
     try:
-        return _host(answer) not in ("", _GOOGLE)
-    except ValueError:  # not an address at all: "https://[..."
+        return bool(_host(answer))
+    except ValueError:
         return False
 
 
@@ -179,8 +269,9 @@ def _seconds(value: Any) -> float:
 class Resolver:
     """Asks Serper's resolver what page each redirect link leads to.
 
-    One per run, because three things are remembered from one list of links to the next: how
-    long it has waited, how many links a call may hold, and why it stopped, if it did.
+    One per run, because these are remembered from one list of links to the next: how long
+    it has waited, how many links a call may hold, how many links it could not turn, and why
+    it stopped, if it did.
 
     **It never raises for a network failure or a refusal.** The links concerned stay
     unresolved, the log says why, and `stopped` holds the reason when nothing more will be
@@ -199,6 +290,8 @@ class Resolver:
         settings = settings or get_settings()
         #: Why nothing more is asked, once something has stopped it.
         self.stopped: str | None = None
+        #: Links it was given and could not turn into a page, asked about or not.
+        self.unturned = 0
         self._key = ""
         if settings.has_serper_key():
             self._key = settings.serper_api_key.get_secret_value()
@@ -220,12 +313,29 @@ class Resolver:
         asked again after that wait, once everything else has been, for as long as the
         run's allowance of waiting lasts (:data:`WAIT_S`). A link that comes back
         unresolved with no `retryAfter` is not asked again.
+
+        **A reply with answers missing is not matched up.** An answer is told from the
+        others only by its place, so with one missing none can be trusted: paired up
+        regardless, a story would be filed under another's headline. When the reply names a
+        wait, what it left out may only be what was not ready, and the same links are asked
+        about after it. Else they are asked about in halves, each half that comes back short
+        in halves again, and a link asked about alone and not answered is left unresolved.
+
+        **Only that call is split**, and the ones after it are whole again, so one link left
+        out costs ten more calls at most, however long the list. When every later call kept
+        the smaller size, one such link made 667 calls of the 39 that the 967 headlines of
+        2026-12-22 need, and the ten minutes ran out with 303 not asked about. The size is
+        lowered for the rest of the run only when the smaller calls show that the reply had
+        stopped at a limit and left out no link in particular: those that fit under it were
+        answered whole, and those that do not stopped at the same number.
         """
         found: dict[str, str] = {}
         todo = deque(dict.fromkeys(links))
         asked = len(todo)
         later: list[str] = []
         ready_at = 0.0
+        halves: list[int] = []  # sizes of the calls still to make of a split one, next one last
+        limit = 0  # where the split call's reply stopped, while that may be a limit
         while self.stopped is None and (todo or later):
             if not todo:
                 if not self._wait(ready_at - time.monotonic()):
@@ -237,8 +347,12 @@ class Resolver:
             if time.monotonic() >= self._deadline:
                 self._stop(f"the {self._limit_s:,.0f} seconds this may take are up")
                 break
-            batch = [todo.popleft() for _ in range(min(self._size, len(todo)))]
-            reply = self._ask(batch)
+            part = bool(halves)
+            size = halves.pop() if part else self._size
+            batch = [todo.popleft() for _ in range(min(size, len(todo)))]
+            reply = self._ask(batch, part=part)
+            if part and (reply is None or len(reply[0]) != min(len(batch), limit)):
+                limit = 0  # not what a limit of that many would have answered
             if reply is None:
                 # Asked again after the others, and not at once: a rate limit or an outage
                 # is not over a moment later.
@@ -246,38 +360,42 @@ class Resolver:
                 if self.stopped is None:
                     self._wait(RETRY_S)
                 continue
-            answers, retry_after = reply
+            answers, wait = reply
+            if wait:
+                ready_at = max(ready_at, time.monotonic() + wait)
             if len(answers) != len(batch):
-                self._ask_for_fewer(batch, len(answers), todo)
+                log.warning("Serper's resolver answered %d of %d link(s)", len(answers), len(batch))
+                if wait:
+                    later += batch
+                elif len(batch) > 1:
+                    limit = limit if part else len(answers)
+                    todo.extendleft(reversed(batch))
+                    halves += [len(batch) - len(batch) // 2, len(batch) // 2]
                 continue
             for link, answer in zip(batch, answers, strict=True):
                 if _is_page(answer):
                     found[link] = canonical_url(answer)
-                elif retry_after:
+                elif wait:
                     later.append(link)
-            if retry_after:
-                ready_at = max(ready_at, time.monotonic() + retry_after)
+            if part and limit and not halves:
+                self._size = limit
             if self._progress is not None:
                 self._progress(asked - len(todo) - len(later), asked)
         if asked:
             log.info("%d of %d redirect link(s) turned into their page", len(found), asked)
+        self.unturned += asked - len(found)
         return found
 
-    def _ask_for_fewer(self, batch: list[str], answered: int, todo: deque[str]) -> None:
-        """After a reply with answers missing, ask about the same links in smaller calls.
-
-        An answer is told from the others only by its place, so once one is missing none
-        can be trusted: paired up regardless, a story would be filed under another's
-        headline. A link asked about alone and not answered is left unresolved.
-        """
-        log.warning("Serper's resolver answered %d of %d link(s)", answered, len(batch))
-        if len(batch) > 1:
-            self._size = len(batch) // 2
-            todo.extendleft(reversed(batch))
-
-    def _ask(self, links: Sequence[str]) -> tuple[list[str], float] | None:
+    def _ask(self, links: Sequence[str], *, part: bool) -> tuple[list[str], float] | None:
         """One call: (what came back for each link, in the links' order; the seconds until
-        the ones not ready are). None when it failed."""
+        the ones not ready are, 0 when none is named or the run has no time left for it).
+        None when it failed.
+
+        A reply with no link in it, or more than were asked about, is a failed call: an
+        endpoint answering every call like that would otherwise be asked about each link of
+        the night alone. An empty one is about the links, and not the endpoint, when it
+        names a wait, or the call holds one link or is `part` of one that was split.
+        """
         from tracker.ingest.search import SearchError, SerperProvider, _payload, _search_client
 
         body = {"organic": [{"title": "", "link": link} for link in links]}
@@ -295,12 +413,17 @@ class Resolver:
             payload = _payload(response, "Serper's resolver")
         except SearchError:
             return self._failed(f"an answer that is not a JSON object: {said}")
+        wait = _seconds(payload.get("retryAfter"))
+        if wait and not self._can_wait(wait):
+            log.info("no time left to wait %.0f s for the redirect links not ready yet", wait)
+            wait = 0.0
         items = payload.get("organic")
-        if not isinstance(items, list):
+        if not isinstance(items, list) or not (items or wait or part or len(links) == 1):
             return self._failed(f"an answer without links: {said}")
+        if len(items) > len(links):
+            return self._failed(f"{len(items)} answers for {len(links)} link(s): {said}")
         self._failures = 0
-        answers = [str(i.get("link") or "") if isinstance(i, dict) else "" for i in items]
-        return answers, _seconds(payload.get("retryAfter"))
+        return [str(i.get("link") or "") if isinstance(i, dict) else "" for i in items], wait
 
     def _failed(self, reason: str) -> None:
         """Note a failed call, whose answer is None, and stop at the
@@ -314,11 +437,15 @@ class Resolver:
         self.stopped = reason
         log.warning("the redirect links not turned yet are left as they are: %s", reason)
 
+    def _can_wait(self, seconds: float) -> bool:
+        """Whether the run's allowance still covers a wait."""
+        return max(1.0, seconds) <= self._wait_left
+
     def _wait(self, seconds: float) -> bool:
         """Wait, if the run's allowance still covers it. Whether it did."""
-        seconds = max(1.0, seconds)
-        if seconds > self._wait_left:
+        if not self._can_wait(seconds):
             return False
+        seconds = max(1.0, seconds)
         self._wait_left -= seconds
         time.sleep(seconds)
         return True
@@ -341,7 +468,7 @@ class QueueLinks:
     became: int = 0
     #: Retired: the page is already in the queue, read or not.
     known: int = 0
-    #: Set aside: another link to a headline whose page has just come in.
+    #: Set aside: another link to a headline whose page is one of those.
     copies: int = 0
     #: Retired: the page is one a fresh find's rules would have dropped (:func:`_unwanted`).
     unusable: int = 0
@@ -358,6 +485,7 @@ def resolve_queue(
     settings: Settings | None = None,
     within: dt.timedelta | None = RECENT,
     now: dt.datetime | None = None,
+    cache_dir: Path | None = None,
     dry_run: bool = False,
     limit_s: float = LIMIT_S,
     progress: Callable[[int, int], None] | None = None,
@@ -365,29 +493,48 @@ def resolve_queue(
     """Turn the queue's redirect links into the pages they lead to. Returns what became of
     them. Without a Serper key it does nothing.
 
-    Links first seen `within` this long (None for every one), the oldest asked about first,
-    so that those found seconds ago have the longest to become ready. **One link of a
-    headline is enough**: its next is asked about only when the one before led nowhere
-    usable.
+    Links first seen `within` this long, or given another turn since (:func:`_due`; None for
+    every one), the oldest asked about first, so that those found seconds ago have the
+    longest to become ready.
 
     A page the queue does not hold takes the place of its link: the row carries the page's
     address and is as new as any find, with the feed, headline and dates it was found
     under. A page it does hold retires the link, `skipped` with an error naming the page.
-    The headline's other links follow it either way: retired too, or set aside as copies of
-    the new page (`discover.SAME_STORY`), which gives them another turn if that page turns
-    out unreadable. The page has to pass what a fresh find does (:func:`_unwanted`); the
-    rest of what is asked of an address, the queue's preparation asks.
+    The page has to pass what a fresh find does (:func:`_unwanted`); the rest of what is
+    asked of an address, the queue's preparation asks.
+
+    **One link of a headline is enough once its page was read or still can be**
+    (:func:`in_hand`). The headline's other links are then set aside as copies of that page
+    (`discover.SAME_STORY`), and have another turn if it turns out unreadable. A page that
+    failed, came back thin, or is on a publisher closed to us or refusing every read, with
+    nothing in `cache_dir`, settles only the link that led to it, and the headline's next
+    link is asked about: a paywall on the first site is no reason to lose the story. While
+    links were real, 2026-11-01 to 11-17, the watch found 99 headlines on two sites or more
+    whose first page could not be read, and 49 of them were read from another.
 
     **The database is not held while Serper is asked.** The links are read in one session,
     asked about in none, and the outcome written in one short transaction, which looks at
     each row again and leaves alone any that has moved since. `dry_run` rolls that back.
     """
+    from tracker.ingest import screen
+    from tracker.ingest.discover import unreadable_now
+
     now = now or utcnow()
     with session_scope(engine, commit=False) as session:
         groups = _by_headline(_unsettled(session, None if within is None else now - within))
+        if not groups:
+            return QueueLinks()
+        unreadable, _ = unreadable_now(session, cache_dir)
     report = QueueLinks(met=sum(map(len, groups)), headlines=len(groups))
-    if not groups:
-        return report
+
+    def settles(page: str, held: dict[str, Row]) -> bool:
+        """Whether its headline needs no other page: this one was read, or tonight's read
+        can have it."""
+        row = held.get(url_identity(page))
+        if row is not None and row.status != PENDING_URL_STATUS:
+            return bool(row.in_hand)
+        address = row.url if row is not None else page
+        return not unreadable(address) and screen.not_news(address) is None
 
     resolver = Resolver(settings, limit_s=limit_s, progress=progress)
     excluded = _excluded_words()
@@ -396,16 +543,20 @@ def resolve_queue(
     place = 0  # which link of its headline each group still open is asked about
     while groups and resolver.stopped is None:
         pages = resolver.pages(group[place].url for group in groups)
+        with session_scope(engine, commit=False) as session:
+            held = _held(session, pages.values())
         still_open = []
         for group in groups:
             link = group[place]
             page = pages.get(link.url)
             why = _unwanted(page, link.feed, excluded) if page else None
-            if page and why is None:
+            if page and why:
+                unusable[link.id] = f"{UNUSABLE}({why}): {page}"
+            elif page and settles(page, held):
                 led.append(([link, *(other for other in group if other is not link)], page))
                 continue
-            if page:
-                unusable[link.id] = f"{UNUSABLE}({why}): {page}"
+            elif page:
+                led.append(([link], page))
             if len(group) > place + 1:
                 still_open.append(group)
         groups, place = still_open, place + 1
@@ -419,13 +570,13 @@ def resolve_queue(
 
 
 def _unsettled(session: Session, since: dt.datetime | None) -> list[Row]:
-    """What asking about a link needs to know of it, for every waiting link first seen
-    since `since`. Columns, not rows: nothing is written from this session."""
+    """What asking about a link needs to know of it, for every waiting link that is due
+    (:func:`_due`). Columns, not rows: nothing is written from this session."""
     stmt = select(
         IngestUrl.id, IngestUrl.url, IngestUrl.title, IngestUrl.feed, IngestUrl.first_seen_at
     ).where(waiting())
     if since is not None:
-        stmt = stmt.where(IngestUrl.first_seen_at >= since)
+        stmt = stmt.where(_due(since))
     return list(session.execute(stmt))
 
 
@@ -494,13 +645,15 @@ def _settle(
 ) -> None:
     """Write what the resolver said, and count it in `report`.
 
-    `led` holds each headline's links, the one that was turned first, with the page it led
-    to; `unusable` the reason of each link that led to a page nobody wants, by id.
+    `led` holds each page with the links it settles, the one that led to it first, in the
+    order they were asked about; `unusable` the reason of each link that led to a page
+    nobody wants, by id. A link settled by an earlier entry is not settled again by the one
+    its headline ended on.
     """
     from tracker.ingest.discover import SAME_STORY
 
     rows = _still_waiting(session, {link.id for group, _ in led for link in group} | set(unusable))
-    held = _held(session, (page for _, page in led))
+    held = {key: row.url for key, row in _held(session, (page for _, page in led)).items()}
     run_id = now.strftime("resolve-%Y%m%dT%H%M%S")
 
     def set_aside(row: IngestUrl, error: str) -> None:
@@ -512,21 +665,21 @@ def _settle(
             set_aside(row, reason)
             report.unusable += 1
     for group, page in led:
-        links = [rows[link.id] for link in group if link.id in rows]
+        links = [rows.pop(link.id) for link in group if link.id in rows]
         if not links:
             continue
+        first, *others = links
         identity = url_identity(page)
         if identity in held:
-            for row in links:
-                set_aside(row, f"{RETIRED}{held[identity]}")
-            report.known += len(links)
-            continue
-        held[identity] = page
-        _become(links[0], page, run_id=run_id)
-        for row in links[1:]:
-            set_aside(row, f"{SAME_STORY}{page}")
-        report.became += 1
-        report.copies += len(links) - 1
+            set_aside(first, f"{RETIRED}{held[identity]}")
+            report.known += 1
+        else:
+            held[identity] = page
+            _become(first, page, run_id=run_id)
+            report.became += 1
+        for row in others:
+            set_aside(row, f"{SAME_STORY}{held[identity]}")
+        report.copies += len(others)
 
 
 def _become(row: IngestUrl, page: str, *, run_id: str) -> None:
@@ -551,16 +704,20 @@ def _still_waiting(session: Session, ids: Collection[int]) -> dict[int, IngestUr
     return rows
 
 
-def _held(session: Session, pages: Iterable[str]) -> dict[str, str]:
-    """{`url_identity`: the address stored} of each of `pages` the queue already holds,
-    under any spelling of it, as `discover.queue_candidates` counts a page known."""
+def _held(session: Session, pages: Iterable[str]) -> dict[str, Row]:
+    """{`url_identity`: its address, status and whether it is :func:`in_hand`} of each of
+    `pages` the queue already holds, under any spelling of it, as
+    `discover.queue_candidates` counts a page known. Of two spellings, one in hand."""
     spellings = list(dict.fromkeys(v for page in pages for v in url_variants(page)))
-    held: dict[str, str] = {}
+    held: dict[str, Row] = {}
     for start in range(0, len(spellings), 500):  # SQLite caps bound parameters
-        for url in session.scalars(
-            select(IngestUrl.url).where(IngestUrl.url.in_(spellings[start : start + 500]))
-        ):
-            held.setdefault(url_identity(url), url)
+        stmt = select(IngestUrl.url, IngestUrl.status, in_hand().label("in_hand")).where(
+            IngestUrl.url.in_(spellings[start : start + 500])
+        )
+        for row in session.execute(stmt):
+            identity = url_identity(row.url)
+            if identity not in held or (row.in_hand and not held[identity].in_hand):
+                held[identity] = row
     return held
 
 
@@ -575,7 +732,9 @@ __all__ = [
     "WAIT_S",
     "QueueLinks",
     "Resolver",
+    "in_hand",
     "is_redirect",
+    "on_google",
     "redirect_rows",
     "resolve_queue",
     "waiting",

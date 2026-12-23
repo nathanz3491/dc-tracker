@@ -636,19 +636,27 @@ redirect Google's `robots.txt` forbids us to open: from 2026-11-18 to 12-23 that
 70-86% of what the nightly news watch found, and next to none of it was read. Before it
 reads anything, `tracker ingest queue` now asks Serper's own resolver what page each of
 those links leads to. It needs only the Serper key, costs no search credit, and prints
-what came of it:
+what came of it. For the links found on 2026-12-22 that is:
 
 ```
-1,409 Google redirect link(s) among the finds of the last 3 days, 498 headline(s): ...
+1,411 Google redirect link(s) found, or due another turn, in the last 3 days, 967 headline(s): ...
 ```
 
-A link that could not be turned into its page is set aside, never read, and asked about
-again on the next two nights. When a fifth or more of a night's finds stay links, the
-morning's `tracker news report` says **NEWS LINKS NOT OPENED**, and the lines `ingest
-queue` printed say why: the resolver did not answer, or refused the key.
+One link of each headline is asked about, 25 to a call: 39 calls for that night, about 35
+seconds. The next link of a headline has its turn when the page behind the first could not
+be read. A link that could not be turned into its page is set aside, never read, and asked
+about again on the next two nights.
+
+When a fifth or more of a night's finds are still Google's links, of any kind, the morning's
+`tracker news report` says **NEWS LINKS NOT OPENED**. The lines `ingest queue` printed say
+why: the resolver did not answer, or refused the key. When the links are of a kind the
+resolver is never asked about, the warning names it, and `tracker/ingest/links.py` has to
+learn it.
 
 Links older than three days are left alone, because every page brought back is a page to
-pay for reading. To take a backlog on purpose, on the machine that holds the database:
+pay for reading: on 2026-12-23 they were most of the 20,589 links, under 10,909 headlines,
+waiting for a page. Nothing takes them on its own. To do it on purpose, on the machine that
+holds the database:
 
 ```bash
 python scripts/resolve_goto_links.py                    # dry run: what each would become
@@ -691,7 +699,10 @@ DCD and DCF article with its outlet and publish date. Those two feeds are
 headlines-only: each new headline is searched for once, the closed publishers
 excluded, and the operator's release or another outlet's own report of the same
 story is queued instead. The DCD and DCF article text is still not read — a result
-that copies their headline word for word is a repost of it and is skipped.
+that copies their headline word for word is a repost of it and is skipped. A headline
+that comes back as Google's redirect link is
+[turned into its address first](#when-a-search-result-is-googles-link-and-not-the-page),
+because the address is what says it is theirs.
 
 Every blocked URL stays visible rather than disappearing:
 

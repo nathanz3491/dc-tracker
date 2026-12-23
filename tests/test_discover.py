@@ -2261,6 +2261,101 @@ def test_news_headlines_are_looked_up_like_any_headline(session, tmp_path: Path)
     assert headline.url == "https://www.datacenterdynamics.com/en/news/aws-indiana-county/"
 
 
+_DCD_AWS = "https://www.datacenterdynamics.com/en/news/aws-indiana-county/"
+_PENNLIVE = (
+    "https://www.pennlive.com/news/2026/10/aws-36-data-centers-homer-city.html",
+    "AWS files plans for 36 data center buildings at Homer City campus in Indiana County",
+    "Amazon Web Services plans a 36-building data center campus in Pennsylvania",
+)
+
+
+def _goto(name: str) -> str:
+    return f"https://www.google.com/goto?url={name}"
+
+
+def _news_night(session, tmp_path: Path, monkeypatch, page, answer):
+    """One headline search over `page`, with Serper's resolver answering `answer`: (the
+    search, the resolver's calls as lists of links, the report, what was queued)."""
+    import httpx
+    import respx
+
+    from tracker.config import get_settings
+    from tracker.ingest import links
+
+    monkeypatch.setenv("TRACKER_SERPER_API_KEY", "test-key")
+    get_settings.cache_clear()
+    config = tmp_path / "feeds.toml"
+    config.write_text(_NEWS_CONFIG, encoding="utf-8")
+    provider = FakeNews([page], [_PENNLIVE])
+    asked: list[list[str]] = []
+
+    def resolve(request):
+        asked.append([item["link"] for item in json.loads(request.content)["organic"]])
+        if isinstance(answer, httpx.Response):
+            return answer
+        found = [{"title": "", "link": answer.get(link, link)} for link in asked[-1]]
+        return httpx.Response(200, json={"organic": found})
+
+    with respx.mock() as router:
+        router.post(links.ENDPOINT).mock(side_effect=resolve)
+        report, queued = discover.run(
+            session,
+            feeds_path=config,
+            fetcher=FakeFeedFetcher({}),
+            since_days=None,
+            search_provider=provider,
+            probe=False,
+        )
+    return provider, asked, report, queued
+
+
+def test_a_headline_behind_googles_link_is_known_by_its_page(session, tmp_path, monkeypatch):
+    """Since 2026-11-18 most of what the news search returns is a redirect link, which names
+    no publisher, and this search keeps a result only when its address is DCD's own: DCD's
+    headlines fell from about 60 a week to about 40. The links are asked about together."""
+    title = "AWS plans 36-building data center campus in Indiana County, Pennsylvania"
+    page = [
+        (_goto("a"), title, "3 days ago", "Data Center Dynamics"),
+        (_goto("b"), "Somebody else on the AWS data center campus", "1 day ago", "Other"),
+        (_goto("c"), "TeraWulf's campus to reach 1GW", "1 day ago", "Data Center Dynamics"),
+    ]
+    answer = {_goto("a"): f"{_DCD_AWS}?utm_source=x", _goto("b"): "https://other.example/aws"}
+    provider, asked, report, queued = _news_night(session, tmp_path, monkeypatch, page, answer)
+
+    assert asked == [[_goto("a"), _goto("b"), _goto("c")]]
+    [headline] = session.scalars(select(IngestUrl).where(IngestUrl.feed == "dcd-news"))
+    assert (headline.url, headline.title, headline.status) == (_DCD_AWS, title, "skipped")
+    assert [c.url for c in queued] == [_PENNLIVE[0]] and len(provider.queries) == 1
+    said = dict(report.failures)["headline search"]
+    assert said == (
+        "1 result(s) passed over: Google redirect links that were not turned into pages"
+    )
+
+    # The same story the next night, under another link: known, and not paid for again.
+    again = [(_goto("d"), title, "4 days ago", "Data Center Dynamics")]
+    provider, _, report, _ = _news_night(
+        session, tmp_path, monkeypatch, again, {_goto("d"): _DCD_AWS}
+    )
+    assert (report.headlines_new, provider.queries, report.failures) == (0, [], [])
+
+
+def test_a_refused_resolver_costs_the_headline_search_only_its_links(
+    session, tmp_path, monkeypatch
+):
+    import httpx
+
+    page = [
+        *_DCD_PAGE,
+        (_goto("a"), "TeraWulf's campus to reach 1GW", "1 day ago", "Data Center Dynamics"),
+    ]
+    refusal = httpx.Response(403, json={"message": "Unauthorized."})
+    _, asked, report, queued = _news_night(session, tmp_path, monkeypatch, page, refusal)
+    assert asked == [[_goto("a")]]
+    assert (report.headlines_new, len(queued)) == (1, 1), "the real link is looked up as ever"
+    said = dict(report.failures)["headline search"]
+    assert said.startswith("1 result(s) passed over") and "Serper refused it (HTTP 403" in said
+
+
 def test_a_news_feed_without_a_key_fails_alone(session, tmp_path: Path, monkeypatch):
     from tracker.ingest import search
 

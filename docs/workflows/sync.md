@@ -256,8 +256,8 @@ with "Serper's search credit is used up", and every command believes it for an h
 (`SerperProvider._out_of_credit`, `CREDIT_GONE_FOR_S`) rather than each asking again. `tracker news report` prints, in the morning, what each source showed,
 kept, read, failed to read, set aside unread and changed, how late the news arrived,
 and warns when no discovery ran, when a feed's newest entry is over 45 days old, when a
-fifth or more of what the news watch found is still behind Google links nobody could turn
-into a page (`desk.UNOPENED_SHARE`), and when search credit will not last a fortnight.
+fifth or more of what the news watch found is still behind Google's links, of whatever kind
+(`desk.UNOPENED_SHARE`), and when search credit will not last a fortnight.
 
 The failures and the set-asides are counted because the reads alone made a source
 look whole. On 2026-10-19 the news watch showed 146 reads and 62 finds and nothing
@@ -492,6 +492,15 @@ A result is kept only when its link is the publisher's own and not under
 lists and "Global" round-ups are dropped with the surveys and polls. The link is
 recorded as the `skipped` headline row, in place of Google's.
 
+**So Google's redirect links are turned into their pages first** (`discover.search_news`),
+by the resolver and within the limits [described below](#a-finds-google-link-becomes-its-page-before-the-queue-is-read).
+Since 2026-11-18 most of what the news endpoint returns is such a link, which names no
+publisher, and this rule dropped every one: DCD's headlines fell from about 60 a week to
+about 40. (The web endpoint still returns real links.) Each feed's links are asked about
+together once its searches are done, out of one allowance of waiting for both feeds. One that
+cannot be turned is passed over that night, and `tracker discover` says how many were; it is
+found again the next, because each search reaches back a week.
+
 A lead's own title must share at least two of the headline's distinctive words
 (`TITLE_OVERLAP`), whatever its snippet says. On the first measurement, a page
 titled "The WA-AIR Room" matched two unrelated headlines through its snippet alone.
@@ -569,37 +578,62 @@ anything else (`links.resolve_queue`):
 * **The links first seen in the last three days** (`links.RECENT`): the night one is found
   and the two after it. The oldest are asked about first, so that those found seconds ago
   have the longest to become ready. Older ones are a backlog, and every page brought back
-  is a page to pay for reading, so taking it is a decision:
+  is a page to pay for reading, so taking it is a decision a person makes:
   `python scripts/resolve_goto_links.py` (a dry run, `--days N` to take part of it,
-  `--apply` to write).
+  `--apply` to write). Nothing runs it by itself.
 * **Twenty-five to a call**, which is all it answers (`links.PER_CALL`): of 40 sent 25 came
   back, and the script that did this first sent 40. When a reply says some are not ready
   and names a wait (`retryAfter`), those are asked again after it, for a minute and a half
   of waiting in all. Three failed calls in a row, or a refusal, end the asking until the
   next night. A reply with answers missing is not matched up by guesswork, which would file
-  a story under another's headline: the same links are asked again in smaller calls.
-* **One link of each headline.** Eight words or more, the length at which two sites'
-  headlines count as one story below; the headline's next link is asked about only when the
-  one before led nowhere usable.
+  a story under another's headline. Its links are asked about again, after the wait if it
+  names one, else in halves until the one left out is alone. The calls after that are whole
+  again, so one link left out costs ten more calls at most; when they all stayed small it
+  cost 628, and the ten minutes ran out.
+* **One link of each headline, while its page was read or still can be** (`links.in_hand`).
+  A headline is eight words or more, the length at which two sites' headlines count as one
+  story below. When the page failed, came back thin, or is one tonight's read cannot have (a
+  publisher closed to us or refusing every read, a PDF), only the link that led to it is
+  settled, and the headline's next link is asked about: a paywall on the first site is no
+  reason to lose the story. While links were real, 11-01 to 11-17, the watch found 99
+  headlines on two sites or more whose first page could not be read, and 49 of them were read
+  from another.
+* **A headline's other links stand behind that page, and have their turn the night after it
+  is lost.** They are set aside as copies of it (`discover.SAME_STORY`), and what each stands
+  behind is looked up again at the start of every night's asking (`links.waiting`). So a page
+  the read could not open one night gives the next link its turn the following night, however
+  old that link is by then, and for two nights more (`links._due`). Links the queue once set
+  aside behind another *link* go by their own age: 7,690 of them were over three days old on
+  12-23, under 3,484 headlines, and taken whatever their age they would have come back on the
+  first night, with more pages than two nights can read.
 
 What becomes of a link:
 
 | the page it leads to | the link's row |
 | --- | --- |
-| is new | becomes that page: waiting to be read like any new find, with the feed, headline and dates it was found under. The headline's other links are set aside as copies of it, and get another turn if it cannot be read |
-| is in the queue already, read or not | retired, `skipped` with the page named; so are the headline's other links |
+| is new | becomes that page: waiting to be read like any new find, with the feed, headline and dates it was found under |
+| is in the queue already, read or not | retired, `skipped` with the page named |
 | is one search never queues: a social site or a directory, or an address the discovery filter excludes (`/opinion/`) unless the link was found for a campus | retired, `skipped` with the reason |
 | could not be found out | unreadable: set aside at no cost (`links.UNRESOLVED`), never given a reading place, and asked about again while it is recent |
 
 Serper is asked while nothing holds the database: the links are read in one session, and
 the outcome written in one short transaction afterwards. Without a Serper key the step does
 nothing, and the links are still never read. The command prints how many links it met and
-what became of them, and the morning report says so when a fifth or more of the watch's
-finds were left as links. `tracker sync` does not ask: it sets the links aside, and that
-night's read asks about them.
+what became of them. `tracker sync` does not ask: it sets the links aside, and that night's
+read asks about them.
 
-Tried on the production queue on 2026-12-23: 250 links took ten calls and nine seconds,
-every one was turned, and they led to 240 different pages, 124 of them not in the queue.
+**The morning report's warning does not go by what a link looks like.** The step above
+knows two kinds of link, and a count of those two would miss a third just as both were missed
+for five weeks. So the report counts every find of the night that is still on google.com or
+news.google.com, whatever its path, was not read, and has nothing recorded of what is behind
+it (`desk._shut`). It says **NEWS LINKS NOT OPENED** when they are a fifth of the finds or
+more, and names the kind when it is a new one. A retired link and a copy keep Google's
+address too, and are not counted: with every link of 12-22 turned, on a copy and by a
+stand-in resolver, they were 1,016 of that night's 1,673 finds.
+
+Serper's resolver was probed by hand on 2026-12-23, before this was built, with 250 links
+from the production queue: ten calls and nine seconds turned every one, into 240 different
+pages, 124 of them not in the queue.
 
 ## Where the queued rows come from
 
@@ -676,8 +710,9 @@ prioritising after would reorder a batch that was already chosen:
    longer than another is not taken for a copy. The copy kept is one already read,
    else a readable one, with its full headline, queued first. If the copy kept fails
    or comes back thin, the others go back in the queue the next night: a paywall on
-   the first site is not a reason to lose the story. `tracker queue duplicates`
-   shows what would go.
+   the first site is not a reason to lose the story. (A copy that is a Google redirect link
+   [is asked about instead](#a-finds-google-link-becomes-its-page-before-the-queue-is-read).)
+   `tracker queue duplicates` shows what would go.
 7. **With `--screen`, a model reads the headlines before the pages are**
    (`tracker/ingest/headlines.py`). Rule 5 judges a page by its form; this judges it by
    what its headline says. A call with no reasoning reads fifty headlines at a time
@@ -1140,7 +1175,8 @@ times and 14 failing with one SSL error 190 times. `tracker ingest crawl --url` 
 reads one, and the retry after a starved reply no longer doubles past the configured
 token ceiling. **A Google redirect link is never retried**: nothing here may open one, so
 a retry only repeats the refusal. The same test governs enrich's retry harvester and the
-queued leads `--prospect` hands the crawl.
+queued leads `--prospect` hands the crawl. The summary counts such links apart from the
+pages it advises retrying, of which they were 6,437 of 19,739 on 2026-12-23.
 
 Coverage of operators we should hold is likewise a separate question a clean sync cannot
 see, so a run without `--prospect` points at `tracker coverage`.
@@ -1187,14 +1223,14 @@ Touching any of these means the poster is in scope. Re-render with
 | The keyword filter, and what it dropped | `tracker/seed/feeds.toml` — `[filter]`; `tests/fixtures/keyword_cases.json`; `tracker/ingest/discover.py` — `normalize_haystack`, `_SEPARATORS`, `_term_pattern`, `_term_regex`, `_tier`, `_TERM_START`, `term_in`, `first_term`, `_terms`, `FilterSpec.matches`, `judge_candidates`, `known_project_test`, `_GENERIC_NAME_TOKENS`, `_company_words`, `record_seen`, `rejudge`, `TOO_OLD`; `tracker/dedup.py` — `company_aliases`; `tracker/ingest/wiki.py` — `_keyword_pass`, `_substantive`; migration `0039_news_watch` (`seen_url`); `tracker/cli/sync.py` — `discover --rejudge` |
 | Archives every night | `tracker/ingest/discover.py` — `watch_newsrooms`, `NEWSROOM_SURGE`, `LATE_LISTING_DAYS`, `NEWSROOM_NEW`, `_month_from_path`, `_absolute`, `run(sitemaps=)`, `RememberingFetcher`, `RecentWalkFetcher`, `walk_cache`, `WALK_FRESH`; `tracker/ingest/enrich.py` — `sweep_archives`; `tracker/ingest/fetch.py` — `date_from_url`; `tracker/normalize.py` — `url_variants`; `tracker/cli/sync.py` — `discover --archives` |
 | The news watch | `tracker/ingest/watch.py` — `run`, `golive_query`, `relist`, `LISTING_STALE`, `GOLIVE_PER_RUN`, `GOLIVE_LEAD`, `GOLIVE_WORDS`, `due`, `cadence`, `recently_cited`, `is_quiet`, `QUIET_AFTER`, `QUIET_CADENCE`, `EARLY`, `plan_queries`, `anchor`, `_company_term`, `_places`, `_names`, `_VAGUE`, `window_for`, `_screened`, `judge`, `split_followups`, `group_queries`, `judge_group`, `PLACE`, `GROUP_WORDS`, `GROUP_PAGES`, `GROUP_MAX_GAP`, `CADENCE`, `NEXT_WORDS`, `BASELINE_PER_RUN`; the company watch — `run_companies`, `companies_due`, `tonights_companies`, `company_query`, `judge_company`, `COMPANY_MIN_CAMPUSES`, `COMPANY_CADENCE`; migrations `0039_news_watch` (`news_watch`), `0040_company_watch`, `0047_golive_check`; `tracker/delays.py` — `awaiting_search`, `GOLIVE_RECHECK`, `searched_since_due`; `tracker/cli/sync.py` — `news`; `tracker/ingest/crawl.py` — `record_url` (a watch row's date gives way to the page's) |
-| A find's Google link becomes its page | `tracker/ingest/links.py` — `resolve_queue`, `Resolver` (`pages`, `_ask`, `_ask_for_fewer`), `is_redirect`, `redirect_rows`, `waiting`, `_by_headline`, `_unwanted`, `_settle`, `_become`, `RECENT`, `PER_CALL`, `WAIT_S`, `LIMIT_S`, `GIVE_UP_AFTER`, `UNRESOLVED`, `RETIRED`, `UNUSABLE`; `tracker/cli/ingest.py` — `ingest_queue`, `_print_links`; `tracker/ingest/discover.py` — `unreadable_test`, `discard_unreadable`, `refusing_publishers`, `probe_refusing`, `drop_same_story`, `_worth_retrying`; `tracker/ingest/desk.py` — `UNOPENED_SHARE`, `Desk.unopened`; `scripts/resolve_goto_links.py` |
+| A find's Google link becomes its page | `tracker/ingest/links.py` — `resolve_queue`, `Resolver` (`pages`, `_ask`), `is_redirect`, `redirect_rows`, `in_hand`, `waiting`, `_due`, `_by_headline`, `_unwanted`, `_held`, `_settle`, `_become`, `RECENT`, `PER_CALL`, `WAIT_S`, `LIMIT_S`, `GIVE_UP_AFTER`, `UNRESOLVED`, `RETIRED`, `UNUSABLE`; `tracker/cli/ingest.py` — `ingest_queue`, `_print_links`; `tracker/cli/sync.py` — `sync` (its summary); `tracker/ingest/discover.py` — `unreadable_test`, `unreadable_now`, `discard_unreadable`, `refusing_publishers`, `probe_refusing`, `drop_same_story`, `_worth_retrying`, `search_news`; `tracker/ingest/desk.py` — `UNOPENED_SHARE`, `Desk.unopened`, `_shut`, `_not_opened`; `scripts/resolve_goto_links.py` |
 | A search the cap refused | `tracker/agent.py` — `SEARCH_REFUSED`, `_search_web`; `tracker/gapfill.py` — `fill` |
 | Rules for a place, read nightly after the news | `tracker/night/steps.py` — `KINDS` (`conditions`), `commands` (`conditions`, `free`), `fixed_round`, `defaults_per_night`; `tracker/night/referee.py` — `frame`; `tracker/overnight.py` — `Options.conditions`, `Night.directed_round`, `Night.match_rules`, `Night.report_rules`, `RULES_LINE`, `frame_words`; `tracker/night/record.py` — `Metrics` (`rules`, `exposed`), `probe`, `RulesTonight`, `rules_tonight`; `tracker/night/briefing.py` — `placed_text`; `tracker/loopstatus.py` — `Night.rules`; `tracker/conditions.py` — `pages`, `worth_reading`, `read`, `rebuild`; `tracker/cli/conditions.py` — `conditions read`, `conditions match`; the rule follow-up searches — `tracker/ingest/watch.py` `run_conditions`, `conditions_due`, `condition_query`, `CONDITION_CADENCE`, migration `0053_condition_checked` |
 | Searches counted and capped; the morning report | `tracker/ingest/search.py` — `SerperProvider._spend_one`, `_post`, `_out_of_credit`, `SERPER_CREDIT_GONE`; `tracker/llm.py` — `record_search`; `tracker/spend.py` — `searches`, `SEARCH_MODEL`, `SEARCH_CNY`, `FETCH_CNY`, `report`, `summary`; `tracker/config.py` — `search_cap`; `tracker/ingest/desk.py` — `build`, `Desk.lines`, `FAILED`, `SET_ASIDE`, `serper_credit`; `tracker/cli/sync.py` — `news report`; `tracker/night/steps.py` — `commands` (`news`), `fixed_round`, `SEARCHES_KEPT`; `tracker/night/referee.py` — `news_step`, `NEWS_SEARCH_FLOOR`; `tracker/overnight.py` — `Night.run_step` |
 | Closed feeds, and naming a challenge | `tracker/seed/feeds.toml` — `closed`; `tracker/ingest/discover.py` — `FeedSpec.closed`, `SitemapSpec.closed`, `_closed_reason`, `DiscoverReport.closed`, `_RawFetcher`, `CHALLENGE_NOTE`; `tracker/ingest/probe.py` — `configured_hosts` |
 | The weekly check of closed entries | `tracker/ingest/discover.py` — `probe_closed`, `record_probe`, `reopened_names`, `without_reopened`, `PROBE_EVERY`; migration `0034_feed_probe`; `tracker/cli/sync.py` — `discover --probe-closed`; for a refusing publisher, `probe_refusing` on the same clock |
 | Asking robots.txt before every request | `tracker/robots.py` — `allowed`, `allowed_async`, `interpret`, `crawl_delay`; `tracker/ingest/fetch.py` — `permitted`, `refused`, `PlaywrightFetcher.permitted`, `fetch_with_retry`, `should_escalate`, `fetch_all`; `tracker/ingest/discover.py` — `_RawFetcher`; `tracker/config.py` — `respect_robots` |
-| Headlines-only feeds | `tracker/seed/feeds.toml` — `headlines_of`, `news_search`, `news_pages`; `tracker/ingest/search.py` — `SerperProvider.news`; `tracker/ingest/discover.py` — `news_headlines`, `search_news`, `_poll_news`, `_news_date`, `parse_headlines`, `follow_headlines`, `same_story`, `copies_headline`, `MAX_HEADLINE_LOOKUPS` |
+| Headlines-only feeds | `tracker/seed/feeds.toml` — `headlines_of`, `news_search`, `news_pages`; `tracker/ingest/search.py` — `SerperProvider.news`; `tracker/ingest/links.py` — `Resolver`; `tracker/ingest/discover.py` — `news_headlines`, `search_news`, `_poll_news`, `_news_date`, `parse_headlines`, `follow_headlines`, `same_story`, `copies_headline`, `MAX_HEADLINE_LOOKUPS` |
 | A page no campus story can be in is set aside | `tracker/ingest/screen.py` — `not_news`, `file_kind`, `translation`, `site_kind`, `_NOT_NEWS_HOSTS`, `_QUOTE_PAGES`, `_LISTINGS`, `builder_aside`, `abroad`, `us_places`, `post_year`, `_CAMPUS_EVENT`, `off_topic`, `SET_ASIDE`, `summary`; `tracker/ingest/discover.py` — `set_aside_not_news`; `tracker/ingest/watch.py` — `_screened`, `judge`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue aside` |
 | A page set aside by its headline (`--screen`) | `tracker/ingest/headlines.py` — `KINDS`, `SYSTEM`, `STAMP`, `ASIDE`, `BATCH`, `judge`, `names_us_place`, `places_held`, `screen_queue`, `measure`; `tracker/ingest/screen.py` — `us_places`, `UsPlaces`; `tracker/cli/ingest.py` — `ingest_queue` (`--screen`), `_screen_headlines`; `tracker/cli/queue.py` — `queue screen`; `tracker/overnight.py` — `Options.screen` |
 | A story's second copy is set aside | `tracker/ingest/discover.py` — `drop_same_story`, `SAME_STORY`, `SAME_STORY_WORDS`, `SAME_STORY_WORDS_ACROSS_SITES`, `_headline`, `_page_key`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue duplicates` |

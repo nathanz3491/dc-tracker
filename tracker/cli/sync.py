@@ -454,7 +454,7 @@ def sync(
     """
     _use_llm(llm_provider)
     from tracker import policy as policy_mod
-    from tracker.ingest import crawl
+    from tracker.ingest import crawl, links
     from tracker.ingest import discover as disc
     from tracker.llm import LLMUnavailable, build_extractor
     from tracker.upsert import recompute_confidence
@@ -785,13 +785,19 @@ def sync(
         deepening, _fresh = disc.pending_split(session)
         risky = disc.pending_risk_count(session, queue_spec) if queue_spec else 0
         # Counted whether or not we are retrying, so the summary can never claim
-        # "0 failed" while a dozen articles sit unread.
-        unread = disc.failed(session)
-        unread_hosts = disc.failure_summary(session)
+        # "0 failed" while a dozen articles sit unread. Google's redirect links are
+        # counted apart, because neither the retry nor a read by hand is for them.
+        unread, shut = [], 0
+        for row in disc.failed(session):
+            if links.is_redirect(row.url):
+                shut += 1
+            else:
+                unread.append(row)
+        unread_hosts = disc.failure_summary(session, unread)
         # Named in the summary rather than silently dropped from the retry: a URL
         # that fails the same way every run is still unread, and still readable by
         # hand. See `discover.MAX_SAME_FAILURES`.
-        given_up = disc.given_up(session)
+        given_up = [row for row in disc.given_up(session) if not links.is_redirect(row.url)]
         room = max(0, limit - len(pending_urls))
         if retry_failed and room:
             pending_urls += [
@@ -1036,6 +1042,12 @@ def sync(
                 f"{disc.MAX_SAME_FAILURES} times running and are no longer retried "
                 "automatically; `tracker ingest crawl --url <URL>` still reads one[/dim]"
             )
+    if shut:
+        console.print(
+            f"[dim]{shut} failed Google redirect link(s) are not listed: nothing here may open "
+            "one, and no retry does. `tracker ingest queue` asks what page each recent one "
+            "leads to, and scripts/resolve_goto_links.py the older ones[/dim]"
+        )
     if (totals["failed"] or unread) and not browser and not PlaywrightFetcher.available():
         console.print(BROWSER_HINT)
 
@@ -1817,8 +1829,8 @@ def news_report(
     publication to the database, for what was read with a date. A line warns when no
     discovery ran, when a feed's newest entry is over 45 days old, when fresh news is
     still waiting in the queue, when a fifth or more of what the news watch found is
-    still behind Google redirect links nobody could turn into a page, and when search
-    credit will not last a fortnight at tonight's rate.
+    still behind Google's links, of whatever kind, and when search credit will not last a
+    fortnight at tonight's rate.
     """
     import datetime as dt
 

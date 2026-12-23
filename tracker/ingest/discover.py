@@ -28,7 +28,7 @@ import logging
 import re
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -1987,8 +1987,8 @@ def drop_same_story(
     first. A set-aside copy is `skipped` with :data:`SAME_STORY` and the kept
     address, not deleted, and it is put back when the copy kept failed or came back
     thin: a paywall on the first site is not a reason to lose the story. A copy that is
-    a Google redirect link goes back to waiting for its page (`links.UNRESOLVED`), not
-    into the queue, where it would hold a reading place and could not be read.
+    a Google redirect link is not this step's to put back, as it could not be read here:
+    `links.resolve_queue`, which runs before it, asks what page it leads to.
 
     `apply=False` reports without writing, for `tracker queue duplicates`.
     """
@@ -1998,7 +1998,9 @@ def drop_same_story(
     aside = list(
         session.scalars(
             select(IngestUrl).where(
-                IngestUrl.status == "skipped", IngestUrl.error.like(f"{SAME_STORY}%")
+                IngestUrl.status == "skipped",
+                IngestUrl.error.like(f"{SAME_STORY}%"),
+                ~links.redirect_rows(),
             )
         )
     )
@@ -2013,15 +2015,10 @@ def drop_same_story(
             ):
                 status_of[url] = status
         for row in aside:
-            if status_of.get(row.error[len(SAME_STORY) :]) in _KEPT_HOLDS:
-                continue
-            if links.is_redirect(row.url):
+            if status_of.get(row.error[len(SAME_STORY) :]) not in _KEPT_HOLDS:
+                restored += 1
                 if apply:
-                    row.error = links.UNRESOLVED
-                continue
-            restored += 1
-            if apply:
-                row.status, row.error = PENDING_URL_STATUS, None
+                    row.status, row.error = PENDING_URL_STATUS, None
 
     def site(url: str) -> str:
         return urlsplit(url).netloc.lower().removeprefix("www.")
@@ -2682,13 +2679,15 @@ def given_up(session: Session) -> list[IngestUrl]:
     )
 
 
-def failure_summary(session: Session) -> list[tuple[str, int]]:
-    """(host, count) for unread URLs, so the report can name the blocker."""
+def failure_summary(
+    session: Session, rows: Iterable[IngestUrl] | None = None
+) -> list[tuple[str, int]]:
+    """(host, count) for unread URLs, so the report can name the blocker: every one
+    (:func:`failed`), or only `rows`."""
     from collections import Counter
 
-    hosts = Counter(
-        urlsplit(row.url).netloc.lower().removeprefix("www.") for row in failed(session)
-    )
+    rows = failed(session) if rows is None else rows
+    hosts = Counter(urlsplit(row.url).netloc.lower().removeprefix("www.") for row in rows)
     return sorted(hosts.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
@@ -3321,7 +3320,9 @@ def news_headlines(
     outlet suffix (" - DCD", " | Data Center Frontier") is removed, surveys and
     polls are dropped, and a stated capacity stands in for the topic word. The link
     is the publisher's own page, which we cannot read; it is kept so the headline
-    is recognised tomorrow, and is never handed to the crawl.
+    is recognised tomorrow, and is never handed to the crawl. One that is still
+    Google's redirect names no publisher, so it is dropped with everybody else's
+    (:func:`search_news` turns them first).
     """
     from tracker.confidence import registrable_domain
 
@@ -3351,14 +3352,22 @@ def news_headlines(
     return out[:MAX_PER_FEED]
 
 
-def search_news(feed: FeedSpec, provider: Any) -> list[Candidate]:
+def search_news(
+    feed: FeedSpec, provider: Any, resolver: links.Resolver | None = None
+) -> list[Candidate]:
     """Every page of every query of one searched feed, as headlines, each once.
 
     News queries go to the news endpoint, web queries to the web endpoint limited to
     the last week. A page with nothing on it ends that query. Raises `SearchError`.
+
+    **Google's redirect links among the results are turned into their pages first**
+    (`links.Resolver`), once every query has been asked, so that the first links have had
+    longest to become ready. A result is a headline only when its address is the
+    publisher's own, and since 2026-11-18 most of what the news endpoint returns is a link
+    that names nobody. One that cannot be turned is dropped tonight and found again
+    tomorrow, as each search reaches back a week.
     """
-    seen: set[str] = set()
-    out: list[Candidate] = []
+    results: list[list[Any]] = []
     plan = [(provider.news, q, feed.news_pages) for q in feed.news_search] + [
         (provider.recent, q, feed.web_pages) for q in feed.web_search
     ]
@@ -3367,10 +3376,18 @@ def search_news(feed: FeedSpec, provider: Any) -> list[Candidate]:
             hits = ask(query, page=page)
             if not hits:
                 break
-            for candidate in news_headlines(hits, feed):
-                if url_identity(candidate.url) not in seen:
-                    seen.add(url_identity(candidate.url))
-                    out.append(candidate)
+            results.append(hits)
+    turned = (resolver or links.Resolver()).pages(
+        hit.url for hits in results for hit in hits if links.is_redirect(hit.url)
+    )
+    seen: set[str] = set()
+    out: list[Candidate] = []
+    for hits in results:
+        hits = [replace(hit, url=turned[hit.url]) if hit.url in turned else hit for hit in hits]
+        for candidate in news_headlines(hits, feed):
+            if url_identity(candidate.url) not in seen:
+                seen.add(url_identity(candidate.url))
+                out.append(candidate)
     return out
 
 
@@ -3644,10 +3661,11 @@ def _poll_news(
                 report.failures.append((feed.name, f"news search needs a Serper key: {exc}"))
             return []
     kept: list[Candidate] = []
+    resolver = links.Resolver()  # one for every feed, which share its waiting and its limits
     for feed in feeds:
         report.feeds_polled += 1
         try:
-            entries = search_news(feed, provider)
+            entries = search_news(feed, provider, resolver)
         except SearchError as exc:
             report.feeds_failed += 1
             report.failures.append((feed.name, f"news search failed: {exc}"))
@@ -3655,6 +3673,14 @@ def _poll_news(
         if not entries:
             report.failures.append((feed.name, "news search returned none of its headlines"))
         kept.extend(select_candidates(entries, spec, since=since, report=report))
+    if resolver.unturned:
+        report.failures.append(
+            (
+                "headline search",
+                f"{resolver.unturned} result(s) passed over: Google redirect links that were not "
+                f"turned into pages{f' ({resolver.stopped})' if resolver.stopped else ''}",
+            )
+        )
     return kept
 
 

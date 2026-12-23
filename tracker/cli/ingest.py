@@ -448,7 +448,9 @@ def ingest_queue(
     pages they lead to (`links.resolve_queue`; free, needs the Serper key), so that all
     that follows judges the page. Most of what the news watch finds arrives as such a
     link, and nothing here may open one: one that cannot be turned takes no reading
-    place, and is asked about again on the next two nights.
+    place, and is asked about again on the next two nights. One link of a story is enough
+    while its page was read or still can be; when that page is lost, the next is asked
+    about, on this night or a later one.
 
     Before choosing anything, the queue is tidied (`discover.prepare_queue`, which
     `tracker sync` shares): pages on a publisher closed to us or refusing every read,
@@ -471,7 +473,7 @@ def ingest_queue(
     cache = None if no_cache else article_cache("articles")
     # Before the preparation and outside its transaction: this waits on the network, and
     # everything the preparation decides goes by a page's address.
-    _print_links(links.resolve_queue(engine, dry_run=dry_run), dry_run=dry_run)
+    _print_links(links.resolve_queue(engine, cache_dir=cache, dry_run=dry_run), dry_run=dry_run)
     with session_scope(engine, commit=not dry_run) as session:
         prep = disc.prepare_queue(session, cache, probe=True, limit=limit)
     _print_prepared(prep, dry_run=dry_run)
@@ -516,12 +518,12 @@ def _print_links(found, *, dry_run: bool) -> None:
     outcomes = (
         (found.became, f"{'would become' if dry_run else 'became'} the page itself"),
         (found.known, "led to a page the queue already holds"),
-        (found.copies, "carry the headline of one that became its page"),
+        (found.copies, "carry the headline of one of those"),
         (found.unusable, "led to a page search never queues"),
     )
     said = ", ".join(f"{count:,} {what}" for count, what in outcomes if count)
     console.print(
-        f"[dim]{found.met:,} Google redirect link(s) among the finds of the last "
+        f"[dim]{found.met:,} Google redirect link(s) found, or due another turn, in the last "
         f"{links.RECENT.days} days, {found.headlines:,} headline(s)"
         + (f": {said}" if said else "")
         + "[/dim]"
