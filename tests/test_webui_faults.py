@@ -12,19 +12,22 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
+import threading
 import types
+from contextlib import closing
 
 import pytest
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 
 from tests.test_mailwatch import Down, Recorder
 from tests.test_overnight import go, make
 from tests.test_webui import _account, as_reader, request, sign_in
 from tests.test_webui_rules import _serve
-from tracker import accounts, invariants, mailwatch
+from tracker import accounts, invariants, mailwatch, notify
 from tracker.db import open_db, session_scope
 from tracker.ingest.records import IngestRecord, SourceRecord
-from tracker.models import Project
+from tracker.models import NotifyDelivery, Project
 from tracker.upsert import upsert_record
 from tracker.webui import dataset, faults, statussite
 from tracker.webui import server as server_module
@@ -200,6 +203,8 @@ def test_a_database_error_is_no_campuss_own_trouble(two, monkeypatch, said, writ
     assert request(two.address, "/api/projects")[0] == 500
     found = two.console.faults.open()
     assert len(found) == written and all(not fault.part for fault in found)
+    # Its message quotes the query over several lines; the night's report gives it one.
+    assert all(said in fault.said and "\n" not in faults.line(fault) for fault in found)
 
 
 # --- what is written down ---------------------------------------------------------------
@@ -231,6 +236,31 @@ def test_a_fault_is_one_row_however_many_rebuilds_meet_it(tmp_path):
     assert len(book.open()) == 1, "another page's success mends nothing"
     book.page("projects table", None)
     assert book.open() == []
+
+
+def test_a_fault_two_threads_meet_at_once_is_one_row(tmp_path):
+    """The rebuild and a reader's request, each a connection of its own. The second waits
+    for the first to finish writing before it looks, so it finds the row and adds to it."""
+    book, _clock = _book(tmp_path)
+    book.page("map", _raised())
+    with closing(sqlite3.connect(book.store.path, isolation_level=None)) as first:
+        first.execute("BEGIN IMMEDIATE")
+        second = threading.Thread(
+            target=book.store.fault,
+            args=(NOW, faults.PROJECTS, "TypeError"),
+            kwargs={"part": "the buyers", "campuses": [9]},
+        )
+        second.start()
+        second.join(0.3)  # long enough to have looked, were it to look before it waits
+        assert second.is_alive(), "waiting for the first"
+        first.execute(
+            "INSERT INTO page_fault (page, part, said, campuses, started_at, seen_at)"
+            " SELECT ?, 'the buyers', said, '[7]', started_at, seen_at FROM page_fault",
+            (faults.PROJECTS,),
+        )
+        first.execute("COMMIT")
+        second.join()
+    assert [fault.campuses for fault in book.open() if fault.part] == [(7, 9)]
 
 
 def test_a_fault_back_within_a_day_is_the_same_one_and_later_is_new(tmp_path):
@@ -315,6 +345,48 @@ def test_a_mended_campus_leaves_the_list_and_the_last_one_closes_it(two, monkeyp
     assert two.console.faults.open() == []
 
 
+@pytest.mark.parametrize("where", ["its own page", "the index"])
+def test_a_campus_short_somewhere_the_table_is_not_stays_on_the_list(two, monkeypatch, where):
+    """Its own page words every claim and the index reads delays its own way, so either can
+    lack a part the table's row has. Built again as a row alone, such a fault was struck
+    off at the next rebuild, minutes after it was met and mostly before the email."""
+    broken = [True]
+    if where == "its own page":
+        real = dataset.to_json_object
+
+        def words_claims(project, *, claims):
+            if claims and broken and project.id == two.bad:
+                raise TypeError("a claim it cannot word")
+            return real(project, claims=claims)
+
+        monkeypatch.setattr(dataset, "to_json_object", words_claims)
+    else:
+        monkeypatch.setattr(
+            dataset.delays_mod,
+            "suspected",
+            lambda _session: {two.bad: types.SimpleNamespace()} if broken else {},
+        )
+
+    def shown_short() -> bool:
+        if where == "its own page":
+            project = request(two.address, f"/api/project?id={two.bad}")[1]["project"]
+        else:
+            listed = request(two.address, "/api/dataset")[1]["projects"]
+            [project] = [p for p in listed if p["id"] == two.bad]
+        return bool(project.get("short"))
+
+    offline = server_module._Offline(two.console)
+    assert shown_short()
+    two.console.reads.close()
+    offline._first_projects_page()
+    assert [fault.campuses for fault in two.console.faults.open()] == [(two.bad,)]
+
+    broken.clear()
+    two.console.reads.close()
+    offline._first_projects_page()
+    assert two.console.faults.open() == [] and not shown_short()
+
+
 def test_a_record_that_cannot_be_written_never_fails_the_page(two, monkeypatch):
     _breaks(monkeypatch, "_nulls", two.bad)
     monkeypatch.setattr(two.console.status_store, "path", two.console.db_path / "no" / "such")
@@ -386,6 +458,29 @@ def test_an_email_that_could_not_go_is_tried_again_an_hour_later(engine, admin, 
     clock[0] += 60 * MINUTE
     watch.look()
     assert len(up.sent) == 1 and book.open()[0].told_at is not None
+
+
+def test_an_alert_sent_while_the_night_is_writing_goes_once(engine, admin, tmp_path, monkeypatch):
+    """This alert goes at any hour, and a re-derive holds the database for longer than
+    SQLite waits. The email had gone and its record was then lost, so every look sent the
+    same one again: four for one fault, tried on a real lock."""
+    book, clock = _book(tmp_path)
+    book.page("capex", _raised())
+    post = Recorder()
+    watch = _watch(engine, post, book, clock)
+    engine.dispose()  # what it opens from here waits milliseconds for the lock, not 5 s
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA busy_timeout = 20"))
+    with closing(sqlite3.connect(engine.url.database, isolation_level=None)) as night:
+        night.execute("BEGIN IMMEDIATE")
+        monkeypatch.setitem(
+            notify.send_alert.__kwdefaults__, "sleep", lambda _s: night.execute("ROLLBACK")
+        )
+        [told] = watch.look()
+    assert told.sent and book.open()[0].told_at is not None
+    clock[0] += 15 * MINUTE
+    assert watch.look() == [] and len(post.sent) == 1
+    with session_scope(engine, commit=False) as session:
+        assert [row.status for row in session.scalars(select(NotifyDelivery))] == ["sent"]
 
 
 def test_the_admin_page_lists_what_cannot_be_shown(two, db):

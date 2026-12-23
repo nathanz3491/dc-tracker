@@ -1,10 +1,11 @@
 """A console page that cannot be built, or campuses shown with a part missing: noticed,
 and told once.
 
-From 2026-12-18 to 12-23 the Projects page failed for every reader. One campus held a
-date where a note expected money, the row could not be built, and a table was built
-whole or not at all. The console's own background rebuild met the same error after
-every change to the data and wrote it to a log nobody reads (`webui/warm.py`).
+From 2026-12-18 to 12-23 the Projects page failed for every reader. A campus among its
+first thirty held a date where a note expected money, the row could not be built, and a
+page of the table was built whole or not at all. The console's own background rebuild met
+the same error after every change to the data and wrote it to a log nobody reads
+(`webui/warm.py`).
 
 Two rules since. **A part that fails costs its campus that part**, never the row or the
 page: `dataset` builds each part under :func:`part`, the row says what it lacks
@@ -37,7 +38,7 @@ import logging
 import re
 import sqlite3
 import traceback
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,7 +103,10 @@ class _Short:
 
 
 def describe(exc: BaseException) -> str:
-    """The error, and the function of ours it was raised in: enough to find it by."""
+    """The error, and the function of ours it was raised in: enough to find it by.
+
+    On one line, as the night's report prints it. A database error quotes its query.
+    """
     root = package_root()
     where = ""
     for frame in traceback.extract_tb(exc.__traceback__):
@@ -110,7 +114,7 @@ def describe(exc: BaseException) -> str:
         # A comprehension's or lambda's frame has no name to look for.
         if path.is_relative_to(root) and not frame.name.startswith("<"):
             where = f" in {path.stem}.{frame.name}"
-    return f"{type(exc).__name__}{where}: {exc}"[:400]
+    return f"{type(exc).__name__}{where}: {' '.join(str(exc).split())}"[:400]
 
 
 #: The errors `lost` has given the log a traceback of. The background rebuild meets the
@@ -213,19 +217,20 @@ class Faults:
         ids = [fault.id for fault in faults]
         self._write(lambda: self.store.told(ids, self.clock()))
 
-    def check(self, rows: Callable[[list[int]], Mapping[int, dict[str, Any]]]) -> None:
+    def check(self, without: Callable[[list[int]], Mapping[int, Collection[str]]]) -> None:
         """Build the campuses last shown with a part missing again; forget the mended.
 
-        `rows` builds those ids. The background rebuild makes only the table's first
-        page, so a repaired campus further down would stay on the list until a reader
-        happened to scroll to it.
+        `without` builds those ids everywhere they are shown and says what each still
+        lacks (`dataset.shown_without`). The background rebuild makes only the table's
+        first page, so a repaired campus further down would stay on the list until a
+        reader happened to scroll to it.
         """
         known = [fault for fault in self.open() if fault.part]
         if not known:
             return
-        built = rows(sorted({n for fault in known for n in fault.campuses}))
+        still = without(sorted({n for fault in known for n in fault.campuses}))
         for fault in known:
-            left = [n for n in fault.campuses if fault.part in built.get(n, {}).get("short", ())]
+            left = [n for n in fault.campuses if fault.part in still.get(n, ())]
             if left != list(fault.campuses):
                 self._write(
                     lambda fault=fault, left=left: self.store.mended(

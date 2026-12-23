@@ -81,11 +81,10 @@ watchlist picker searches. Capex and the citations list each fetch their own
 data when their view opens: the rollup alone was 304 ms of the old payload's
 406 ms, paid by five views that never draw it.
 
-**No answer grows with the database without a limit.** The article search did: it ran
-as the reader typed, and one letter brought back all 20,445 of the 20,448 articles, 26
-MB. It now sends the newest 100 and says how many match (`dataset.articles`,
-`SEARCH_SHOWN`), and the database does the finding. An article's quoted sentences come
-when it is opened, not with every list.
+**A search of the articles sends a hundred at most.** It runs as the reader types, and
+one letter brought back 20,445 of the 20,448 articles, 26 MB. It now sends the newest 100
+and says how many match (`dataset.articles`, `SEARCH_SHOWN`), and the database does the
+finding. An article's quoted sentences come when it is opened, not with every list.
 
 | | before | after |
 |---|---|---|
@@ -107,15 +106,16 @@ rather than stored; it is computed once and memoised against a fingerprint of th
 data. See `tracker/webui/query.py`.
 
 **One campus that cannot be shown does not take the page with it.** From 2026-12-18 to
-12-23 the Projects page failed for every reader: one of 1,885 campuses held a date where
-a note expected money, and the table was built whole or not at all. Each part of a row
-is now built on its own (`webui/faults.py`, `part`; `dataset.project_payload`). A part
-that fails is left out of that row alone, a **!** beside the campus's number says what
-it is shown without, and the server's log names the campus and the error. A campus whose
-evidence cannot be read at all is shown from its own columns with every value marked
-待确认, because who vouches for a value is exactly what could not be read. The light
-index, which every view loads first, is built the same way. What became of such a fault
-is under [a page that cannot be shown](#a-page-that-cannot-be-shown).
+12-23 the Projects page failed for every reader: eight of 1,885 campuses held a date where
+a note expected money, one of them among the first thirty, and a page of the table was
+built whole or not at all. Each part of a row is now built on its own
+(`webui/faults.py`, `part`; `dataset.project_payload`). A part that fails is left out of
+that row alone, a **!** beside the campus's number says what it is shown without, and the
+server's log names the campus and the error. A campus whose evidence cannot be read at
+all is shown from its own columns with every value marked 待确认, because who vouches for
+a value is exactly what could not be read. The light index, which every view loads first,
+is built the same way. What became of such a fault is under
+[a page that cannot be shown](#a-page-that-cannot-be-shown).
 
 **Suspected delays** are the other answer the table cannot read off a column.
 Whether a campus is late depends on its tranches, its running capacity and its
@@ -674,7 +674,8 @@ wrote it to a log nobody reads. What it cannot build is now kept in `status.db`
 Three things count as a fault. A *shared page* the background rebuild fails to make
 twice running, a minute apart: one failure can be a database busy for a moment. A
 *part of a row*, with the campuses it is missing from; the rebuild tries those campuses
-again each time, so a repaired one leaves the list by itself. And a *reader's request*
+again each time, on their own pages and in the index too (`dataset.shown_without`), so
+a repaired one leaves the list by itself and no other does. And a *reader's request*
 answered with an error, which is the only sign that a page made per reader (Updates,
 Monitor, a company's) is broken: it stands for a day after the last one. A database
 that is only busy is none of these.
