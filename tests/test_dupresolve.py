@@ -262,6 +262,40 @@ def test_two_rows_far_apart_are_not_one_campus_whatever_the_model_says(session):
     assert session.get(Project, b.id) is not None
 
 
+@pytest.mark.parametrize(
+    ("centred", "counties", "limit"),
+    [
+        # The site's own coordinates on both rows, one, or neither.
+        ((), ("Hunt County", "Hunt County"), 25.0),
+        (("a",), ("Hunt County", "Hunt County"), 45.0),
+        (("a", "b"), ("Hunt County", "Hunt County"), float("inf")),
+        (("a", "b"), ("Hunt County", "Collin County"), 65.0),
+        # Unknown is not the same.
+        (("a", "b"), (None, None), 65.0),
+    ],
+)
+def test_two_town_centres_of_one_county_are_no_distance_between_sites(
+    session, centred, counties, limit
+):
+    a, b, _pair = _tranche_pair(session)
+    a.county, b.county = counties
+    centroids = {row.id for name, row in (("a", a), ("b", b)) if name in centred}
+    assert dupresolve.distance_limit(a, b, centroids) == limit
+    b.state = "NM"
+    assert dupresolve.distance_limit(a, b, centroids) <= 65.0, "a county of another state"
+
+
+def test_the_judge_is_told_when_the_distance_says_nothing(session, monkeypatch):
+    a, b, pair = _tranche_pair(session)
+    a.lat, a.lon, b.lat, b.lon = 32.45, -99.73, 33.00, -100.20  # ~75 km apart
+    a.county = b.county = "Hunt County"
+    monkeypatch.setattr(dupresolve, "on_town_centre", lambda *_: True)
+    told = dupresolve.evidence_block(a, b, pair)
+    assert "no evidence either way" in told and "inf" not in told
+    b.county = "Collin County"
+    assert "beyond 65 km" in dupresolve.evidence_block(a, b, pair)
+
+
 # --- the answers that are not answers ---------------------------------------
 
 

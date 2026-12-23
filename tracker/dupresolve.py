@@ -183,9 +183,25 @@ def centroid_ids(session: Any) -> set[int]:
     }
 
 
+def _one_county(a: Project, b: Project) -> bool:
+    from tracker.dedup import county_key
+
+    county = county_key(a.county)
+    return bool(county) and county == county_key(b.county) and a.state == b.state
+
+
 def distance_limit(a: Project, b: Project, centroids: set[int] | None = None) -> float:
-    """How far apart two rows' stored coordinates may be and still be one campus."""
+    """How far apart two rows' stored coordinates may be and still be one campus.
+
+    No limit between two town centres of one county: the kilometres are between the
+    towns two articles filed one site under, and western counties put them 100 apart. On
+    2026-12-23 four pairs the agent had judged one campus, reading both rows' articles,
+    were refused on that alone (in Hunt, Cochise, Willacy and Washtenaw counties), and
+    asked about again each time either row gained an article.
+    """
     town_centres = on_town_centre(a, centroids) + on_town_centre(b, centroids)
+    if town_centres == 2 and _one_county(a, b):
+        return math.inf
     return FAR_APART_KM + TOWN_CENTRE_KM * town_centres
 
 
@@ -350,11 +366,15 @@ def evidence_block(a: Project, b: Project, pair: Any) -> str:
         # centroid from itself; the judge was told "decisive" and still answered
         # "same" at 0.95, correctly, and the rail then refused it.
         limit = distance_limit(a, b)
+        far = (
+            "Both rows name the same county, so this distance is no evidence either way."
+            if math.isinf(limit)
+            else f"Only a distance beyond {limit:.0f} km rules out one campus."
+        )
         lines.append(
             f"  DISTANCE: {distance:.1f} km between the stored coordinates — these are "
             "town centroids, not site locations, so a small number means one town and says "
-            "nothing about one building, and a site may lie between two towns. Only a "
-            f"distance beyond {limit:.0f} km rules out one campus."
+            f"nothing about one building, and a site may lie between two towns. {far}"
         )
     lines.append("")
     lines.extend(_row_block("A", a))

@@ -105,6 +105,18 @@ initial build of the v1 PRD.
   whether holding helps. Free, no new package. It takes over the question the suspicion score
   was asked and could not answer. (`tracker/swapcheck.py`, `scripts/fit_swapcheck.py`,
   `tracker checks swaps`; `tracker/upsert.py` — `contenders`; `docs/data-quality.md`)
+- **A campus's tranches are not reviewed again because a sentence changed.** The nightly
+  review of how tranches nest was repeated whenever any quote behind a tranche or either
+  campus total moved, which nearly every article does: of 903 rulings made again in twelve
+  nights 726 came out the same, and one campus was reviewed twelve times. It now waits for a
+  tranche to appear, go, or change its name, parent, size, state or tenant.
+  (`tracker/nesting.py` — `evidence`)
+- **Two rows of one county are no longer kept apart by the distance between two towns.** When
+  neither row has its site's own coordinates, each sits on the centre of the town it was filed
+  under, and those can be 100 km apart in a western county. Four pairs the agent had judged one
+  campus after reading both rows' articles were refused for that alone, and asked about again
+  with every new article; the largest counts 6,000 MW twice. (`tracker/dupresolve.py` —
+  `distance_limit`; `docs/workflows/duplicates.md`)
 - **Enrich stops asking again about pages that held no campus.** The free check that a page
   has not changed since its last read covered only pages that gave a campus, so one that gave
   none was read again for every row a search turned it up for: 89 a night in the week to

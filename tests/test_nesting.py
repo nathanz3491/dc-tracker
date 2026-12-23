@@ -201,6 +201,22 @@ def test_a_campus_left_open_is_not_reviewed_again_on_the_same_tranches(session, 
     assert len(kept) == 1
 
 
+def test_a_sentence_or_a_campus_total_does_not_send_it_back(session, sweetwater):
+    """Nearly every article moves one or the other, and neither says how tranches nest."""
+    import json
+
+    nesting.run(session, nesting.candidates(session), extractor=_Model({"tranches": []}))
+    block = nesting.tranches(sweetwater)[0]
+    block.quotes = json.dumps({"mw": "said in other words"})
+    sweetwater.mw_planned = (sweetwater.mw_planned or 0) + 100
+    session.commit()
+    assert nesting.fresh(session, nesting.candidates(session)) == ([], 1)
+
+    before = nesting.evidence(sweetwater)
+    block.mw = (block.mw or 0) + 50
+    assert nesting.evidence(sweetwater) != before, "a tranche's size does"
+
+
 def test_an_unusable_reply_writes_nothing(session, sweetwater):
     (outcome,) = nesting.run(
         session, [(sweetwater, nesting.stake(sweetwater))], extractor=_Model("not json")

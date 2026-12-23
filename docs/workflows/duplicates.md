@@ -260,7 +260,10 @@ that way and says so), so `dupresolve.distance_limit` allows `FAR_APART_KM` (25 
 plus `TOWN_CENTRE_KM` (20 km) for each row on a centroid: 65 km between two town
 centres. On 2026-10-19 the flat 25 km refused four pairs the agent had judged one
 campus at 0.88-0.95 — Crusoe's campus filed under Amarillo and under Claude is 44 km
-of centroid from itself — and the judge had been told the distance was decisive.
+of centroid from itself — and the judge had been told the distance was decisive. Two
+town centres **of one county** have no limit since 2026-12-24: the distance is between
+the towns two articles filed one site under, and it was all that refused four more pairs
+the agent had judged the same after reading both rows' articles.
 
 ### Which row survives
 

@@ -149,24 +149,22 @@ def person_ruled(project: Any) -> dict[str, BlockNesting]:
 
 
 def evidence(project: Any) -> str:
-    """A hash of what a review of this campus is shown: its tranches and fixed rulings."""
+    """A hash of what could change how this campus's tranches nest.
+
+    Which tranches there are, what each is called and part of, its size, state and tenant,
+    and what a person has ruled. Not the sentences behind them, nor the campus's own
+    totals: both change with nearly every article, and until 2026-12-24 either sent the
+    campus back for another review. In twelve nights 726 of the 903 rulings made again
+    came out as before, and Stargate Abilene was reviewed twelve times.
+    """
     from tracker import declines
 
     rows = [
-        (
-            b.block_key,
-            b.label,
-            getattr(b, "parent", None),
-            b.mw,
-            b.status,
-            b.customer,
-            getattr(b, "unconfirmed_fields", None),
-            getattr(b, "quotes", None),
-        )
+        (b.block_key, b.label, getattr(b, "parent", None), b.mw, b.status, b.customer)
         for b in tranches(project)
     ]
     fixed = sorted((k, r.relation, r.target_key or "") for k, r in person_ruled(project).items())
-    return declines.fingerprint(project.mw_planned, project.mw_built, rows, fixed)
+    return declines.fingerprint(rows, fixed)
 
 
 def fresh(
