@@ -124,7 +124,7 @@ def load(
         log.info("article refused: %s is not cited in the database", url)
         return Reader(url=url, error="that url is not cited in the database")
 
-    quotes = _quotes(rows)
+    quotes = stored_quotes(rows, shortest=MIN_QUOTE_CHARS)
     cached = _read(reader_dir / _digest(url, ".html"))
     if cached:
         title, body = _split_title(cached)
@@ -680,11 +680,12 @@ def _paragraphs(text: str) -> str:
 # --- Marking the evidence ---------------------------------------------------
 
 
-def _quotes(rows: list[Source]) -> dict[str, str]:
+def stored_quotes(rows: list[Source], *, shortest: int = 1) -> dict[str, str]:
     """Every stored quote for this URL, keyed by the field it evidenced.
 
     One URL is routinely cited by several projects, and the same sentence can
     carry a field for each. Keying by field collapses that to one highlight.
+    `shortest` leaves out the ones too short to find in the page for certain.
     """
     import json
 
@@ -700,7 +701,7 @@ def _quotes(rows: list[Source]) -> dict[str, str]:
         if not isinstance(blob, dict):
             continue
         for name, quote in blob.items():
-            if isinstance(quote, str) and len(quote.strip()) >= MIN_QUOTE_CHARS:
+            if isinstance(quote, str) and len(quote.strip()) >= shortest:
                 out.setdefault(str(name), quote.strip())
     return out
 

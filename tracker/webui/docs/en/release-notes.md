@@ -2,6 +2,17 @@
 
 Changes a reader of the console will notice, newest first. The console's version number is at the foot of the list of pages.
 
+## 24 December 2026
+
+### Projects and Sources put right
+
+- **[Sources](sources) says how much rests on one publisher, correctly.** It added up only the eight largest publishers and took that for the whole, so it said 41% of the values rest on one publisher where 13% do, and *nothing here rests on it yet* beside some 1,500 publishers that do decide values. Articles are now counted once each, however many campuses cite them: 20,448, not 25,931.
+- **A search of the articles answers at once.** It shows the newest 100 that match and says how many there are. One letter used to bring back every article it was in.
+- **An opened article shows the sentence behind each field it supports**, beside the page. The panel was there and the sentences never appeared.
+- **Campus numbers are back in the [Projects](projects) table.** For anyone signed in the column was too narrow and showed "…".
+- **Filtering Projects by obstacle or severity takes no longer than any other filter.** It took seconds.
+- **One campus the console cannot work out no longer stops the page.** It is shown with a **!** beside its number and without the part that failed.
+
 ## 14 December 2026
 
 ### The Rules page opens faster

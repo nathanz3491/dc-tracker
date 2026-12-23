@@ -81,6 +81,12 @@ watchlist picker searches. Capex and the citations list each fetch their own
 data when their view opens: the rollup alone was 304 ms of the old payload's
 406 ms, paid by five views that never draw it.
 
+**No answer grows with the database without a limit.** The article search did: it ran
+as the reader typed, and one letter brought back all 20,445 of the 20,448 articles, 26
+MB. It now sends the newest 100 and says how many match (`dataset.articles`,
+`SEARCH_SHOWN`), and the database does the finding. An article's quoted sentences come
+when it is opened, not with every list.
+
 | | before | after |
 |---|---|---|
 | first screen, 437 projects | 4,825 KB raw / 114 KB gz | **390 KB raw / 17 KB gz** |
@@ -813,10 +819,10 @@ The three worth knowing:
 
 | route | answers | cost |
 |---|---|---|
-| `GET /api/dataset` | a light index of every project, plus field gaps, totals and vocabularies | 385 KB raw / 67 KB gzipped at 482 projects, refetched after each run |
+| `GET /api/dataset` | a light index of every project with its open obstacles, plus field gaps, totals and vocabularies | 2.4 MB raw / 420 KB gzipped at 1,885 projects, refetched after each run |
 | `GET /api/projects` | one page of the table, filtered and sorted by the server | 30 rows; `total` counts the whole filter |
 | `GET /api/capex` | capacity by the company buying it | ~0.4 s on a copy of production (it was ~1.0 s and 2,031 statements); its own route for that reason |
-| `GET /api/articles` | publishers, and one publisher's citations when asked | counts at rest; `?host=` for the list |
+| `GET /api/articles` | publishers, and one publisher's articles when asked | counts at rest; `?host=` for the list; `?q=` for the first 100 matches and how many there are; `?url=` for one article with its sentences |
 | `GET /api/updates` | what changed on the watchlist, signed and ranked | one pass over projects, events and risks |
 | `GET /api/monitor` | the list, and recent obstacles on what it reaches | `watchfor.report` |
 | `GET /api/watch` | which projects this reader follows, and which by id | for the ☆ buttons |

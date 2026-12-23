@@ -2922,8 +2922,10 @@ class Handler(BaseHTTPRequestHandler):
             "answers": "every cited article, grouped by publisher, with what each supports",
             "reads": "the sources table and the project each row belongs to",
             "note": "Bare: the publisher list, with a count each. ?host=<host>: that "
-            "publisher's articles. ?q=<text>: matches a publisher, a URL or an excerpt, "
-            "returned expanded. Grouped by the same registrable domain the CLI prints. "
+            "publisher's articles. ?q=<text>: the first 100 articles whose publisher, URL "
+            "or excerpt contains it, newest first, returned expanded; `totals.matched` is "
+            "how many there are. ?url=<url>: one article, with the sentence behind each "
+            "field. Grouped by the same registrable domain the CLI prints. "
             "Split off /api/dataset, where the citations were 30% of the payload for "
             "one view of six. The resting list and each publisher's are cached until "
             "the database changes; a search is not.",
@@ -3363,15 +3365,23 @@ class Handler(BaseHTTPRequestHandler):
         the citations had to be in the list payload — 75.6 KB of a 252 KB fixture
         response — for one view of six.
 
-        Two sizes. Bare, it is the publisher list: a name, a count and a date
+        Three sizes. Bare, it is the publisher list: a name, a count and a date
         each. `?host=` is one publisher's articles, asked for when a reader
         expands that card, and `?q=` searches across all of them and returns the
-        matches expanded.
+        first hundred matches expanded, with how many there are. `?url=` is one
+        article opened: the sentence behind each field it supports.
         """
         from tracker.webui import dataset
 
         q = (query.get("q") or [""])[0]
         host = (query.get("host") or [""])[0]
+        url = (query.get("url") or [""])[0]
+        if url:
+            with self.console.read_session() as session:
+                found = dataset.article(session, url)
+            if found is None:
+                return self._error(404, "nothing here cites that url")
+            return self._json({"article": found})
 
         # The resting list and each publisher's expansion are asked for again and
         # again, so they are cached. A search is not: the box refetches as it is
@@ -3573,14 +3583,22 @@ class Handler(BaseHTTPRequestHandler):
         def fresh() -> dict[str, Any]:
             with self.console.read_session() as session:
                 survey = sources.survey(session)
-            top = survey.ranked(by="decisive")[:8]
             return {
                 "sources": {
                     "publishers": len(survey.hosts),
                     "citations": survey.sources_read,
                     "decisions": survey.decisions,
                     "contested": survey.contested,
-                    "top": [h.as_json() for h in top],
+                    # Every publisher that decided anything, most first, and only what
+                    # the page reads of each. It was the top eight, and the page took
+                    # their sum for the total: on 2026-12-23 it said 41% of the values
+                    # rest on one publisher where 13% do, and "nothing rests on it yet"
+                    # beside 1,505 publishers that do decide values.
+                    "deciding": [
+                        {"host": h.host, "decisive": h.decisive, "contested": h.contested}
+                        for h in survey.ranked(by="decisive")
+                        if h.decisive
+                    ],
                 },
             }
 

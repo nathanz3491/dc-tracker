@@ -74,9 +74,10 @@ const TABLE_ORDER = ["name", "company", "customer", LOCATION_COL, "city", "state
 //: px, measured against the widest header and value of each on a production copy:
 //: a capacity header ("PLANNED", its sort mark, "MW" under it) is wider than any
 //: figure in the column. A column not listed (the names, the obstacle) shares
-//: what is left.
+//: what is left. The number's column also holds the watch star, a four-digit number
+//: and the mark of a row shown short: at 64 every number read "…" to anyone signed in.
 const FIT_WIDTH = {
-  id: 64, company: 170, customer: 150, [LOCATION_COL]: 150, city: 130, state: 76,
+  id: 104, company: 170, customer: 150, [LOCATION_COL]: 150, city: 130, state: 76,
   phase: 112, [LATE_COL]: 80, mw_planned: 122, mw_built: 122, investment_usd: 122,
   first_announced: 124, expected_online: 116, filled: 72, tracks: 108,
 };
@@ -6654,12 +6655,27 @@ const ACCOUNT_VIEWS = ["account", "admin"];
  * opaque origin and no script at all. That is the second of three guards, after
  * sanitising the HTML server-side and before the document's own
  * `default-src 'none'`. */
-function ArticleModal({ article, onClose }) {
+function ArticleModal({ article: listed, onClose }) {
   const [pane, setPane] = useState("read");
-  const url = article?.url;
-  useEffect(() => { setPane("read"); }, [url]);
+  /* The list carries an address and the fields it supports; the sentence behind each
+     and the excerpt come when the article is opened. They were 70% of what a search
+     sent, for articles nobody opened. Until they land the panel shows what the list
+     had, and if they never do it stays that way. */
+  const [opened, setOpened] = useState(null);
+  const url = listed?.url;
+  useEffect(() => {
+    setPane("read");
+    setOpened(null);
+    if (!url) return undefined;
+    let cancelled = false;
+    api(`/api/articles?url=${encodeURIComponent(url)}`)
+      .then((payload) => { if (!cancelled) setOpened(payload.article); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [url]);
 
-  if (!article) return null;
+  if (!listed) return null;
+  const article = opened && opened.url === url ? opened : listed;
   const fields = (article.fields || "").split(",").filter(Boolean);
   const quotes = article.quotes || {};
   const dark = document.documentElement.classList.contains("dark")
@@ -6760,7 +6776,9 @@ function ArticleModal({ article, onClose }) {
  * the same function.
  *
  * At rest this holds a count per publisher and no articles at all. A card's
- * articles arrive when it is opened. */
+ * articles arrive when it is opened. A search arrives with its articles, the newest
+ * hundred and how many there are: one letter used to bring back all 20,445 matching
+ * it, 26 MB, as the reader typed. */
 function SourcesView({ data }) {
   const [open, setOpen] = useState(null);
   const [expanded, setExpanded] = useState(null);
@@ -6794,20 +6812,21 @@ function SourcesView({ data }) {
   /* One publisher's articles, fetched when its card is opened and kept after.
      Shipping all of them so that one card can be expanded is the same mistake
      this view was built to undo, one level down — 1.25 MB on a 437-project fleet
-     to show what a click needs 40 KB of. */
-  const expand = useCallback((host) => {
-    setExpanded((current) => (current === host ? null : host));
-    setLoaded((held) => {
-      if (held[host] !== undefined) return held;
-      api(`/api/articles?host=${encodeURIComponent(host)}`)
-        .then((payload) => {
-          const group = (payload.publishers || []).find((g) => g.host === host);
-          setLoaded((cur) => ({ ...cur, [host]: (group && group.loaded) || [] }));
-        })
-        .catch(() => setLoaded((cur) => ({ ...cur, [host]: [] })));
-      return { ...held, [host]: null };  // null: asked for, not yet here
-    });
-  }, []);
+     to show what a click needs 40 KB of. A search result's card already has its
+     articles, and asks only if it is still open once the search is cleared. */
+  const expand = (host) => setExpanded((current) => (current === host ? null : host));
+  const missing = expanded && loaded[expanded] === undefined && (corpus?.publishers || [])
+    .some((g) => g.host === expanded && !g.loaded) ? expanded : null;
+  useEffect(() => {
+    if (!missing) return;
+    setLoaded((cur) => ({ ...cur, [missing]: null }));  // null: asked for, not yet here
+    api(`/api/articles?host=${encodeURIComponent(missing)}`)
+      .then((payload) => {
+        const group = (payload.publishers || []).find((g) => g.host === missing);
+        setLoaded((cur) => ({ ...cur, [missing]: (group && group.loaded) || [] }));
+      })
+      .catch(() => setLoaded((cur) => ({ ...cur, [missing]: [] })));
+  }, [missing]);
 
   /* The publisher record rides on `/api/publishers` rather than `/api/dataset`,
      because the survey costs ~0.24s and the dataset is refetched after every run.
@@ -6826,7 +6845,7 @@ function SourcesView({ data }) {
        second request. The measured record is keyed onto the same publisher
        identity the CLI prints, and is absent for a host that has decided
        nothing yet — which is most of them. */
-    const stats = new Map((trust?.sources?.top || []).map((h) => [h.host, h]));
+    const stats = new Map((trust?.sources?.deciding || []).map((h) => [h.host, h]));
     return (corpus?.publishers || [])
       .map((g) => ({ ...g, stat: stats.get(g.host) || null }))
       .sort((a, b) => (b.stat?.decisive || 0) - (a.stat?.decisive || 0)
@@ -6858,39 +6877,48 @@ function SourcesView({ data }) {
   }
 
   const shown = publishers;
-  const articles = (corpus.totals || {}).articles || 0;
+  const totals = corpus.totals || {};
+  const articles = totals.articles || 0;
+  // What is on screen is a search's answer, not the resting list: said by the answer,
+  // since the box may already hold the next question.
+  const searched = totals.matched != null;
+  const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
   /* How much of the dataset rests on its single largest publisher.
    *
    * The list was ordered by decided values and said so — but ordering answers
    * "which is biggest" and the question a reader of a citation list actually has
    * is "how much of this is one outlet". That is a ratio, and a ranked list
    * cannot show a ratio. Measured on this project's own history it is the number
-   * that mattered: one outlet once decided 72% of the editorial citations. */
-  const decidedTotal = publishers.reduce((n, p) => n + ((p.stat && p.stat.decisive) || 0), 0);
-  const maxDecided = publishers.reduce((m, p) => Math.max(m, (p.stat && p.stat.decisive) || 0), 0);
-  const leader = publishers.find((p) => ((p.stat && p.stat.decisive) || 0) === maxDecided);
-  const leaderShare = decidedTotal > 0 ? Math.round((maxDecided / decidedTotal) * 100) : 0;
+   * that mattered: one outlet once decided 72% of the editorial citations.
+   *
+   * Of every value any citation decided, as the survey counted them — never the sum
+   * over the publishers on screen, which a search narrows. */
+  const decidedTotal = trust?.sources?.decisions || 0;
+  const leader = trust?.sources?.deciding?.[0];
+  const maxDecided = leader ? leader.decisive : 0;
+  const share = (n) => (decidedTotal > 0 ? Math.round((n / decidedTotal) * 100) : 0);
 
   return html`
     <div class="dc-view dc-rise" style=${{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)",
                      gap: 16, padding: "22px 26px 60px" }}>
       <${Eyebrow} figure="fig. 06 — sources" title="Everything this rests on">
-        ${articles} article(s) across ${publishers.length} publisher(s). Ordered by how many
+        ${!searched && `${plural(articles, "article")} across ${plural(publishers.length, "publisher")}. `}Ordered by how many
         stored values each publisher's claims actually decided — not by how often it is cited,
         which is a measure of how much we read rather than how much it was worth reading.
         Open one to read it; what it supports is listed beside it either way.
       <//>
 
       ${/* The three numbers a citation list is actually asked for, before the
-            list itself. Same tile row the capex page opens with. */ ""}
-      ${decidedTotal > 0 && html`
+            list itself. Same tile row the capex page opens with. They are about
+            all of it, so a search puts them away. */ ""}
+      ${!searched && decidedTotal > 0 && html`
         <${Card}>
           <div class="dc-capex-cover">
-            ${[[`${leaderShare}%`, "rests on one publisher",
+            ${[[`${share(maxDecided)}%`, "rests on one publisher",
                 `${leader ? leader.host : "the largest"} decided ${maxDecided} of the ${decidedTotal} values any citation decided — a dataset concentrated on one outlet inherits that outlet's mistakes`],
-               [`${publishers.length}`, "publishers in all",
+               [publishers.length.toLocaleString(), "publishers in all",
                 "distinct domains; corroboration counts per domain, so two articles from one outlet are one source"],
-               [`${decidedTotal}`, "values resting on them",
+               [decidedTotal.toLocaleString(), "values resting on them",
                 "stored values where some citation's claim is the one that won — a publisher deciding nothing is being read without being used"],
               ].map(([big, label, why]) => html`
               <div key=${label} class="dc-kpi">
@@ -6905,6 +6933,13 @@ function SourcesView({ data }) {
         <div style=${{ padding: "12px 20px" }}>
           <${Input} placeholder="Filter by publisher or URL…" value=${query}
                     onInput=${(e) => setQuery(e.target.value)} />
+          ${searched && totals.matched > 0 && html`
+            <p class="dc-num" aria-live="polite"
+               style=${{ margin: "8px 0 0", fontSize: 12, color: "var(--muted-foreground)" }}>
+              ${totals.shown < totals.matched
+                ? `The first ${totals.shown} of ${plural(totals.matched, "article")} that match, newest first. Type more to narrow it.`
+                : `${plural(totals.matched, "article")} match${totals.matched === 1 ? "es" : ""}.`}
+            </p>`}
         </div>
       <//>
 
@@ -6919,10 +6954,12 @@ function SourcesView({ data }) {
               <span style=${{ fontSize: 12, color: "var(--muted-foreground)" }}>
                 ${p.stat && p.stat.decisive
                   ? html`<b style=${{ fontWeight: 600, color: "var(--foreground)" }}
-                      >${p.stat.decisive}</b> stored value${p.stat.decisive === 1 ? "" : "s"} rest on
-                      it${decidedTotal ? ` · ${Math.round((p.stat.decisive / decidedTotal) * 100)}% of all` : ""}`
-                  : "nothing here rests on it yet"}
-                ${" · "}${p.articles} article${p.articles === 1 ? "" : "s"} read
+                      >${p.stat.decisive}</b> stored value${p.stat.decisive === 1 ? " rests" : "s rest"} on
+                      it${share(p.stat.decisive) ? ` · ${share(p.stat.decisive)}% of all` : ""}`
+                  : trust ? "nothing here rests on it yet" : "counting what rests on it"}
+                ${" · "}${!searched ? `${plural(p.articles, "article")} read`
+                  : totals.shown < totals.matched ? `${p.articles} of the first ${totals.shown}`
+                  : `${plural(p.articles, "article")} matching`}
                 ${p.stat && p.stat.contested > 0 && html`<span style=${{ color: "var(--warning)" }}
                   title="values where this publisher's figure won over a different figure from somebody else — the citations most worth checking"
                   >${" · "}${p.stat.contested} over a disagreeing source</span>`}</span>

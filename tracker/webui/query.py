@@ -184,7 +184,7 @@ def parse(query: dict[str, list[str]]) -> tuple[Filters, int, int]:
     return filters, offset, limit
 
 
-def _like(word: str) -> str:
+def like(word: str) -> str:
     """A LIKE pattern matching `word` anywhere, with its wildcards defanged.
 
     A reader searching for `50%` means the two characters, not "anything". Left
@@ -221,7 +221,7 @@ def _search(
     companies, customers = shown or ({}, {})
     haystack = [cast(Project.id, String), *(getattr(Project, f) for f in SEARCH_FIELDS)]
     for word in q.lower().split():
-        pattern = _like(word)
+        pattern = like(word)
         anywhere = [func.lower(column).like(pattern, escape="\\") for column in haystack]
         named = [raw for raw, name in companies.items() if word in name.lower()]
         if named:

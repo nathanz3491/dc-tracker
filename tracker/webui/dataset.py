@@ -15,9 +15,9 @@ from __future__ import annotations
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -950,11 +950,17 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
     say when an obstacle is blocking a campus, so every row here carries `risks`,
     even when it is empty, and the test suite pins that.
 
+    **Open obstacles only.** The map and the capex breakdown are the two readers of
+    the list, and both ask only what is open; a closed one is drawn on the campus's own
+    page, which loads its own. Obstacles were half of this payload, and 1,656 of the
+    6,008 sent were closed.
+
     Read with a bare select rather than `export.fetch_projects`, which eagerly
     loads sources, events, blocks and parties — the four things this deliberately
     does not send.
     """
     from tracker.models import Event, Project, ProjectParty, Risk, Source
+    from tracker.vocab import OPEN_RISK_STATUS
 
     projects = list(
         session.scalars(
@@ -962,10 +968,11 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
         )
     )
     risks: dict[int, list[dict[str, Any]]] = {}
-    for risk in session.scalars(select(Risk)):
-        risks.setdefault(risk.project_id, []).append(
-            {field: getattr(risk, field) for field in RISK_LIST_FIELDS}
-        )
+    said = [getattr(Risk, field) for field in RISK_LIST_FIELDS]
+    for project_id, *values in session.execute(
+        select(Risk.project_id, *said).where(Risk.status == OPEN_RISK_STATUS).order_by(Risk.id)
+    ):
+        risks.setdefault(project_id, []).append(dict(zip(RISK_LIST_FIELDS, values, strict=True)))
     counts = dict(
         session.execute(
             select(Source.project_id, func.count(Source.id)).group_by(Source.project_id)
@@ -1107,20 +1114,61 @@ def capex(session: Session) -> dict[str, Any]:
     return _capex(session)
 
 
-#: What an article row carries. `excerpt` is deliberately absent from the row —
-#: it is a paragraph per source and the list shows a URL — but it *is* searched,
-#: because the browser's filter searched it and a search that silently stopped
+#: Articles one search sends, the newest first. Without a limit one letter typed into the
+#: box matched 20,445 of the 20,448 articles and sent 26 MB, 5 MB of it on the wire
+#: (2026-12-23).
+SEARCH_SHOWN: Final = 100
+
+#: What an article's row in a list carries. Neither its sentences nor its excerpt: a list
+#: shows an address and what it supports, and the sentences were 70% of what a search
+#: sent. Both come with the article once it is opened (:func:`article`). The excerpt *is*
+#: searched, because the browser's filter searched it and a search that silently stopped
 #: looking somewhere is a search that lies.
-ARTICLE_FIELDS: tuple[str, ...] = ("url", "source_type", "fields", "quotes")
+ARTICLE_FIELDS: tuple[str, ...] = ("url", "source_type", "fields")
+
+#: Addresses per `IN (...)`, under SQLite's bound-parameter limit.
+_CHUNK: Final = 500
 
 
-def _article_row(source: Any, host: str) -> dict[str, Any]:
-    row = {field: getattr(source, field, None) for field in ARTICLE_FIELDS}
-    row["published_at"] = iso(source.published_at)
-    row["fetched_at"] = iso(source.fetched_at)
-    row["publisher"] = host
-    row["projects"] = []
-    return row
+def _article_rows(session: Session, urls: list[str]) -> list[dict[str, Any]]:
+    """The articles at `urls`, each once, with every campus that rests on it.
+
+    One article routinely cites several projects — 25,931 citations over 20,448
+    addresses — and the page wants the article once.
+    """
+    from sqlalchemy.orm import selectinload
+
+    from tracker.company import display_names
+    from tracker.models import Source
+    from tracker.sources import host_of
+
+    names = display_names(session)
+    by_url: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(urls), _CHUNK):
+        for source in session.scalars(
+            select(Source)
+            .options(selectinload(Source.project))
+            .where(Source.url.in_(urls[start : start + _CHUNK]))
+            .order_by(Source.url, Source.id)
+        ):
+            row = by_url.get(source.url)
+            if row is None:
+                row = {field: getattr(source, field) for field in ARTICLE_FIELDS}
+                row["published_at"] = iso(source.published_at)
+                row["fetched_at"] = iso(source.fetched_at)
+                row["publisher"] = host_of(source.url)
+                row["projects"] = []
+                by_url[source.url] = row
+            project = source.project
+            if project is not None:
+                name = f"{names.company(project.company)} — {project.name}"
+                row["projects"].append({"id": project.id, "name": name})
+    return list(by_url.values())
+
+
+def _written(row: dict[str, Any]) -> str:
+    """When an article was published, else when we read it."""
+    return row["published_at"] or row["fetched_at"] or ""
 
 
 def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]:
@@ -1138,7 +1186,14 @@ def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]
 
     `q` searches across publishers, so it has to reach the articles either way; it
     returns the matching ones already expanded, because a search result that has
-    to be clicked open is not a result.
+    to be clicked open is not a result. The first :data:`SEARCH_SHOWN` of them, with
+    how many matched in all (`totals.matched`, `totals.shown`), and found by the
+    database rather than by reading every citation here. A publisher needs no search
+    of its own: its name is part of the address.
+
+    **An article is an address, not a citation.** Counted as citations the list said
+    25,931 articles where there are 20,448, and named census.gov, 1,612 citations of
+    one page, the publisher read most.
 
     **Grouped by `sources.host_of`, which is what the CLI prints.** The browser had
     its own rule — strip `www.`, keep the last two labels — and a comment claiming
@@ -1147,73 +1202,81 @@ def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]
     be attached to the wrong host. One definition, and it is the one
     `confidence.registrable_domain` already owns.
     """
-    from sqlalchemy.orm import selectinload
-
-    from tracker.company import display_names
-    from tracker.models import Project, Source
+    from tracker.models import Source
     from tracker.sources import host_of
+    from tracker.webui.query import like
 
-    names = display_names(session)
-    needle = q.strip().lower()
-    wanted_host = host.strip().lower()
-    stmt = select(Source).options(selectinload(Source.project)).order_by(Source.url, Source.id)
-    # One article routinely cites several projects — 2,758 source rows over 1,928
-    # distinct URLs — and the page wants the article once, carrying the list of
-    # projects that rest on it.
-    by_url: dict[str, dict[str, Any]] = {}
-    counts: dict[str, dict[str, Any]] = {}
-    for source in session.scalars(stmt):
-        publisher = host_of(source.url)
-        tally = counts.setdefault(publisher, {"host": publisher, "articles": 0, "last_at": None})
-        seen = source.url in by_url
-        if not seen:
-            tally["articles"] += 1
-            stamp = iso(source.published_at) or iso(source.fetched_at)
-            if stamp and (tally["last_at"] is None or stamp > tally["last_at"]):
-                tally["last_at"] = stamp
-
-        if wanted_host and publisher.lower() != wanted_host:
-            continue
-        if needle and not (
-            needle in publisher.lower()
-            or needle in source.url.lower()
-            or needle in (source.excerpt or "").lower()
-        ):
-            continue
-        if not wanted_host and not needle:
-            # The resting request wants counts, not content.
-            continue
-
-        entry = by_url.get(source.url)
-        if entry is None:
-            entry = _article_row(source, publisher)
-            by_url[source.url] = entry
-        project: Project | None = source.project
-        if project is not None:
-            entry["projects"].append(
-                {"id": project.id, "name": f"{names.company(project.company)} — {project.name}"}
+    needle, wanted = q.strip().lower(), host.strip().lower()
+    at = func.max(func.coalesce(Source.published_at, Source.fetched_at))
+    stmt = select(Source.url, at).group_by(Source.url).order_by(at.desc(), Source.url)
+    if needle:
+        stmt = stmt.where(
+            or_(
+                Source.url.like(like(needle), escape="\\"),
+                Source.excerpt.like(like(needle), escape="\\"),
             )
+        )
+    if wanted:
+        stmt = stmt.where(Source.url.like(like(wanted), escape="\\"))
+    found = session.execute(stmt).all()
+    if wanted:
+        found = [(url, when) for url, when in found if host_of(url) == wanted]
 
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for entry in by_url.values():
-        grouped.setdefault(entry["publisher"], []).append(entry)
-    for rows in grouped.values():
-        rows.sort(key=lambda a: (a["published_at"] or a["fetched_at"] or "", a["url"]))
-
-    publishers = [
-        {**tally, "loaded": grouped.get(tally["host"])}
-        for tally in sorted(counts.values(), key=lambda g: (-g["articles"], g["host"]))
-        # A search narrows the publisher list too: an outlet with no matching
-        # article is not a result with zero rows, it is not a result.
-        if not (needle or wanted_host) or tally["host"] in grouped
-    ]
+    if not needle and not wanted:
+        # At rest: counts, not content.
+        tallies: dict[str, dict[str, Any]] = {}
+        for url, when in found:
+            publisher = host_of(url)
+            # Newest first, so the first one met is the publisher's latest.
+            tally = tallies.setdefault(
+                publisher,
+                {"host": publisher, "articles": 0, "last_at": iso(when), "loaded": None},
+            )
+            tally["articles"] += 1
+        publishers = list(tallies.values())
+        matched = shown = None
+    else:
+        sent = _article_rows(
+            session, [url for url, _ in (found[:SEARCH_SHOWN] if needle else found)]
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in sent:
+            grouped.setdefault(row["publisher"], []).append(row)
+        publishers = [
+            {
+                "host": publisher,
+                "articles": len(rows),
+                "last_at": max(map(_written, rows)),
+                "loaded": sorted(rows, key=lambda row: (_written(row), row["url"])),
+            }
+            for publisher, rows in grouped.items()
+        ]
+        matched, shown = len(found), len(sent)
     return {
-        "publishers": publishers,
+        "publishers": sorted(publishers, key=lambda g: (-g["articles"], g["host"])),
         "totals": {
-            "publishers": len(counts),
-            "articles": sum(t["articles"] for t in counts.values()),
-            "matched": sum(len(rows) for rows in grouped.values())
-            if (needle or wanted_host)
-            else None,
+            "publishers": len(publishers),
+            "articles": len(found),
+            "matched": matched,
+            "shown": shown,
         },
+    }
+
+
+def article(session: Session, url: str) -> dict[str, Any] | None:
+    """One cited article, opened: its row, what every citation of it supports with the
+    sentence behind each field, and the excerpt. None when nothing cites `url`."""
+    from tracker.models import Source
+    from tracker.webui.article import stored_quotes
+
+    row = next(iter(_article_rows(session, [url])), None)
+    if row is None:
+        return None
+    citing = list(session.scalars(select(Source).where(Source.url == url).order_by(Source.id)))
+    supports = [name for source in citing for name in (source.fields or "").split(",") if name]
+    return {
+        **row,
+        "fields": ",".join(dict.fromkeys(supports)),
+        "quotes": stored_quotes(citing),
+        "excerpt": max((source.excerpt or "" for source in citing), key=len) or None,
     }
