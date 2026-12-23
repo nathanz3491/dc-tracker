@@ -17,10 +17,14 @@ the night's logs (`groups.json`) and is made the first time a night needs one; d
 the file to draw again. Redraw rarely: results are counted from the day of the draw,
 and a new draw starts that count again.
 
-**What group A tries: the ranking table.** For the first `RANK_AFTER_DAYS` days after a
-draw both groups run today's rule, so their difference is chance alone: the yardstick.
-From then on group A's search passes take their rows in the order of the ranking table
-(`enrich --rank table`, `tracker.night.ranking`) and group B's keep today's order.
+**What group A tries: the ranking table.** Group A's search passes take their rows in the
+order of the ranking table (`enrich --rank table`, `tracker.night.ranking`); group B's
+keep today's order. Both groups were to run today's rule for a week after a draw first,
+to measure how far two groups drift apart by chance. That wait was for a table that
+started empty. Since 2026-12-24 it starts from 39 nights of history, on which its order
+found two and a half times as much in the first half of a pass, and an effect that size
+shows within a week or two without the yardstick; the nights before it count as one
+(`record.group_report` gives the difference before and since).
 """
 
 from __future__ import annotations
@@ -37,10 +41,7 @@ from typing import Final
 FILENAME: Final = "groups.json"
 GROUPS: Final = ("A", "B")
 
-#: Days after the draw before group A's passes are ranked by the table. The first week
-#: runs both groups alike and measures how far two groups drift apart by chance.
-RANK_AFTER_DAYS: Final = 7
-#: The groups whose search passes are ranked by the table once that week is over.
+#: The groups whose search passes are ranked by the table.
 RANKED_GROUPS: Final = frozenset({"A"})
 
 
@@ -53,20 +54,6 @@ class Draw:
 
     def group(self, project_id: int) -> str:
         return group_of(project_id, self.salt)
-
-    @property
-    def ranked_from(self) -> dt.date | None:
-        """The first night group A's passes are ranked by the table, or None for a draw
-        whose day cannot be read (then they never are)."""
-        try:
-            return dt.date.fromisoformat(self.drawn) + dt.timedelta(days=RANK_AFTER_DAYS)
-        except ValueError:
-            return None
-
-    def ranked(self, today: dt.date) -> frozenset[str]:
-        """The groups whose search passes are ranked by the table tonight."""
-        start = self.ranked_from
-        return RANKED_GROUPS if start is not None and today >= start else frozenset()
 
 
 def group_of(project_id: int, salt: str) -> str:
@@ -112,7 +99,6 @@ __all__ = [
     "FILENAME",
     "GROUPS",
     "RANKED_GROUPS",
-    "RANK_AFTER_DAYS",
     "Draw",
     "group_of",
     "load",

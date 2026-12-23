@@ -18,10 +18,8 @@ split by group, so an upkeep size acts on the whole night and is bounded instead
 
 **None of it applies unless a person has said they review weekly** (`review on`),
 because a change nobody looks at is a change nobody can catch. Without that the
-analyst still proposes; nothing it proposes runs. Segments and notes also wait for
-group A's passes to be ranked by the table, a week after the groups were drawn
-(`groups.Draw.ranked`): that first week runs both groups alike to measure how far they
-drift apart by chance, and a change on group A would spoil the measure.
+analyst still proposes; nothing it proposes runs. Segments and notes reach only passes
+the table orders, so a pass that runs in its own order takes neither.
 
 Every change expires three nights after it was made unless the person confirms it,
 and submitting it again does not extend it. Code reverts a change by itself when

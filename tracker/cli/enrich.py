@@ -204,8 +204,9 @@ def enrich(
             help=(
                 "With --group and --pipeline or --t2: `table` takes the group's rows in "
                 "order of the values rows like them have yielded per yuan (the ranking "
-                "table, `tracker director ranking`), a tenth of the picks drawn at random. "
-                "Without it, the pass's own order."
+                "table, `tracker director ranking`), a third of the picks kept for rows no "
+                "search pass has worked on and a tenth drawn at random. Without it, the "
+                "pass's own order."
             ),
             show_default=False,
         ),
@@ -484,7 +485,13 @@ def enrich(
                 )
                 if rank:
                     chosen, picks = _ranked(
-                        session, chosen, kind, None if enrich_all else select, group, segments
+                        session,
+                        chosen,
+                        kind,
+                        None if enrich_all else select,
+                        group,
+                        segments,
+                        keep_order=not dry_run,
                     )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
@@ -517,7 +524,13 @@ def enrich(
                 )
                 if rank:
                     chosen, picks = _ranked(
-                        session, chosen, kind, None if enrich_all else select, group, segments
+                        session,
+                        chosen,
+                        kind,
+                        None if enrich_all else select,
+                        group,
+                        segments,
+                        keep_order=not dry_run,
                     )
                 wanted += [p for p in chosen if p not in wanted]
                 if not wanted:
@@ -658,17 +671,20 @@ def _ranked(
     limit: int | None,
     group: str,
     segments: list[dict[str, str]] | None = None,
+    *,
+    keep_order: bool = True,
 ) -> tuple[list[int], dict]:
     """`--rank table`: the candidates the pass's filters left, in the table's order.
 
     With `segments` (`--segment`, the morning analyst's), a row one of them excludes is
     left out, and each one that boosts a row doubles its score (`powers.segment_score`).
 
-    The table is read from the outcome log and the survival verdicts beside the night's
-    step record, the cost per row from the record itself (`tracker.night.ranking`). The
-    random tenth is seeded by the night, the group and the pass, so the night draws
-    the same rows if it runs again. Returns the ids to work, and for each whether the
-    table chose it or the draw did, with the values the table expected of it.
+    The table is read from the shipped history, the outcome log and the survival verdicts
+    beside the night's step record, the cost per row from the record itself
+    (`tracker.night.ranking`). The random tenth is seeded by the night, the group and the
+    pass, so the night draws the same rows if it runs again. The whole order is kept with
+    its night (`ranking.ORDERS`), unless this is a dry run (`keep_order`). Returns the ids
+    to work, and for each what chose it, with the values the table expected of it.
 
     A table that cannot be read or applied leaves the pass its own order and says so:
     the ranking is an experiment on half the rows, never worth the night's pass.
@@ -698,15 +714,22 @@ def _ranked(
                     continue
                 weights[row.project_id] = weight
             rows.append(row)
+        night = outcomes.night_of(ledger)
+        table, cost = ranking.load(where), ranking.cost_per_row(where, kind)
         picked = ranking.choose(
             rows,
             kind=kind,
             limit=limit,
-            seed=f"{outcomes.night_of(ledger)}:{group}:{kind}",
-            table=ranking.load(where),
-            cost=ranking.cost_per_row(where, kind),
+            seed=f"{night}:{group}:{kind}",
+            table=table,
+            cost=cost,
             weights=weights,
         )
+        if keep_order:
+            line = ranking.ranked_line(
+                rows, picked, night=night, kind=kind, group=group, table=table, cost=cost
+            )
+            outcomes.append(where, ranking.ORDERS, [line], keep=ranking.ORDERS_KEPT)
     except Exception as exc:
         err.print(
             f"[yellow]the ranking table could not be applied ({escape(str(exc))}); "
@@ -729,7 +752,11 @@ def _ranked_words(picks: dict) -> str:
     if not picks:
         return "in its own order, the ranking table being unreadable"
     drawn = sum(1 for how, _ in picks.values() if how == "random")
-    return f"in the ranking table's order, {drawn} of them drawn at random"
+    new = sum(1 for how, _ in picks.values() if how == "unsearched")
+    return (
+        f"in the ranking table's order, {new} of them kept for rows never searched and "
+        f"{drawn} drawn at random"
+    )
 
 
 def _record_outcomes(kind: str, group: str, rows: dict, reports: list, picks: dict) -> None:

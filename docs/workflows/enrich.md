@@ -122,7 +122,11 @@ second passes that had filled 5, 17 and 34 values. A pass that fills fewer ends 
 the rounds after it go stale and stop the night as before.
 
 **`--rank table` orders a test group's rows by what rows like them have yielded.**
-With `--group` (above) and `--pipeline` or `--t2`, it takes the group's rows in the
+The two rules above come close to the reverse of the order that pays. Over the 3,844 row
+passes from 2026-11-06 to 12-22, a campus searched for the first time gained a field 34%
+of the time, and one whose last five passes had found nothing, 2%; one campus had thirty
+passes in those weeks and 666 that lacked a field a reader acts on had none. So with
+`--group` (above) and `--pipeline` or `--t2`, `--rank table` takes the group's rows in the
 order of the ranking table (`tracker/night/ranking.py`) instead of the pass's own rule:
 
 * **What the table estimates.** From the outcome log ([below](#what-a-search-pass-records-about-each-row)),
@@ -132,22 +136,39 @@ order of the ranking table (`tracker/night/ranking.py`) instead of the pass's ow
   look, and the kind of company that runs the row. A cell seen a handful of times is
   mostly noise, so each borrows from the cell above it with the weight of five trials:
   pass, stage and field; pass and field; the field alone; every field together.
+* **Where it starts.** From what the passes found on the 39 nights before that log began,
+  counted per cell and shipped with the code (`tracker/seed/search-yield.toml`, which says
+  where the counts came from), so it orders rows from its first night. A cell of that
+  history weighs at most 25 trials, however many it holds, so the nights since soon
+  outweigh it.
 * **Held, not merely found.** A find the next night's survival check ruled out counts
   as a failure, and one nobody re-read counts at the share of its field's re-read finds
   that held. Investment scores nothing: it is not a field a reader acts on, and the
   search agent's own investment figures are never set.
 * **The score** is the sum of those chances over the fields the pass would ask the row
   for, divided by what the pass has cost a row over recent nights (the step record's
-  median): values expected per yuan.
+  median): values expected per yuan. It is then divided by one plus the row's empty looks
+  in a row — the most any of those fields has had, as the row's notes record them, or the
+  passes the outcome log saw end empty if that is more — because the table stops counting
+  at two.
 * **The order.** The pass's own filters run first — rows with something left worth
-  asking, `--fresh`, the group — and the best-scoring rows are taken, except that a
-  tenth of the picks are drawn at random from the rest and given every tenth place,
-  seeded by the night, the group and the pass, so a night run again draws the same
-  rows. Without the draw the table would only learn about the rows it already favours.
-  Rows that score alike keep the pass's own order, so an empty table changes nothing
-  but the draw. A table that cannot be read or applied leaves the pass its own order
-  and says so, and a log line in a shape the code cannot read is left out of it: the
-  ranking is an experiment on half the rows, never worth the night's pass.
+  asking, `--fresh`, the group — and the best-scoring rows are taken, with two shares set
+  aside. **A third** are kept for rows no search pass has ever worked on (no look on the
+  row's notes, no line in the outcome log), those lacking three or more of the fields a
+  reader acts on first: on past nights a first look added 0.9 values to such a row, 0.5
+  to one lacking two and 0.4 to one lacking one. **A tenth** are drawn at random from the
+  rest, seeded by the night, the group and the pass, so a night run again draws the same
+  rows; without the draw the table would only learn about the rows it already favours.
+  Both are spread through the list, so a pass the money cuts short still has its part of
+  each. Rows that score alike keep the pass's own order. A table that cannot be read or
+  applied leaves the pass its own order and says so, and a log line in a shape the code
+  cannot read is left out of it: the ranking is an experiment on half the rows, never
+  worth the night's pass.
+* **How well it orders.** Fitted to the nights up to 12-12 and tried on the 24 passes of
+  12-13 to 12-22, the first half of each pass in this order held 147 of the 189 values
+  found (0.28 a row) where the first half of the order those passes ran in held 60 (0.12
+  a row). It re-orders rows the old rules had chosen, so it says little about rows never
+  tried; that is what the third is for.
 
 **`--segment ACTION:KEY=VALUE,...` weighs the order by one of the morning analyst's
 segments** (repeatable, with `--rank table` only): `exclude` leaves out the rows it names
@@ -161,16 +182,19 @@ from the rows left in.
 
 `tracker director ranking` prints the table; `--row ID --kind pipeline` (or `enrich`)
 explains one row's score field by field, with every level each chance borrows from. The
-outcome log marks each pick `table` or `random`, with the values the table expected of
-it, so its forecasts can be checked against what the runs found.
+outcome log marks what chose each row (`table`, `unsearched` or `random`), with the values
+the table expected of it, so its forecasts can be checked against what the runs found.
+Each ranked pass also keeps its whole order with its night (`search-ranking.jsonl`, beside
+the outcome log: the first 300 candidates of the last 400 passes, about three months), so
+the ranking can be judged on the rows it passed over as well.
 
-**The nightly loop ranks group A only, and only from a week after the draw.** For the
-first seven days both groups' passes keep their own order, so the difference between
-the groups measures chance alone; from then on group A's passes run with `--rank
-table` and group B's without (`groups.Draw.ranked`, `steps.split`). The step record
-marks a ranked pass (`policy: ranked`), and the morning report's test-group lines say
-from which night group A has been ranked and give the difference between the groups
-before and since.
+**The nightly loop ranks group A only.** Group A's passes run with `--rank table` and
+group B's without (`groups.RANKED_GROUPS`, `steps.split`), so group B stays today's order
+and the comparison between them says what the ranking is worth. Until 2026-12-24 group A
+was to wait a week after the draw, both groups running alike to measure how far two groups
+drift apart by chance; that wait was for a table that started empty. The step record marks
+a ranked pass (`policy: ranked`), and the morning report's test-group lines say from which
+night group A has been ranked and give the difference between the groups before and since.
 
 ## `--basics`: the fields that say what a project is
 
@@ -530,7 +554,8 @@ needs. Each line describes the row as the pass found it, and what the run did:
 * the fields a reader acts on that the pass asked for and the row lacked — planned and
   built megawatts, the online date, the first-announced date, the city; never
   investment — with how many times each had been looked for without success, and
-  whether an article had come out since the last look;
+  whether an article had come out since the last look; how many of those five fields the
+  row lacked in all, and whether anything on it had ever been looked for;
 * which of those fields held a value when the run ended, and the values. Every value a
   pass stores rests on a quoted citation, so a field that went from empty to held is a
   cited find.
@@ -587,7 +612,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Options, defaults, target defaulting, lock | `tracker/cli/enrich.py` — `enrich` |
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
-| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
+| Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score` (`empty`, `rank`), `Table` (`record`, `chain`, `chance`), `trials`, `HoldRates`, `load`, `history`, `empty_passes`, `cost_per_row`, `ranked_line`, `show`, `explain`, `PRIOR`, `EXPLORE`, `UNSEARCHED`, `MANY`, `HISTORY_CAP`, `ORDERS`; `tracker/seed/search-yield.toml`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.fixed_round`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |

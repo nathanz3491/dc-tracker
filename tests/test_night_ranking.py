@@ -4,7 +4,8 @@ rebuild).
 A search pass chose its rows by a fixed rule that never asked whether a search there
 was likely to find anything. These pin how the table estimates that from the outcome
 log — each cell shrunk toward its parents, a find counted only as far as it held — and
-how a pass's rows are ordered by it, with a tenth drawn at random.
+how a pass's rows are ordered by it: less for every empty look in a row, a third kept for
+rows no search pass has worked on, and a tenth drawn at random.
 """
 
 from __future__ import annotations
@@ -17,14 +18,18 @@ from tests.test_cli import invoke
 from tests.test_enrich import add_project
 from tracker.db import init_db, session_scope
 from tracker.night import groups, outcomes, ranking
-from tracker.night.outcomes import Chosen
+from tracker.night.outcomes import COMPANY_TYPES, KINDS, Chosen
+from tracker.night.record import ACT_ON
+from tracker.vocab import PHASES
 
 
 @pytest.fixture
-def db(tmp_path: Path, migrated_copy) -> Path:
-    """A database `tracker init` has run on, as the CLI tests make one."""
+def db(tmp_path: Path, migrated_copy, monkeypatch) -> Path:
+    """A database `tracker init` has run on, as the CLI tests make one, and no shipped
+    history: these tests give the table the record they mean it to read."""
     path = migrated_copy(tmp_path / "t.db")
     assert invoke(path, "init").exit_code == 0
+    monkeypatch.setattr(ranking, "history", lambda: {})
     return path
 
 
@@ -103,12 +108,69 @@ def test_a_rows_score_is_its_fields_chances_per_yuan():
     assert ranking.score(table, row, "pipeline", None).per_yuan == pytest.approx(got.expected)
 
 
+# --- the history it starts from ------------------------------------------------------------
+
+
+def test_the_shipped_history_holds_counts_per_cell_and_nothing_else():
+    """What the passes found before the outcome log began. The repo is public: a cell says
+    what kind of row, never which one."""
+    import datetime as dt
+    import tomllib
+
+    from tracker.config import seed_path
+
+    data = tomllib.loads(seed_path(ranking.HISTORY).read_text(encoding="utf-8"))
+    assert dt.date.fromisoformat(data["last_night"]) < dt.date(2026, 12, 22), (
+        "the outcome log starts that night, and a night in both would count twice"
+    )
+    for kind, stage, name, looked, new, company, held, asked in data["cells"]:
+        assert kind in KINDS and stage in PHASES and name in ACT_ON and company in COMPANY_TYPES
+        assert looked in ("0", "1", "2+") and isinstance(new, bool)
+        assert 0 <= held <= asked and asked > 0
+    assert ranking.history()[()] == [
+        sum(c[-2] for c in data["cells"]),
+        sum(c[-1] for c in data["cells"]),
+    ]
+
+
+def test_the_table_ranks_from_its_first_night(tmp_path):
+    """It started empty and would have ranked nothing for a week."""
+    table = ranking.load(tmp_path)
+    assert (table.trials, table.nights, table.passes) == (0, 0, {})
+    never = table.chance("pipeline", "construction", "mw_planned", "0", False, "developer")
+    twice = table.chance("pipeline", "construction", "mw_planned", "2+", True, "developer")
+    assert never > 2 * twice > 0
+    outcomes.append(tmp_path, outcomes.OUTCOMES, [_line(7), _line(7)])
+    table = ranking.load(tmp_path)
+    assert table.trials == 4 and table.passes == {7: 2}, "its own nights are added as they come"
+
+
+def test_a_cell_of_the_history_weighs_no_more_than_its_cap():
+    """So fresh nights still move it: 25 trials since weigh as much as all before."""
+    cell = ("pipeline", "construction", "mw_planned", "0", False, "developer")
+    before = dict.fromkeys(ranking.key_chain(*cell), (50.0, 100.0))
+    assert ranking.Table(before=before).record(cell) == (12.5, 25.0)
+    lines = [_line(i, missing=("mw_planned",)) for i in range(25)]  # looked for, not found
+    table = ranking.Table.build(ranking.trials(lines, [])[0])
+    table.before = before
+    assert table.record(cell) == (12.5, 50.0)
+    thin = ranking.Table(before={cell: (1.0, 4.0)})
+    assert thin.record(cell) == (1.0, 4.0), "a thin cell counts as what it is"
+
+
 # --- the order ---------------------------------------------------------------------------
 
 
 def _rows(n: int, good: set[int]) -> list[Chosen]:
+    """Rows looked for before, so none is in the share kept for rows never searched."""
     return [
-        Chosen(pid, "construction", "developer" if pid in good else "other", ("mw_planned",))
+        Chosen(
+            pid,
+            "construction",
+            "developer" if pid in good else "other",
+            ("mw_planned",),
+            looked=True,
+        )
         for pid in range(1, n + 1)
     ]
 
@@ -162,8 +224,8 @@ def test_a_boosted_row_moves_up_past_one_that_scores_alike():
     found, hold = ranking.trials(lines, [])
     table = ranking.Table.build(found, hold)
     rows = [
-        Chosen(1, "construction", "developer", ("mw_planned",)),
-        Chosen(2, "construction", "other", ("mw_planned",)),
+        Chosen(1, "construction", "developer", ("mw_planned",), looked=True),
+        Chosen(2, "construction", "other", ("mw_planned",), looked=True),
     ]
 
     def order(weights=None):
@@ -174,6 +236,73 @@ def test_a_boosted_row_moves_up_past_one_that_scores_alike():
 
     assert order() == [1, 2], "alike, they keep the order they came in"
     assert order({2: 2.0}) == [2, 1]
+
+
+def _picked(rows, limit, table=None) -> list[tuple[int, str]]:
+    got = ranking.choose(
+        rows, kind="enrich", limit=limit, seed="s", table=table or ranking.Table(), cost=None
+    )
+    return [(score.project_id, how) for score, how in got]
+
+
+def test_a_third_of_the_picks_go_to_rows_never_searched_those_lacking_most_first():
+    """666 campuses had had no search pass in 47 nights while others had had thirty."""
+    known = _rows(40, good=set(range(1, 41)))
+    new = [
+        Chosen(100 + i, "announced", "other", ("city",), lacks=lacks)
+        for i, lacks in enumerate((1, 1, 2, 3, 4, 3, 2, 3))
+    ]
+    picked = _picked([*known, *new], 18, _table())
+
+    kept = [pid for pid, how in picked if how == "unsearched"]
+    assert kept == [103, 104, 105, 107, 100, 101], "three or more lacking first, then the rest"
+    assert [place for place, (_, how) in enumerate(picked, 1) if how == "unsearched"] == [
+        3, 6, 9, 12, 15, 17,
+    ], "spread through the list, for a pass the money cuts short"  # fmt: skip
+    assert len(picked) == 18 and len({pid for pid, _ in picked}) == 18
+
+    short = _picked([*known, *new[:2]], 18, _table())
+    assert [how for _, how in short].count("unsearched") == 2
+    assert len(short) == 18, "what the share cannot fill, the table does"
+
+
+def test_a_row_with_nothing_a_reader_acts_on_to_find_takes_no_kept_place():
+    """Lacking only its investment, it is owed looks but can yield nothing counted here."""
+    rows = [*_rows(9, good=set()), Chosen(50, "announced", "other", (), lacks=0)]
+    assert "unsearched" not in [how for _, how in _picked(rows, 6)]
+
+
+def test_a_row_the_outcome_log_saw_worked_on_is_not_a_row_never_searched():
+    """An agent run that failed leaves no look on the row's notes. Without the log the row
+    would take a kept place every night."""
+    rows = [*_rows(9, good=set()), Chosen(50, "announced", "other", ("city",), lacks=3)]
+    assert (50, "unsearched") in _picked(rows, 6)
+    seen = ranking.Table(passes=ranking.empty_passes([_line(50, missing=("city",))]))
+    assert "unsearched" not in [how for _, how in _picked(rows, 6, seen)]
+
+
+def test_every_empty_look_in_a_row_divides_a_rows_score():
+    """The table stops counting at two looks: one campus had been searched thirty times."""
+    table = _table()
+
+    def row(looks: int, pid: int = 1) -> Chosen:
+        return Chosen(
+            pid, "construction", "developer", ("mw_planned",), {"mw_planned": looks}, looked=True
+        )
+
+    two, eight = (ranking.score(table, row(n), "pipeline", None) for n in (2, 8))
+    assert two.expected == eight.expected, "the forecast is the table's own"
+    assert two.rank == pytest.approx(two.expected / 3)
+    assert eight.rank == pytest.approx(eight.expected / 9)
+
+    # Three passes the log saw end empty count too, though no look was recorded; a find
+    # starts the count again, and a pass that asked for nothing counted says nothing.
+    empty = [_line(1), _line(1), _line(1)]
+    table.passes = ranking.empty_passes(empty)
+    assert ranking.score(table, row(0), "pipeline", None).empty == 3
+    assert ranking.empty_passes([*empty, _line(1, gained=("mw_planned",))]) == {1: 0}
+    assert ranking.empty_passes([*empty, _line(1, missing=())]) == {1: 3}
+    assert ranking.empty_passes([{"project_id": None}, _line(2, missing=())]) == {2: 0}
 
 
 # --- the command line ----------------------------------------------------------------------
@@ -222,8 +351,54 @@ def test_a_ranked_pass_takes_what_has_yielded_first(db, monkeypatch):
     result = invoke(db, *args, "--rank", "table")
 
     assert result.exit_code == 0, result.output
-    assert seen == [(developers + others)[:4]], "the developers first, as the table says"
-    assert "in the ranking table's order, 0 of them drawn at random" in result.output
+    (ids,) = seen
+    assert sorted(ids) == sorted((developers + others)[:4]), "the developers, as the table says"
+    assert (
+        "in the ranking table's order, 1 of them kept for rows never searched and 0 drawn at"
+        in " ".join(result.output.split())
+    )
+
+
+@pytest.mark.parametrize("dry", [False, True])
+def test_a_ranked_passs_whole_order_is_kept_with_its_night(db, monkeypatch, dry):
+    """The outcome log says what the rows worked on yielded; this says which rows the
+    table put where, the ones it passed over among them."""
+    from tracker.ingest import enrich as enrich_mod
+
+    developers, others = _group_a(db, 24)
+    monkeypatch.setattr(enrich_mod, "run_many", lambda *a, **k: enrich_mod.BatchReport())
+    monkeypatch.setattr(outcomes, "night_of", lambda ledger: "20261224")
+    result = invoke(
+        db, "enrich", "--select", "4", "--pipeline", "--group", "A", "--draw", "s",
+        "--no-agent", "--rank", "table", *(("--dry-run",) if dry else ()),
+    )  # fmt: skip
+
+    assert result.exit_code == 0, result.output
+    lines = outcomes.read(db.parent / "runs", ranking.ORDERS)
+    if dry:
+        assert lines == [], "a dry run orders nothing for real"
+        return
+    (line,) = lines
+    assert (line["night"], line["kind"], line["group"]) == ("20261224", "pipeline", "A")
+    assert line["candidates"] == len(line["order"]) == len(developers + others)
+    assert [entry[0] for entry in line["order"]] == developers + others, "best first"
+    assert sorted(entry[3] for entry in line["order"] if entry[3]) == [
+        "table", "table", "table", "unsearched",
+    ]  # fmt: skip
+
+
+def test_the_kept_orders_are_bounded(tmp_path, monkeypatch):
+    for n in range(5):
+        outcomes.append(tmp_path, ranking.ORDERS, [{"n": n}], keep=3)
+    assert outcomes.read(tmp_path, ranking.ORDERS) == [{"n": 2}, {"n": 3}, {"n": 4}]
+    assert [p.name for p in tmp_path.iterdir()] == [ranking.ORDERS], "nothing left beside it"
+
+    monkeypatch.setattr(ranking, "ORDER_KEPT", 2)
+    rows = _rows(5, good=set())
+    line = ranking.ranked_line(
+        rows, [], night="20261224", kind="enrich", group="A", table=ranking.Table(), cost=None
+    )
+    assert (line["candidates"], len(line["order"])) == (5, 2)
 
 
 def test_the_analysts_segment_leaves_out_the_rows_it_names(db, monkeypatch):
@@ -243,7 +418,8 @@ def test_the_analysts_segment_leaves_out_the_rows_it_names(db, monkeypatch):
     )  # fmt: skip
 
     assert result.exit_code == 0, result.output
-    assert seen == [others[:4]], "no developer, though the table puts them first"
+    (ids,) = seen
+    assert sorted(ids) == sorted(others[:4]), "no developer, though the table puts them first"
     assert f"{len(developers)} row(s) left out, 0 moved up" in result.output
 
 

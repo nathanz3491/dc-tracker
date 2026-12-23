@@ -238,15 +238,7 @@ def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):
     assert "paused: enrich — #42 investment_usd stopped being right" in brief
 
 
-# --- group A ranked by the table, a week after the draw ---------------------------------------
-
-
-def test_group_a_is_ranked_from_a_week_after_the_draw():
-    """The first week runs both groups alike: their difference is then chance alone."""
-    draw = groups.Draw(salt="s", drawn="2026-12-20")
-    assert draw.ranked(dt.date(2026, 12, 26)) == frozenset()
-    assert draw.ranked(dt.date(2026, 12, 27)) == {"A"}
-    assert groups.Draw(salt="s", drawn="not a date").ranked(dt.date(2030, 1, 1)) == frozenset()
+# --- group A ranked by the table ---------------------------------------------------------------
 
 
 def test_a_ranked_group_asks_for_the_tables_order_and_the_other_does_not():
@@ -267,9 +259,10 @@ def test_a_ranked_group_asks_for_the_tables_order_and_the_other_does_not():
     assert "ranked" not in steps.label(passes[2], context)
 
 
-@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
-def test_a_night_ranks_group_as_passes_once_the_week_is_over(tmp_path, drawn, ranked):
-    """The night of 2026-10-29: nine days after a draw, and four."""
+@pytest.mark.parametrize("drawn", ["2026-10-20", "2026-10-29"])
+def test_a_night_ranks_group_as_passes_from_the_night_of_the_draw(tmp_path, drawn):
+    """The night of 2026-10-29: nine days after a draw, and the day of one. It used to
+    wait a week, for a table that started empty; group B is the control either way."""
     run = make(tmp_path)
     run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
     run.night.record_path = tmp_path / "steps.jsonl"
@@ -277,11 +270,11 @@ def test_a_night_ranks_group_as_passes_once_the_week_is_over(tmp_path, drawn, ra
 
     passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select")]
     with_rank = [c[c.index("--group") + 1] for c in passes if "--rank" in c]
-    assert set(with_rank) == ({"A"} if ranked else set())
+    assert set(with_rank) == {"A"}
     policies = {(r.group, r.policy) for r in run.night.records if r.kind in steps.SELECTING}
-    assert policies == ({("A", "ranked"), ("B", "")} if ranked else {("A", ""), ("B", "")})
+    assert policies == {("A", "ranked"), ("B", "")}
     kept = record.read(tmp_path / "steps.jsonl")
-    assert {r.policy for r in kept if r.group == "A"} == ({"ranked"} if ranked else {""})
+    assert {r.policy for r in kept if r.group == "A"} == {"ranked"}
 
 
 def _night(night: str, group: str, before: int, after: int, policy: str = "") -> StepRecord:
@@ -299,7 +292,7 @@ def test_the_report_says_from_which_night_group_a_is_ranked():
         for group, found in (("A", a), ("B", b))
     ]
     text = "\n".join(record.group_report(same, "2026-12-20", "20261222-180100"))
-    assert "group A is ranked by the table from 2026-12-27" in text
+    assert "no pass of group A has been ranked by the table yet" in text
 
     ranked = same + [
         _night(f"202612{day}-180100", group, 100, 100 + found, "ranked" if group == "A" else "")
@@ -313,16 +306,12 @@ def test_the_report_says_from_which_night_group_a_is_ranked():
     assert "A less B, since A was ranked, per yuan, over 3 night(s): +4.67" in text
 
 
-@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
-def test_the_analysts_segment_and_note_reach_group_a_only_once_it_is_ranked(
-    tmp_path, drawn, ranked
-):
-    """A week after the draw group A's passes take the segment and the note; group B's
-    never do, and in the first week neither group does: it measures chance alone."""
+def test_the_analysts_segment_and_note_reach_group_a_only(tmp_path):
+    """Group B's passes never take either: they are what group A's are measured against."""
     from tracker.night import powers
 
     run = make(tmp_path)
-    run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
+    run.night.draw = groups.Draw(salt="s4lt", drawn="2026-10-25")
     run.night.record_path = tmp_path / "steps.jsonl"
     today = dt.date(2026, 10, 29)  # the stub night's date
     powers.set_review(tmp_path, True, today)
@@ -343,8 +332,5 @@ def test_the_analysts_segment_and_note_reach_group_a_only_once_it_is_ranked(
     assert a and b
     assert not any("--segment" in c or steps.NOTE_ENV in env for c, env in b)
     for c, env in a:
-        assert ("--segment" in c) == ranked
-        assert (env.get(steps.NOTE_ENV) == "Look for the county's rezoning minutes.") == ranked
-    if ranked:
-        c = a[0][0]
         assert c[c.index("--segment") + 1] == "exclude:stage=announced"
+        assert env[steps.NOTE_ENV] == "Look for the county's rezoning minutes."

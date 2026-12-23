@@ -259,8 +259,7 @@ It steers within the rules; it cannot lift a ceiling or a floor.
   **result** is the change in its kind's count, signed so that more is better;
 - the **prediction**, when there was one;
 - for a search pass, the **test group** it ran on and whether it took its rows in the
-  ranking table's order (`policy: ranked`, group A from a week after the draw;
-  [enrich](workflows/enrich.md));
+  ranking table's order (`policy: ranked`, group A's passes; [enrich](workflows/enrich.md));
 - the code version.
 
 `data/runs/director-<night>.jsonl` holds what a night's director was told and decided:

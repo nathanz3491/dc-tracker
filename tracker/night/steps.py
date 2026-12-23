@@ -671,8 +671,8 @@ def fixed_round(
     With `order` (the night's test groups, `tracker.night.groups.order`), each search
     pass runs once per group on its share of the rows: the comparison between groups
     is how a change to a pass is measured. The groups in `ranked`
-    (`groups.Draw.ranked`: group A, from a week after the draw) take their rows in the
-    ranking table's order; the others keep the pass's own.
+    (`groups.RANKED_GROUPS`: group A) take their rows in the ranking table's order; the
+    others keep the pass's own.
 
     The order is the argument the `tracker.overnight` docstring makes: the news first
     (round 1), the rule reader right after it (round 1: it reads the pages the news

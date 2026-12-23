@@ -169,6 +169,12 @@ class Chosen:
     attempts: Mapping[str, int] = field(default_factory=dict)
     #: An article published since the row was last looked at (`attempts.published_since`).
     new_citation: bool = False
+    #: How many of the fields a reader acts on the row lacks, asked for by the pass or not.
+    lacks: int = 0
+    #: Whether any field of the row was ever looked for in vain, as its notes record it.
+    #: Without one the row has almost surely had no search pass: of the 601 rows with none
+    #: that lacked a reader field on 2026-12-23, 42 had been in one since 11-06.
+    looked: bool = False
 
 
 def asked(project: Any, kind: str, fields: Iterable[str] | None = None) -> tuple[str, ...]:
@@ -196,10 +202,12 @@ def asked(project: Any, kind: str, fields: Iterable[str] | None = None) -> tuple
 def chosen(session: Any, project: Any, kind: str, *, fields: Iterable[str] | None = None) -> Chosen:
     """What a row was like when a pass of `kind` chose it."""
     from tracker import attempts as attempts_mod
+    from tracker import gaps
 
     missing = asked(project, kind, fields)
     seen = attempts_mod.attempts(project)
     days = [a.day for a in seen.values() if a.day is not None]
+    empty = {s.field for s in gaps.for_project(project) if s.is_gap}
     return Chosen(
         project_id=int(project.id),
         stage=project.phase or "",
@@ -207,6 +215,8 @@ def chosen(session: Any, project: Any, kind: str, *, fields: Iterable[str] | Non
         missing=missing,
         attempts={f: seen[f].attempts if f in seen else 0 for f in missing},
         new_citation=bool(days) and attempts_mod.published_since(project, max(days)),
+        lacks=sum(f in empty for f in ACT_ON),
+        looked=bool(seen),
     )
 
 
@@ -237,8 +247,8 @@ def outcome_lines(
     `held` is each worked row's filled fields and their values when the run ended; a
     chosen row missing from it was never reached (the article budget or the money ran
     out first) and gets no line. `picks` says, for a pass ordered by the ranking table,
-    whether the table chose the row or it was one of the tenth drawn at random, and
-    the values the table expected of it.
+    what chose the row — the table, the share kept for rows never searched, or the tenth
+    drawn at random — and the values the table expected of it.
     """
     from tracker.models import utcnow
 
@@ -260,6 +270,8 @@ def outcome_lines(
             "missing": list(row.missing),
             "attempts": dict(row.attempts),
             "new_citation": row.new_citation,
+            "lacks": row.lacks,
+            "looked": row.looked,
             "gained": gained,
             "values": {f: plain(now[f]) for f in gained},
         }
@@ -423,15 +435,29 @@ def verdict(find: Find, *, held: bool, how: str, tonight: str) -> dict[str, Any]
 # --- the logs ---------------------------------------------------------------------------
 
 
-def append(where: Path, name: str, lines: Sequence[dict[str, Any]]) -> int:
-    """Append `lines` to the log `name` in `where`; how many were written. Never raises."""
+def append(
+    where: Path, name: str, lines: Sequence[dict[str, Any]], *, keep: int | None = None
+) -> int:
+    """Append `lines` to the log `name` in `where`; how many were written. Never raises.
+
+    `keep` bounds a log nobody trims: only its newest `keep` lines stay.
+    """
     if not lines:
         return 0
+    path = where / name
     try:
         where.mkdir(parents=True, exist_ok=True)
-        with open(where / name, "a", encoding="utf-8") as handle:
+        with open(path, "a", encoding="utf-8") as handle:
             for line in lines:
                 handle.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+        if keep is not None:
+            held = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            if len(held) > keep:
+                # Written whole beside the log and then put in its place, so a crash
+                # part-way leaves the old log, never half of one.
+                spare = path.with_name(path.name + ".new")
+                spare.write_text("".join(held[-keep:]), encoding="utf-8")
+                spare.replace(path)
         return len(lines)
     except OSError as exc:
         log.warning("could not write %s: %s", name, exc)

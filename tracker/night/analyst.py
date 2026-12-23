@@ -883,7 +883,7 @@ class Reader:
                 "set_segment",
                 "Leave out (exclude) or move up (boost: double its score) rows of one kind in "
                 "group A's search order from tomorrow night, by stage, missing field, company "
-                "type or state. It acts once group A's passes are ranked by the table.",
+                "type or state.",
                 {
                     "type": "object",
                     "properties": {
@@ -912,8 +912,7 @@ class Reader:
             Tool(
                 "attach_note",
                 "Attach a note from the person's library to group A's search passes, by its "
-                "number, once those are ranked by the table. "
-                f"The library: {notes or 'empty'}.",
+                f"number. The library: {notes or 'empty'}.",
                 {
                     "type": "object",
                     "properties": {"note": {"type": "string"}, **why},
@@ -1224,8 +1223,8 @@ def _changes_text(runs: Path, today: dt.date) -> str:
         )
     lines = [
         "The person reviews weekly: your three changes are on (set_segment, set_upkeep, "
-        "attach_note). Segments and notes act on group A's passes only once those are ranked "
-        "by the table, a week after the groups were drawn; upkeep sizes act at once."
+        "attach_note). Segments and notes act on group A's passes, upkeep sizes on the whole "
+        "night."
     ]
     live = powers.active(runs, today)
     lines += [f"in force: {c.line()}" for c in live] or ["in force: none"]

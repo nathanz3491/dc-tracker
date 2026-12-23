@@ -110,10 +110,10 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             It picks rows with `--t2` — the ones below T2 for missing fields,
             fewest missing first — where `--target 0` alone had sorted the
             FULLEST rows first and spent every round on rows already past the bar.
-            Each pass runs once per test group (`tracker.night.groups`). From a
-            week after the groups were drawn, group A's passes take their rows in
-            the ranking table's order instead (`enrich --rank table`: what rows
-            like each have yielded per yuan, a tenth drawn at random;
+            Each pass runs once per test group (`tracker.night.groups`). Group A's
+            passes take their rows in the ranking table's order instead (`enrich
+            --rank table`: what rows like each have yielded per yuan, a third kept
+            for campuses no pass has ever worked on, a tenth drawn at random;
             `tracker.night.ranking`) while group B's keep the order above, and the
             morning report compares the two night by night.
   reread    first round only: re-reads, from the cache, up to `--reread` articles
@@ -175,8 +175,8 @@ on half its rows and articles (`tracker.night.groups`). A change to a pass runs 
 while B keeps today's rule, and the morning report compares the two on values found
 per yuan, night by night: the amount of news and the money move both alike, so what
 is left is the change's own. Comparing whole nights could not see one; the search
-passes' yield swings by 80% of its mean from night to night. Until a change is chosen
-both groups run the same rule, which measures how far two groups drift by chance.
+passes' yield swings by 80% of its mean from night to night. What A tries since
+2026-12-24 is the order it takes its rows in (`tracker.night.ranking`).
 
 THE PAUSE, since 2026-12-20. After each round of a fixed night the free accuracy check
 runs, and a search pass whose reading made a verified answer wrong does not run again
@@ -1477,7 +1477,7 @@ class Night:
             number,
             paid=self.paying(),
             order=self.group_order(),
-            ranked=self.ranked_groups(),
+            ranked=groups_mod.RANKED_GROUPS,
         )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
@@ -1502,11 +1502,9 @@ class Night:
         """The analyst's upkeep sizes, and its segments and library note on group A's
         search passes.
 
-        Group B never carries either: it is what they are measured against. Nor does
-        group A until its passes are ranked by the table (`groups.Draw.ranked`), a week
-        after the draw: that first week runs both groups alike to measure how far they
-        drift apart by chance, and a segment weighs the table's scores, so it has
-        nothing to act on before.
+        Group B never carries either: it is what they are measured against. Nor does a
+        pass that runs in its own order: a segment weighs the table's scores, so it has
+        nothing to act on there.
         """
         changes = self.changes()
         if not changes:
@@ -1530,13 +1528,6 @@ class Night:
         if self.draw is None:
             return ()
         return groups_mod.order(self.started.date())
-
-    def ranked_groups(self) -> frozenset[str]:
-        """The test groups whose search passes take their rows in the ranking table's
-        order tonight: group A, from a week after the draw (`groups.Draw.ranked`)."""
-        if self.draw is None:
-            return frozenset()
-        return self.draw.ranked(self.started.date())
 
     def paying(self) -> frozenset[str]:
         """The enrich kinds whose last pass tonight filled enough values to earn another.
@@ -1655,7 +1646,7 @@ class Night:
         plan = [
             s
             for s in steps_mod.fixed_round(
-                self.options, number, order=self.group_order(), ranked=self.ranked_groups()
+                self.options, number, order=self.group_order(), ranked=groups_mod.RANKED_GROUPS
             )
             if s.kind not in ran and self.fixed_allowed(s, fallback=True)
         ]
