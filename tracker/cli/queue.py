@@ -12,6 +12,7 @@ of the queue is drawn in `docs/workflows/sync.md`.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -808,6 +809,8 @@ def queue_score(
             "aside": len(waiting),
         }
     if json_mode():
+        loss = state.get("loss")
+        state["loss"] = asdict(loss) if loss else None
         emit({**state, "on": settings.page_score, "nearest": waiting[:limit]})
         return
     if not settings.page_score:

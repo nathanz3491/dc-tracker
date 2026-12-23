@@ -65,7 +65,10 @@ in twenty under the cut is read anyway**, chosen by a hash of its address, so a 
 chooses the same ones. Every decision is a line of `data/runs/page-score.jsonl`: the page's
 hash (its text's file name in the article cache), the score, the cut, what was done, the
 chance the page had of being read, the rule that kept it, and — once the night is over and
-the duplicate passes have folded what was not new — what the read gave.
+the duplicate passes have folded what was not new — what the read gave. A page a search
+brings back on a later night is judged again, because that search may be for a campus it
+names, but set aside again it adds no line: it is one page saved, not two. Of the 128 pages a
+cut of 22 sets aside from five weeks of search passes, 40 were tried again on a later night.
 
 When the night ends:
 

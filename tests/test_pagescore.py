@@ -321,6 +321,24 @@ def test_a_page_read_for_one_campus_is_kept_when_it_names_it(session, model):
     assert asked.judge(page(url, dull + "Google plans a data center in Reno, Nevada.")).aside
 
 
+def test_a_campus_is_named_by_its_name_as_the_page_prints_it(session, model):
+    """Its key reads "h and h", "jp morgan" and "san jose". Compared with the page as
+    printed, none of these was named by the very name its row holds."""
+    url = unsampled("a")
+    for company, city in (
+        ("H&H Timberlands", "Forsyth"),
+        ("J.P. Morgan", "Orangeburg"),
+        ("Prologis, L.P.", "San José"),
+    ):
+        row = project(session, company, company, city)
+        said = page(url, f"zzdull {company} plans a data center in {city}. {PROSE}")
+        assert gate(session, url, by="enrich", focus=row).judge(said).why, company
+    kept = gate(session, url).judge(
+        page(url, f"zzdull H&H Timberlands wants a data center in Boise, Idaho. {PROSE}")
+    )
+    assert kept.why == "names h and h timberlands beside Boise, Idaho, where it has no row"
+
+
 def test_a_developer_beside_a_place_it_holds_no_row_in_may_be_a_new_campus(session, model):
     project(session, "Lyon", "Microsoft", "Silver Springs", county="Lyon County")
     project(session, "Reno", "xAI", "Reno", county="Washoe County")
@@ -402,6 +420,31 @@ def test_a_page_set_aside_costs_no_call_and_is_not_marked_as_read(session, db_pa
         "p": 0.05,
     }
     assert lines[pagescore.page_id(bright)]["action"] == "read"
+
+
+def test_a_page_a_search_brings_back_and_sets_aside_again_is_counted_once(
+    session, db_path, model, monkeypatch
+):
+    """A line a night would report it saved each night, and charge the cut for it each
+    night. It is still judged: the next search may be for a campus it names."""
+    url, now = unsampled("dull"), utcnow()
+    other = project(session, "Reno", "xAI", "Reno")
+    named = project(session, "Fairwater", "Microsoft", "Mount Pleasant", state="WI")
+    text = page(url, "zzdull Microsoft was in Mount Pleasant. " + PROSE)
+    for nights, focus, action in ((0, other, "aside"), (1, other, "aside"), (2, named, "read")):
+        monkeypatch.setattr(pagescore, "utcnow", lambda nights=nights: now + nights * DAY)
+        report = crawl.run(
+            session,
+            [url],
+            fetcher=Fetcher(text),
+            extractor=EmptyLLM(),
+            force=True,
+            gate=gate(session, url, by="enrich", focus=focus),
+        )
+        assert report.set_aside == (action == "aside"), "unpaid for, every time"
+    logged = [(x["night"], x["action"]) for x in pagescore.read_log(db_path)]
+    first, last = (now.date() + n * DAY for n in (0, 2))
+    assert logged == [(first.isoformat(), "aside"), (last.isoformat(), "read")]
 
 
 def test_a_dry_run_reports_what_it_would_set_aside_and_logs_nothing(session, db_path, model):
@@ -948,6 +991,7 @@ def test_the_command_shows_the_cut_what_it_costs_and_what_came_nearest(session, 
         CliRunner().invoke(app, ["--json", "--db", str(db_path), "queue", "score"]).output
     )
     assert (state["cut"], state["aside"], len(state["nights"])) == (0.2, 2, 1)
+    assert state["loss"]["share"] == 0.0 < state["loss"]["high"], "numbers, not a sentence"
 
     assert "2 page(s) set aside by the page score are queued again" in cli(db_path, "--undo")
     assert "0 page(s) set aside unread" in cli(db_path)
