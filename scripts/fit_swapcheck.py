@@ -9,8 +9,14 @@ that night: citations first read later are left out, and a claim ruled out later
 the live claim it was. Campuses in the answer key are left out
 too, because the key's own corrections would teach the check to recognise a corrected row.
 
+**One thing it cannot undo**: a page read again keeps the date it was first read, so what a
+later reading changed is taken for that night's evidence. It flatters the score a little.
+The verdicts of 2026-12-23 score 0.71 this way, and 0.67 (0.60 to 0.73) with each night read
+from the nearest snapshot taken after it.
+
 Prints the score on campuses held out in eight folds, with a 95% interval from resampling
-campuses, and what holding the lowest-scoring part would have kept and delayed; `--write`
+campuses, and what the check would have kept and put off by holding the lowest-scoring part
+of what it can hold (`swapcheck.HOLDS`); `--write`
 replaces `tracker/seed/swapcheck.json`. No packages beyond the tracker's own: the regression
 is thirty-odd columns and a few hundred rows.
 """
@@ -30,8 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tracker import swapcheck
 
-#: The share of what it can hold that it holds: past three in ten, each further hold kept
-#: hardly more right values than it delayed good ones.
+#: The cut is the score below which this share of all swaps falls: past three in ten, each
+#: further hold kept hardly more right values than it put off good ones.
 HOLD = 0.30
 #: Ridge penalty. Chosen once, on the first batch of verdicts, before the second was read.
 PENALTY = 12.0
@@ -120,14 +126,16 @@ def _that_night(source, name: str, night: dt.date) -> SimpleNamespace:
     return was
 
 
-def _examples(path: Path, db: Path) -> tuple[list[dict], list[int], list[int], int]:
+def _examples(path: Path, db: Path) -> tuple[list[dict], list[int], list[int], list[str], int]:
+    """Each usable verdict as (its facts, whether the new value was the right one, its
+    campus, its field), as four lists, and how many had nothing left behind one side."""
     from tracker import answer_key
     from tracker.db import open_db, session_scope
     from tracker.models import Project
     from tracker.upsert import claims_by_field
 
     judged = json.loads(path.read_text(encoding="utf-8"))
-    rows, labels, groups, skipped = [], [], [], 0
+    rows, labels, groups, fields, skipped = [], [], [], [], 0
     engine = open_db(db)
     try:
         with session_scope(engine, commit=False) as session:
@@ -142,11 +150,12 @@ def _examples(path: Path, db: Path) -> tuple[list[dict], list[int], list[int], i
                 if not swapcheck.replaces(one["field"], one["before"], one["after"]):
                     continue
                 night = dt.date.fromisoformat(one["night"])
+                # A night starts at 18:01 on its date and ends before the day does in UTC,
+                # which is what `fetched_at` holds.
                 cited = [
                     _that_night(s, one["field"], night)
                     for s in project.sources
-                    if s.fetched_at.date() <= night + dt.timedelta(days=1)
-                    and s.extractor != "answer key"
+                    if s.fetched_at.date() <= night and s.extractor != "answer key"
                 ]
                 claims = claims_by_field(cited).get(one["field"], [])
                 facts = swapcheck.features(one["field"], one["before"], one["after"], claims, night)
@@ -156,9 +165,10 @@ def _examples(path: Path, db: Path) -> tuple[list[dict], list[int], list[int], i
                 rows.append(facts)
                 labels.append(int(one["after_verdict"] == "right"))
                 groups.append(project.id)
+                fields.append(one["field"])
     finally:
         engine.dispose()
-    return rows, labels, groups, skipped
+    return rows, labels, groups, fields, skipped
 
 
 def main(argv: list[str]) -> int:
@@ -167,7 +177,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--db", type=Path, default=Path("data/tracker.db"))
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args(argv)
-    rows, labels, groups, skipped = _examples(args.verdicts, args.db)
+    rows, labels, groups, fields, skipped = _examples(args.verdicts, args.db)
     if len(rows) < 100:
         print(f"only {len(rows)} usable verdicts; not enough to fit on", file=sys.stderr)
         return 1
@@ -201,7 +211,23 @@ def main(argv: list[str]) -> int:
     for share in (0.1, 0.2, 0.3, 0.4):
         low = order[: int(share * len(order))]
         kept = sum(1 - labels[i] for i in low)
-        print(f"  holding {share:.0%}: keeps {kept} right values, delays {len(low) - kept}")
+        print(
+            f"  the lowest {share:.0%}: {kept} right values given up for {len(low) - kept} better"
+        )
+    # From the scores on unseen campuses, which are less sure of themselves than the
+    # fitted ones and are what a new night's changes will look like.
+    cut = sorted(held_out)[int(HOLD * len(held_out))]
+    can = [
+        i
+        for i, name in enumerate(fields)
+        if name in swapcheck.HOLDS and rows[i]["new_first"] < swapcheck.ENOUGH
+    ]
+    holds = [i for i in can if held_out[i] < cut]
+    kept = sum(1 - labels[i] for i in holds)
+    print(
+        f"what the check holds: {len(holds)} of the {len(can)} it can, which keeps {kept} right "
+        f"value(s) and puts off {len(holds) - kept} better one(s)"
+    )
 
     weights = fit(rows, labels)
     out = {
@@ -210,9 +236,7 @@ def main(argv: list[str]) -> int:
         "campuses": len(ids),
         "score": round(score, 3),
         "interval": [round(spread[7], 3), round(spread[292], 3)],
-        # From the scores on unseen campuses, which are less sure of themselves than the
-        # fitted ones and are what a new night's changes will look like.
-        "cut": round(sorted(held_out)[int(HOLD * len(held_out))], 4),
+        "cut": round(cut, 4),
         **{
             k: ([round(v, 5) for v in vs] if k != "names" and isinstance(vs, list) else vs)
             for k, vs in weights.items()

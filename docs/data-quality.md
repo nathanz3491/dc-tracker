@@ -506,18 +506,32 @@ phase, an older plan or the campus next door.
 **What tells the two apart is on the row**: how many publishers stand behind each figure,
 which was published last, whether either is undated, whether the figure shrank. A logistic
 regression on thirty such facts (`tracker/swapcheck.py`, weights in
-`tracker/seed/swapcheck.json`) scores 0.69 on campuses it has not seen, with a 95% interval
-of 0.63 to 0.75; the suspicion score, which was asked the same question, stayed at 0.5 on
-new nights. It learned from 200 answers on sixty famous campuses and from what an agent had
-chosen to re-read; this one from a random draw of the loop's own changes, with those sixty
+`tracker/seed/swapcheck.json`) scores 0.67 on campuses it has not seen, with a 95% interval
+of 0.60 to 0.73, reading each night from the nearest snapshot after it. (The fitting script
+reads one database and prints 0.71: a page read again keeps its first date, so a little of
+what came later leaks in.) The suspicion score, which was asked the same question, stayed at
+0.5 on new nights. It learned from 200 answers on sixty famous campuses and from what an agent
+had chosen to re-read; this one from a random draw of the loop's own changes, with those sixty
 left out.
 
-**What it does.** At the end of the night every replaced value is scored, and the lowest
-three in ten wait: the row keeps the value it had, and the new claim stays on its citation,
-quoted and confirmed, marked *waiting for a second report*. Nothing is ruled out. Another
-publisher reporting the same figure scores it again with two behind it, and if the old
-reports fall away the waiting claim is the value. On the verdicts, for each 51 right values
-kept, 28 good changes come a report later.
+**What it does.** At the end of the night every replaced value is scored. A low-scoring
+investment, planned capacity or online date that one publisher states waits: the row keeps the
+value it had, and the new claim stays on its citation, quoted and confirmed, marked *waiting
+for a second report*. Nothing is ruled out. The wait ends when a second first-hand publisher
+says the same, when the model that settles disputes reads the two sentences, when the reports
+of the old value fall away, or when a verified answer covers the field.
+
+**What it is worth.** Of the 80 judged changes it can hold it holds 51, and in 37 of them the
+value it keeps is the right one. The other 14 were improvements, and most of those are lost
+rather than late: another publisher ever repeated 46 of 814 judged swaps, so the dispute
+reading is the way out that counts. The answer key cannot show any of this: replaying 39 nights
+gives 131 right answers with the check and 130 without.
+
+**What it leaves alone.** Stage, first-announced date, running megawatts and tenant are scored
+and logged but never held. Holding a stage kept 4 right values and put off 8 better ones, many
+of them a refusal or a cancellation; a first-announced date, 1 and 3; the other two have nine
+verdicts between them. A figure somebody ruled on during the night, and a field a change report
+has reopened, are not held either.
 
 **One in ten it would hold goes through anyway**, chosen by the change itself and written to
 `data/runs/swaps.jsonl` with that probability. Without them no later verdict could say

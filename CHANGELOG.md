@@ -102,14 +102,17 @@ initial build of the v1 PRD.
   first fair measure of what it writes: 641 made a value right and 370 made one wrong. The
   weak spot is replacement. Where the old value still had a report behind it, the
   swap was close to a coin toss (148 better, 118 worse). A small model taught by those verdicts
-  now scores each night's replacements on what the row says of both figures, 0.69 (0.63 to
-  0.75) on campuses it has not seen, and the lowest three in ten wait: the row keeps its value,
-  the new claim stays on its citation, and a second publisher or the fall of the old report
-  lets it in. On the verdicts that keeps 51 right values for each 28 good changes it delays.
-  One in ten goes through anyway, logged with its probability, so later verdicts can tell
-  whether holding helps. Free, no new package. It takes over the question the suspicion score
-  was asked and could not answer. (`tracker/swapcheck.py`, `scripts/fit_swapcheck.py`,
-  `tracker checks swaps`; `tracker/upsert.py` — `contenders`; `docs/data-quality.md`)
+  now scores each night's replacements on what the row says of both figures, 0.67 (0.60 to
+  0.73) on campuses it has not seen. A low-scoring investment, planned capacity or online date
+  that one publisher states waits: the row keeps its value and the new claim stays on its
+  citation until a second publisher says the same, the model that settles disputes has read
+  the two, or the old reports fall away. On the verdicts it holds 51 of the 80 changes it can,
+  and in 37 of them the value it keeps is the right one. One in ten goes through anyway, logged
+  with its probability, so later verdicts can tell whether holding helps. Free, no new package.
+  It takes over the question the suspicion score was asked and could not answer. The JSON
+  export marks such a claim `waiting` (schema 14). (`tracker/swapcheck.py`,
+  `scripts/fit_swapcheck.py`, `tracker checks swaps`; `tracker/upsert.py` — `contenders`;
+  `docs/data-quality.md`)
 - **A campus's tranches are not reviewed again because a sentence changed.** The nightly
   review of how tranches nest was repeated whenever any quote behind a tranche or either
   campus total moved, which nearly every article does: of 903 rulings made again in twelve

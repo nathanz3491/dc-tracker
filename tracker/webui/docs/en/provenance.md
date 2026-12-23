@@ -55,7 +55,8 @@ Each campus is rebuilt from what all its sources say, never edited by hand a lit
 3. A figure for the whole campus beats a figure for one building.
 4. A first-hand source beats a directory or wiki, which only fills gaps.
 5. A statement published more than a year before another of the same standing no longer wins for coming from a weightier source: a builder's 2016 press release does not outrank this year's report. The date is the one the sentence gives for the figure when it gives one, else the article's.
-6. Then the field's own rule: the latest and strongest source for most fields, the largest for running capacity (it only grows), the earliest for the announcement date.
+6. A new investment, planned capacity or online date that only one publisher states can be asked to wait instead of replacing the stored value. It is marked *waiting for a second report*, and counts as soon as a second publisher says the same or nothing else is left.
+7. Then the field's own rule: the latest and strongest source for most fields, the largest for running capacity (it only grows), the earliest for the announcement date.
 
 The project page's **N other claims** shows every competing value and which was kept. [Field dictionary](fields) gives each field's rule.
 

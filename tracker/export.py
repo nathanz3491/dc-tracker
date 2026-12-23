@@ -116,7 +116,9 @@ CSV_COLUMNS: tuple[str, ...] = (
 #: former tenant (migration 0044). Additive.
 #: 13 adds `sections[].customer_confirmed` — false when no reading of the section
 #: quotes its buyer, which is then shown as 待确认. Additive.
-JSON_SCHEMA_TAG = "tracker/13"
+#: 14 adds `claims_by_field.<field>.claims[].waiting` — true for a claim that would have
+#: replaced the stored value and waits for a second publisher to report the same. Additive.
+JSON_SCHEMA_TAG = "tracker/14"
 
 FORMATS = ("md", "csv", "json", "html")
 
@@ -544,9 +546,10 @@ def _claims_json(
                     # One building's or phase's figure, by its own sentence: it fills
                     # the campus column only when nothing describes the whole site.
                     "part": claim.part,
-                    # It replaced the value above it and waits for a second publisher to
-                    # say the same (`swapcheck`).
-                    "held": claim.held,
+                    # It would have replaced the stored value, and waits for a second
+                    # publisher to say the same (`swapcheck`). Not `held`: in the API that
+                    # word means the value the campus shows.
+                    "waiting": claim.held,
                     "unconfirmed_reason": said.reason(source, field),
                     # The sentence recorded for THIS field only. Never the source's
                     # excerpt: that fallback belongs to `prov`, where it is labelled

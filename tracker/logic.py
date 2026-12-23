@@ -1175,8 +1175,8 @@ def why_decided(
         )
     if decided_by == "second report":
         return (
-            "the other figure would replace this one and has a single publisher or weaker "
-            "backing so far; it waits until a second publisher reports it"
+            "the other figure is newer, but one publisher states it and such replacements are "
+            "wrong more often than right; it waits until a second publisher says the same"
         )
     if decided_by == "credibility":
         return f"{winner_type} (weight {winner_weight}) beats {loser_type} (weight {loser_weight})"

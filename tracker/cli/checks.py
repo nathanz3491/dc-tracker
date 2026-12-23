@@ -130,11 +130,13 @@ def swaps_cmd(
 
     Every value that replaced another since the snapshot is scored on what the row says
     of both figures: how many publishers, how recent, what the sentence is about
-    (`tracker/swapcheck.py`). The lowest-scoring part waits: the row keeps the value it
-    had, the new claim stays on its citation, and it counts again as soon as another
-    publisher says the same or nothing else is left. One in ten goes through anyway, so
-    that later verdicts can tell whether holding helps. Free: no model, no network. The
-    night runs it with `--apply` just before it lists what it changed.
+    (`tracker/swapcheck.py`). A low-scoring investment, planned capacity or online date
+    with one publisher behind it waits: the row keeps the value it had, the new claim
+    stays on its citation, and it counts again when a second publisher says the same,
+    when the two are settled by reading them, or when nothing else is left. One in ten
+    goes through anyway, so that later verdicts can tell whether holding helps. Free: no
+    model, no network. The night runs it with `--apply` just before it lists what it
+    changed.
     """
     from tracker import changes, spotcheck, swapcheck
     from tracker.cli._shared import _db_path

@@ -9,32 +9,37 @@ it the swap was close to a coin toss: 148 better, 118 worse.
 
 What separates the two is on the row: how many publishers stand behind each figure, which
 was published last, whether the new sentence is about a phase. A logistic regression on that
-scores 0.69 (0.63 to 0.75) on campuses it has not seen. The suspicion score, which was meant
-to say the same thing, never got past a coin toss on new nights: it was taught by 200 answers
-from sixty famous campuses and by what an agent had chosen to re-read. This one was taught by
-a random draw of the loop's own changes, with those sixty left out.
+scores 0.67 (0.60 to 0.73) on campuses it has not seen, reading each night as it stood. The
+suspicion score, which was meant to say the same thing, never got past a coin toss on new
+nights: it was taught by 200 answers from sixty famous campuses and by what an agent had
+chosen to re-read. This one was taught by a random draw of the loop's own changes, with those
+sixty left out.
 
 **What it does.** At the end of the night (`tracker checks swaps`, before the report lists
-what changed) every value that replaced another is scored. In the lowest-scoring part the new
-figure's claims are marked as held (`rulings`, `held`) and the merge passes over them while
-any other report of the field stands (`upsert.contenders`), so the row keeps the value it
-had. Nothing is ruled out: the claim stays on its citation, quoted and confirmed, and comes
-into its own when
+what changed) every value that replaced another is scored. A low-scoring investment, planned
+capacity or online date that a single publisher states (:data:`HOLDS`, :data:`ENOUGH`) is
+held: its claims are marked (`rulings`, `held`) and the merge passes over them while any
+other report of the field stands (`upsert.contenders`), so the row keeps the value it had.
+Nothing is ruled out: the claim stays on its citation, quoted and confirmed, and comes into
+its own when
 
-* another publisher reports the same figure, which scores it again with two behind it;
+* a second first-hand publisher reports the same figure: two are enough, whatever they score;
+* the two sentences are read against each other: a held figure is still an open dispute
+  (`conflicts.disputes`), so the model that settles those sees both;
 * the reports of the old value fall away: a held claim is a last resort, never an empty field;
-* its page is read again and says something else.
+* a verified answer comes to cover the field, or its page is read again and says otherwise.
 
-On the verdicts this holds 3 changes in 10 of those it can hold, which keeps 51 right values
-for every 28 improvements it delays.
+On the verdicts it holds 51 of the 80 changes it can, and in 37 of them the value it keeps is
+the right one. The other 14 were improvements, and most of those are lost rather than late:
+another publisher ever repeated 46 of 814 judged swaps. That is why the second way out matters.
 
 **One in ten it would hold goes through anyway**, picked by the change itself and written down
 with that probability (`EXPLORE`). Without them nobody could ever tell from later verdicts
 whether holding helps: the changes it lets by are not like the ones it stops.
 
-Left alone: fields a verified answer covers (`answer_apply` keeps those), fills and emptied
-fields (it cannot tell good from bad there, 0.57), and swaps where the old figure has no
-report left. Free: no model call and no network, only weights in `seed/swapcheck.json`
+Left alone: fields a verified answer covers or a change report has reopened, figures somebody
+ruled on during the night, fills and emptied fields (it cannot tell good from bad there,
+0.57), and swaps where the old figure has no report left. Free: no model call and no network, only weights in `seed/swapcheck.json`
 (`scripts/fit_swapcheck.py` fits them).
 """
 
@@ -51,6 +56,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tracker.models import Project, Source
@@ -69,6 +75,13 @@ FIELDS: Final = (
     "first_announced",
     "customer",
 )
+#: The fields a change can be held on. The other four are scored and logged only. On
+#: campuses it had not seen, holding a stage kept 4 right values and put off 8 better ones,
+#: many of them a refusal or a cancellation, and holding a first-announced date kept 1 and
+#: put off 3. There are nine verdicts on running megawatts and tenants, too few to tell.
+HOLDS: Final = frozenset({"investment_usd", "mw_planned", "expected_online"})
+#: First-hand publishers that let a figure in whatever it scores: the wait is for a second.
+ENOUGH: Final = 2
 _FIGURES: Final = frozenset({"investment_usd", "mw_planned", "mw_built"})
 _DATES: Final = frozenset({"expected_online", "first_announced"})
 
@@ -309,6 +322,57 @@ class SwapReport:
         return sum(1 for d in self.decisions if d.action == action)
 
 
+def _standing(source: Any, name: str) -> bool:
+    """Whether this citation's claim takes part in the merge: quoted, and not ruled out.
+
+    Only such a claim can be held. A ruling's record (whose, and when) sits in the same
+    place as a hold, and `expiry` decides by it what a misreading reaches and what a later
+    report reopens.
+    """
+    from tracker.conflicts import ruling_of
+
+    doubted = {f.strip() for f in (source.unconfirmed_fields or "").split(",")}
+    return name not in doubted and ruling_of(source, name) is None
+
+
+def _decided_tonight(project: Project, name: str, before: Any, night: dt.date) -> bool:
+    """Whether the old figure lost a claim to a ruling since the night began: somebody
+    weighed the two, and this does not reopen it."""
+    from tracker.conflicts import ruling_of
+
+    return any(
+        (ruling := ruling_of(s, name)) is not None and ruling.on is not None and ruling.on >= night
+        for s in project.sources
+        if same_value(name, _object(s.claims).get(name), before)
+    )
+
+
+def _forget_slip(session: Session, project: Project, before: Any, after: Any) -> None:
+    """Take back the delay the merge recorded when the date moved, now that it has not.
+
+    `upsert._record_slippage` writes it as the article lands, for the timeline, the delay
+    risk and the morning mail, which would report a slip to a date the row does not hold.
+    """
+    from tracker.models import Event
+
+    days = (dt.date.fromisoformat(after[:10]) - dt.date.fromisoformat(before[:10])).days
+    for event in session.scalars(
+        select(Event).where(
+            Event.project_id == project.id,
+            Event.event_type == "delayed",
+            Event.event_date == dt.date.fromisoformat(after[:10]),
+            Event.source_id.is_(None),
+            Event.description.startswith("expected_online moved from"),
+        )
+    ).all():
+        session.delete(event)
+        for risk in project.risks:
+            if risk.delay_days == days:
+                risk.delay_days = None
+    session.flush()
+    session.expire(project, ["events"])
+
+
 def _drawn(project_id: int, name: str, after: Any) -> bool:
     """Whether a change the check would hold goes through to keep it measurable.
 
@@ -317,6 +381,20 @@ def _drawn(project_id: int, name: str, after: Any) -> bool:
     """
     digest = hashlib.sha1(f"{project_id}|{name}|{after}".encode(), usedforsecurity=False)
     return int(digest.hexdigest()[:8], 16) % EXPLORE == 0
+
+
+def _end_answered(session: Session, answered: set[tuple[int, str]]) -> None:
+    """Drop the holds on fields a verified answer has come to cover: the answer decides."""
+    from tracker.upsert import recompute_from_sources
+
+    moved = set()
+    for source in session.scalars(select(Source).where(Source.rulings.like('%"held"%'))):
+        for name in list(_object(source.rulings)):
+            if (source.project_id, name) in answered and release(source, name):
+                moved.add(source.project_id)
+    session.flush()
+    for project_id in sorted(moved):
+        recompute_from_sources(session, session.get(Project, project_id))
 
 
 def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bool) -> SwapReport:
@@ -333,7 +411,10 @@ def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bo
     if weights is None:
         report.note = "no weights to score with (seed/swapcheck.json): nothing held"
         return report
-    answered = {(a.project_id, a.field) for a in answer_key.answers(session)}
+    # Reopened ones too: a report that the figure changed is what reopened them.
+    answered = {(a.project_id, a.field) for a in answer_key.answers(session, reopened=True)}
+    if apply:
+        _end_answered(session, answered)
     for project_id in sorted(was):
         project = session.get(Project, project_id)
         old = was[project_id]
@@ -352,10 +433,17 @@ def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bo
                 continue
             chance = score(facts, weights)
             action = "kept"
-            if chance < float(weights["cut"]):
+            if (
+                chance < float(weights["cut"])
+                and name in HOLDS
+                and facts["new_first"] < ENOUGH
+                and not _decided_tonight(project, name, before, night)
+            ):
                 action = "explored" if _drawn(project_id, name, after) else "held"
             behind = [
-                s for s in project.sources if same_value(name, _object(s.claims).get(name), after)
+                s
+                for s in project.sources
+                if _standing(s, name) and same_value(name, _object(s.claims).get(name), after)
             ]
             if action == "held" and apply:
                 for source in behind:
@@ -368,6 +456,8 @@ def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bo
                     session.flush()
                     recompute_from_sources(session, project)
                     action = "stuck"
+                elif name == "expected_online":
+                    _forget_slip(session, project, before, after)
                 claims = None  # the row was re-derived
             elif apply and action != "held" and sum(release(s, name) for s in behind):
                 session.flush()  # a second report has settled an older hold
@@ -400,7 +490,7 @@ def write_log(runs: Path, report: SwapReport, night: dt.date) -> None:
     runs.mkdir(parents=True, exist_ok=True)
     with (runs / LOG).open("a", encoding="utf-8", newline="\n") as out:
         for d in report.decisions:
-            low = d.chance < float(weights.get("cut", 0))
+            low = d.action in ("held", "explored")
             line = {
                 "night": night.isoformat(),
                 "project": d.project_id,

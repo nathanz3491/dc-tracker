@@ -978,7 +978,7 @@ def stale_claims(claims: list[_Claim]) -> set[int]:
     return out
 
 
-def contenders(claims: list[_Claim]) -> list[_Claim]:
+def contenders(claims: list[_Claim], *, waiting: bool = False) -> list[_Claim]:
     """The claims a merge actually chooses among, in the order given.
 
     Six filters, applied once here so that
@@ -1007,7 +1007,8 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
     6. **A held replacement waits.** A figure that replaced another, and that the swap
        check found likelier wrong than right, stands aside until a second publisher
        says it (`swapcheck`). Like the others it is passed over, never dropped: with
-       nothing else left it is the value.
+       nothing else left it is the value. `waiting` keeps it in, for a reader asking
+       what is still contested.
 
     Every policy needs them, not just PREFER_WEIGHT: MAX, MIN and the phase ladder
     scan every claim, so without the fourth a directory's larger `mw_built` or
@@ -1022,7 +1023,7 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
         live = [c for c in live if not c.tertiary]
     if any(not c.yields for c in live):
         live = [c for c in live if not c.yields]
-    if any(not c.held for c in live):
+    if not waiting and any(not c.held for c in live):
         live = [c for c in live if not c.held]
     return live
 
@@ -1626,7 +1627,7 @@ def _conflict_notes(by_field: dict[str, list[_Claim]]) -> tuple[list[str], list[
         # ruled out, the disagreement is settled and the note should stop announcing
         # it every recompute. A directory beside a first-hand report is a third:
         # the rule settled it, so there is nothing for a reader to weigh.
-        claims = contenders(claims)
+        claims = contenders(claims, waiting=True)
         if len(claims) < 2:
             continue
         best = claims[0]
@@ -2114,6 +2115,12 @@ def fold_source(into: Source, other: Source, *, given_by: str) -> tuple[list[str
     citation = _Citation.of_row(into)
     rivals, taken = citation.absorb(_Citation.of_row(other))
     citation.write(into)
+    # What was decided about a claim goes with it: whose ruling and when, or a hold.
+    theirs = _json_object(other.rulings)
+    if came := {name: theirs[name] for name in taken if name in theirs}:
+        into.rulings = json.dumps(
+            {**_json_object(into.rulings), **came}, sort_keys=True, ensure_ascii=False
+        )
     notes = [rival_note(name, kept, rival, given_by=given_by) for name, kept, rival in rivals]
     return notes, len(taken)
 

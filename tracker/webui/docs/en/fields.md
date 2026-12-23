@@ -2,7 +2,7 @@
 
 Every field a campus has, what it means, and how the tracker chooses its value when sources disagree. Column names are as they appear in [Projects](projects); the name in `code` is the field's internal name, used on a [project's page](project-page).
 
-Before a field's own rule applies, every field follows the same order: a ruled-out claim no longer counts, a quoted claim beats a 待确认 one (which never fills a campus's own field), a whole-campus figure beats one building's, and a first-hand source beats a directory. A new figure that would replace a stored one can also be asked to wait: when it has little behind it, the stored value stays until a second publisher reports the new one, and the claim list marks it *waiting for a second report*. See [Where a value came from](provenance).
+Before a field's own rule applies, every field follows the same order: a ruled-out claim no longer counts, a quoted claim beats a 待确认 one (which never fills a campus's own field), a whole-campus figure beats one building's, and a first-hand source beats a directory. A new investment, planned capacity or online date that would replace a stored one can also be asked to wait: when only one publisher states it, the stored value may stay until a second publisher reports the new one, and the claim list marks it *waiting for a second report*. See [Where a value came from](provenance).
 
 ## The twelve tracked fields
 

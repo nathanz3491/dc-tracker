@@ -1,8 +1,9 @@
 """The check on replaced values (`tracker/swapcheck.py`, `tracker checks swaps`).
 
 Each test is one promise: a replacement scored below the cut leaves the row with the value
-it had and the new claim on its citation; a second publisher, or the old report falling
-away, lets it in; a date told more finely and a tenant under another name are no
+it had and the new claim on its citation; a second publisher, a reading of the two or the old
+report falling away lets it in; a hold touches nobody else's ruling and leaves no delay or
+quality fault behind; a date told more finely and a tenant under another name are no
 replacement; a verified answer's field is nobody else's business; and without weights
 nothing is held.
 """
@@ -11,14 +12,18 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
+from typer.testing import CliRunner
 
-from tracker import facts, swapcheck
+from tracker import answer_apply, conflicts, expiry, export, facts, quality, swapcheck
+from tracker.cli import app
+from tracker.db import init_db, session_scope
 from tracker.ingest.records import IngestRecord, SourceRecord
-from tracker.models import AnswerKey, Project
-from tracker.upsert import claims_by_field, recompute_from_sources, upsert_record
+from tracker.models import AnswerKey, Event, IngestUrl, Project, Risk
+from tracker.upsert import claims_by_field, contenders, recompute_from_sources, upsert_record
 
 NIGHT = dt.date(2026, 12, 20)
 
@@ -66,6 +71,14 @@ def _began(project, **values):
     for name, value in values.items():
         setattr(was, name, value)
     return {project.id: was}
+
+
+def _by(project, host):
+    return next(s for s in project.sources if host in s.url)
+
+
+def _waiting(project):
+    return [s.url for s in project.sources if '"held"' in (s.rulings or "")]
 
 
 def _cite(session, project, host, field, value):
@@ -118,16 +131,217 @@ def test_a_dry_run_and_a_trusted_replacement_change_nothing(session, doubts, mon
     assert project.mw_planned == 45.0
 
 
-def test_a_second_publisher_ends_the_wait(session, doubts, monkeypatch):
+def test_a_second_publisher_ends_the_wait_whatever_the_figure_scores(session, doubts):
     project = _row(session, ("a.example", 300.0), ("b.example", 45.0))
     swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
     session.commit()
+    assert _waiting(project) == ["https://b.example/a"]
 
     _cite(session, project, "c.example", "mw_planned", 45.0)
-    assert project.mw_planned == 45.0, "it is scored again with two behind it"
-    monkeypatch.setattr(swapcheck, "model", lambda: _weights(3.0))
+    assert project.mw_planned == 45.0
+    report = swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
+    assert [d.action for d in report.decisions] == ["kept"]
+    assert project.mw_planned == 45.0 and _waiting(project) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "before", "after"),
+    [("phase", "permitting", "denied"), ("first_announced", "2026-02-01", "2025-03-01")],
+)
+def test_a_stage_and_an_announcement_date_are_scored_and_never_held(
+    session, doubts, field, before, after
+):
+    """On the verdicts holding either put off more improvements than it kept right values."""
+    project = _row(session, ("a.example", before), ("b.example", after), field=field)
+    report = swapcheck.check(session, _began(project, **{field: before}), NIGHT, apply=True)
+    assert [(d.field, d.action) for d in report.decisions] == [(field, "kept")]
+    assert _waiting(project) == []
+
+
+def _listing_then_report(session):
+    """The agent struck a directory's 45 MW; a first-hand report then says 45 as well."""
+    project = _row(session, ("a.example", 300.0), ("www.datacentermap.com", 45.0))
+    listing = _by(project, "datacentermap")
+    conflicts.supersede(listing, "mw_planned", by="agent", reason="misread")
+    listing.rulings = json.dumps({"mw_planned": {"on": "2026-11-05", "by": "agent"}})
+    recompute_from_sources(session, project)
+    session.commit()
+    _cite(session, project, "b.example", "mw_planned", 45.0)
+    assert project.mw_planned == 45.0
+    return project
+
+
+def test_a_hold_leaves_other_peoples_rulings_as_they_were(session, doubts):
+    """Written over as "swap check", the agent's ruling on a directory's line reached the
+    first-hand report the hold was waiting for, and struck it as a repeat of the misreading."""
+    project = _listing_then_report(session)
+    report = swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
+    assert report.count("held") == 1 and _waiting(project) == ["https://b.example/a"]
+    ruling = conflicts.ruling_of(_by(project, "datacentermap"), "mw_planned")
+    assert (ruling.by, str(ruling.on)) == ("agent", "2026-11-05")
+
+    _cite(session, project, "c.example", "mw_planned", 45.0)
+    assert expiry.expire(session, apply=True).echoes == []
+    assert conflicts.ruling_of(_by(project, "c.example"), "mw_planned") is None
+    assert project.mw_planned == 45.0
+
+
+def test_the_model_that_settles_disputes_still_reads_the_two(session, doubts):
+    project = _row(session, ("a.example", 300.0), ("b.example", 45.0))
     swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
-    assert not any("held" in (s.rulings or "") for s in project.sources), "and the hold is over"
+    assert project.mw_planned == 300.0
+    (dispute,) = conflicts.disputes(project)
+    assert (dispute.field, {o.value for o in dispute.options}) == ("mw_planned", {300.0, 45.0})
+    assert "45" in (project.notes or ""), "and the row's own notes still tell the disagreement"
+
+
+def test_a_figure_the_night_itself_settled_is_not_put_back(session, doubts):
+    """The model ruled out one citation of the old figure. A second, which it was not shown,
+    still says it, and holding the new one would have let that one win."""
+    project = _row(session, ("a.example", 300.0), ("d.example", 300.0), ("b.example", 45.0))
+    conflicts.supersede(_by(project, "a.example"), "mw_planned", by="model")
+    recompute_from_sources(session, project)
+    session.commit()
+    report = swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
+    assert [d.action for d in report.decisions] == ["kept"] and project.mw_planned == 45.0
+
+
+def test_a_held_date_takes_its_delay_back(session, doubts):
+    """The merge writes a slip as the article lands, for the timeline, the delay risk and the
+    morning mail; the row does not hold the date it slipped to."""
+    project = _row(session, ("a.example", "2027-06-01"), field="expected_online")
+    _by(project, "a.example").published_at = dt.datetime(2026, 6, 1)
+    session.add(Risk(project_id=project.id, category="transmission", severity="blocking", status="open",
+                     summary="no substation"))  # fmt: skip
+    session.add(IngestUrl(url="https://b.example/a", run_id="t", status="ok",
+                          published_at=dt.datetime(2026, 12, 19)))  # fmt: skip
+    session.commit()
+    _cite(session, project, "b.example", "expected_online", "2028-06-01")
+    slips = lambda: [e for e in session.query(Event) if e.event_type == "delayed"]  # noqa: E731
+    assert len(slips()) == 1 and project.risks[0].delay_days == 366
+
+    was = _began(project, expected_online=dt.date(2027, 6, 1))
+    assert swapcheck.check(session, was, NIGHT, apply=True).count("held") == 1
+    session.commit()
+    assert str(project.expected_online) == "2027-06-01"
+    assert slips() == [] and project.risks[0].delay_days is None
+
+
+def test_a_hold_survives_the_folding_of_two_rows(session, doubts):
+    """Both rows cite the page, and only the one folded away claims the figure, held."""
+    from tracker.merge import merge_projects
+
+    project = _row(session, ("a.example", 300.0), ("b.example", 45.0))
+    swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
+    session.commit()
+    other = upsert_record(
+        session,
+        IngestRecord(
+            project={"company": "Another", "name": "Campus Two", "city": "Reno", "state": "NV"},
+            sources=[
+                SourceRecord(
+                    url="https://b.example/a", source_type="trade_press", excerpt="e",
+                    claims={"phase": "construction"}, quotes={"phase": "under construction"},
+                    fetched_at=dt.datetime(2026, 12, 21),
+                )
+            ],
+        ),
+    )  # fmt: skip
+    session.commit()
+    merge_projects(session, other.project_id, [project.id])
+    session.commit()
+    keep = session.get(Project, other.project_id)
+    session.refresh(keep)
+    assert keep.mw_planned == 300.0 and _waiting(keep) == ["https://b.example/a"]
+
+
+def test_a_verified_answer_that_is_the_held_figure_ends_the_wait(session, doubts):
+    project = _row(
+        session, ("a.example", "2027-06-01"), ("b.example", "2028-06-01"), field="expected_online"
+    )
+    was = _began(project, expected_online=dt.date(2027, 6, 1))
+    swapcheck.check(session, was, NIGHT, apply=True)
+    # Published after the answer was recorded, so the answer's own step leaves it standing.
+    _by(project, "a.example").published_at = dt.datetime(2026, 12, 1)
+    session.add(AnswerKey(project_id=project.id, field="expected_online", value="2028-06-01",
+                          status="verified", method="test", source_url="https://b.example/a",
+                          quote="it is 2028-06-01", recorded_at=dt.datetime(2026, 11, 15)))  # fmt: skip
+    session.commit()
+    assert str(project.expected_online) == "2027-06-01"
+    swapcheck.check(session, _began(project), NIGHT, apply=True)
+    answer_apply.hold(session, apply_=True)
+    assert str(project.expected_online) == "2028-06-01" and _waiting(project) == []
+
+
+def test_a_held_newer_article_is_no_quality_fault(session, doubts):
+    """`no_inversions` finds a newer report passed over by the accident of crawl order, which
+    no command could clear for a figure that waits."""
+    project = _row(session, ("b.example", 45.0), ("a.example", 300.0))
+    for host, day in (("a.example", dt.date(2026, 11, 1)), ("b.example", dt.date(2026, 12, 19))):
+        when = dt.datetime.combine(day, dt.time())
+        _by(project, host).published_at = when
+        session.add(IngestUrl(url=f"https://{host}/a", run_id="t", status="ok", published_at=when))
+    session.commit()
+    assert [i.passed_over for i in quality.recency_inversions(session)] == [45.0]
+    recompute_from_sources(session, project)
+    swapcheck._mark(_by(project, "b.example"), "mw_planned", 45.0, 300.0, 0.2)
+    session.commit()
+    assert quality.recency_inversions(session) == []
+
+
+def test_the_page_and_the_file_say_which_claim_waits_and_why(session, doubts):
+    project = _row(session, ("a.example", 300.0), ("b.example", 45.0))
+    swapcheck.check(session, _began(project, mw_planned=300.0), NIGHT, apply=True)
+    session.commit()
+    told = export.claims_for(session, project.id)["mw_planned"]
+    assert [(c["value"], c["waiting"], c["is_winner"]) for c in told["claims"]] == [
+        (300.0, False, True),
+        (45.0, True, False),
+    ]
+    assert told["decided_by"] == "second report"
+    assert "until a second publisher says the same" in told["why"]
+
+
+def test_every_policy_passes_over_a_held_claim_and_a_dispute_does_not(session, doubts):
+    """The order alone is enough where the strongest claim wins. Running megawatts take the
+    largest of all that take part, so a held one has to be left out of the contest."""
+    project = _row(session, ("a.example", 300.0), ("b.example", 450.0))
+    swapcheck._mark(_by(project, "b.example"), "mw_planned", 450.0, 300.0, 0.2)
+    claims = claims_by_field(list(project.sources))["mw_planned"]
+    assert [c.value for c in contenders(claims)] == [300.0]
+    assert [c.value for c in contenders(claims, waiting=True)] == [300.0, 450.0]
+    assert [c.value for c in contenders(claims[1:])] == [450.0], "and the last one left counts"
+
+
+def test_the_command_saves_the_holds_and_logs_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(swapcheck, "model", lambda: _weights(-3.0))
+    monkeypatch.setattr(swapcheck, "_drawn", lambda *_: False)
+    path = tmp_path / "tracker.db"
+    snapshot = tmp_path / "tracker.backup-overnight-20261220-180123.db"
+    engine, _ = init_db(path)
+    with session_scope(engine) as s:
+        _row(s, ("a.example", 300.0))
+    engine.dispose()
+    with sqlite3.connect(path) as con:
+        con.execute("VACUUM INTO ?", (str(snapshot),))
+    engine, _ = init_db(path)
+    with session_scope(engine) as s:
+        _cite(s, s.query(Project).one(), "b.example", "mw_planned", 45.0)
+    engine.dispose()
+
+    args = ["--db", str(path), "checks", "swaps", "--against", str(snapshot)]
+    dry = CliRunner().invoke(app, args, env={"COLUMNS": "200"})
+    assert dry.exit_code == 0 and "1 would be held" in dry.output, dry.output
+    assert not (tmp_path / "runs").exists()
+
+    done = CliRunner().invoke(app, [*args, "--apply"], env={"COLUMNS": "200"})
+    assert done.exit_code == 0 and "1 held for a second report" in done.output, done.output
+    line = json.loads((tmp_path / "runs" / swapcheck.LOG).read_text(encoding="utf-8"))
+    assert (line["night"], line["action"], line["let_through"]) == ("2026-12-20", "held", 0.1)
+    engine, _ = init_db(path)
+    with session_scope(engine, commit=False) as s:
+        assert s.query(Project).one().mw_planned == 300.0
+    engine.dispose()
 
 
 def test_a_held_claim_is_a_last_resort_and_never_an_empty_field(session, doubts):
@@ -172,6 +386,9 @@ def test_what_it_leaves_alone(session, doubts):
                           status="verified", method="test"))  # fmt: skip
     session.commit()
     assert check(mw_planned=300.0).passed_over == 1, "a verified answer covers the field"
+    session.query(AnswerKey).one().reopened_on = dt.date(2026, 12, 1)
+    session.commit()
+    assert check(mw_planned=300.0).passed_over == 1, "or did, until a report of a change"
     assert project.mw_planned == 45.0
 
 

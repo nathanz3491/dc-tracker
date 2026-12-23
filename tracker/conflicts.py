@@ -264,7 +264,7 @@ def disputes(project: Project) -> list[Dispute]:
             continue
         if FIELD_POLICY.get(name) is Policy.FILL_ONLY:
             continue
-        backed = [c for c in contenders(claims) if c.confirmed]
+        backed = [c for c in contenders(claims, waiting=True) if c.confirmed]
         if len(backed) < 2:
             continue
 

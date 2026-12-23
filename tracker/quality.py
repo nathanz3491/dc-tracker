@@ -326,6 +326,8 @@ def recency_inversions(
             if not won_at:
                 continue
             for other in claims[1:]:
+                if other.held:
+                    break  # waiting for a second report: the swap check's doing, not crawl order's
                 if (other.confirmed, other.part, other.tertiary, other.weight) != (
                     winner.confirmed,
                     winner.part,
