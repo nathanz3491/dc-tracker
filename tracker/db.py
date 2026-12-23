@@ -245,6 +245,35 @@ def make_engine(db_path: Path | str, *, readonly: bool = False, echo: bool = Fal
     return engine
 
 
+def memory_copy(db_path: Path | str) -> Engine:
+    """Engine on a private copy of a database, in memory: change anything, keep nothing.
+
+    Taken with SQLite's own backup, which reads committed pages the WAL still holds and
+    neither blocks a writer nor waits for one. For asking "what would the rows say if…"
+    of a live file (`tracker.unaided`). The production database is about 300 MB, so this
+    is for one question at a time, not one per row.
+    """
+    import sqlite3
+
+    from sqlalchemy.pool import StaticPool
+
+    resolved = Path(db_path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"database not found: {resolved}")
+    memory = sqlite3.connect(":memory:", check_same_thread=False)
+    live = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True)
+    try:
+        live.backup(memory)
+    finally:
+        live.close()
+    engine = create_engine(
+        "sqlite+pysqlite://", creator=lambda: memory, poolclass=StaticPool, future=True
+    )
+    event.listen(engine, "connect", _apply_pragmas)
+    event.listen(engine, "connect", _read_company_aliases)
+    return engine
+
+
 def _read_company_aliases(dbapi_conn, _record) -> None:
     """Let `company_key` read the aliases a person recorded in this database.
 

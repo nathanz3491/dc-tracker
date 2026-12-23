@@ -1152,7 +1152,7 @@ def _notes_text(runs: Path, night: str) -> str:
 
 
 def _counts_text(db: Path, steps: Sequence[record_mod.StepRecord], now: dt.datetime) -> str:
-    from tracker import answer_key
+    from tracker import answer_key, unaided
     from tracker.db import open_db, session_scope
 
     lines = []
@@ -1167,10 +1167,13 @@ def _counts_text(db: Path, steps: Sequence[record_mod.StepRecord], now: dt.datet
     try:
         with session_scope(engine, commit=False) as session:
             total = answer_key.score(session).total
+            own = unaided.score(session, db).total
     finally:
         engine.dispose()
     lines.append(
-        f"answer key now: {total.outcomes['right']} of {total.judged} verified answers right"
+        f"answer key now: {total.outcomes['right']} of {total.judged} verified answers right on "
+        f"the rows, which the key itself corrects every night; {own.outcomes['right']} of "
+        f"{own.judged} on the loop's own readings, its corrections taken back"
     )
     return "\n".join(lines)
 

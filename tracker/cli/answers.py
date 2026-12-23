@@ -40,6 +40,14 @@ def answers_cmd(
             "same answers and list every answer whose outcome moved.",
         ),
     ] = None,
+    own: Annotated[
+        bool,
+        typer.Option(
+            "--own",
+            help="Also score the loop's own readings: the same answers with everything the "
+            "answer key corrected taken back.",
+        ),
+    ] = False,
 ) -> None:
     """How the database scores against the verified answers. Reads only.
 
@@ -50,6 +58,10 @@ def answers_cmd(
     answers score a snapshot too, and every answer a change moved is listed: the way
     to weigh a rule before it ships. How an answer earns "verified" is in
     docs/data-quality.md, "The answer key".
+
+    The nightly run puts verified values back on their rows, so this score mostly says
+    how well that holds. `--own` says how well the loop reads: it scores the rows as they
+    would be had the key corrected nothing, on a copy in memory.
     """
     if ctx.invoked_subcommand is not None:
         return
@@ -66,17 +78,25 @@ def answers_cmd(
             rows = answer_key.snapshot_rows(against)
             before = answer_key.score(session, statuses=statuses, rows=rows)
             moved = answer_key.compare(session, rows, statuses=statuses)
+        by_itself = None
+        if own:
+            from tracker import unaided
+
+            by_itself = unaided.score(session, _db_path())
     if json_mode():
         emit(
             {
                 "statuses": list(statuses),
                 "now": _as_json(now),
                 "before": _as_json(before) if before is not None else None,
+                "own": _as_json(by_itself) if by_itself is not None else None,
                 "moved": [vars(m) for m in moved] if moved is not None else None,
             }
         )
         return
     _print_score(now, title="now" if before is not None else "score", drafts=drafts)
+    if by_itself is not None:
+        _print_score(by_itself, title="the loop's own readings", drafts=False)
     if before is not None:
         _print_score(before, title=f"before ({against.name})", drafts=drafts)
         better = sum(1 for m in moved if m.now == "right")
