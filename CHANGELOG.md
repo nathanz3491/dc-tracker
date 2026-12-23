@@ -384,6 +384,14 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **The console's Projects table loads again.** Since v8.0.1 (live 2026-12-18 15:03) a
+  field searched for twice shows "not stated", or the figure the search agent found and
+  may not set. That second answer was given for every field, not only investment, and
+  wrote the find as money: a found date is text, so one such row stopped the whole table
+  (`TypeError`, on every rebuild; 8 of 1,885 rows on 12-23, the first on the opening
+  page), and a found capacity read "$0M". Only investment is withheld from the agent, so
+  only investment can have a find nobody set; every other field now reads "not stated".
+  (`tracker/webui/dataset.py` — `_not_stated`)
 - **The morning analyst can now see what each step of a night cost.** Its look-up
   commands run on a copy of the database in a folder of their own, and the two that
   report step costs (`director steps`, `director prices`) read the night's records from

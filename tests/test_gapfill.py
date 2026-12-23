@@ -534,3 +534,35 @@ def test_a_searched_out_investment_reads_not_stated_or_a_figure_seen(session, th
     seen = _nulls(thin)["investment_usd"]
     assert seen["status"] == "unconfirmed_find"
     assert "$25.0B" in seen["reason"]
+
+
+@pytest.mark.parametrize(
+    ("field", "claimed"), [("expected_online", "2027-01-01"), ("mw_planned", 250.0)]
+)
+def test_a_searched_out_date_or_capacity_reads_not_stated_whatever_the_agent_claimed(
+    session, thin, field, claimed
+):
+    """The agent sets these itself, so a claim of its that set nothing was ruled out.
+
+    One such date, formatted as money, kept the console's Projects table from loading
+    at all from 2026-12-18; one such capacity read "$0M".
+    """
+    from tracker import attempts
+    from tracker.models import Source
+    from tracker.webui.dataset import _nulls
+
+    setattr(thin, field, None)
+    attempts.record(thin, [field])
+    attempts.record(thin, [field])
+    thin.sources.append(
+        Source(
+            url="https://example.test/agent-find",
+            source_type="trade_press",
+            claims=json.dumps({field: claimed}),
+            fields=field,
+            extractor="gapfill-agent-v1",
+        )
+    )
+    held = _nulls(thin)[field]
+    assert held["status"] == "not_stated"
+    assert "$" not in held["reason"]

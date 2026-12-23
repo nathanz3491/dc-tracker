@@ -32,7 +32,7 @@ from tracker.gaps import worst as worst_gaps
 from tracker.models import IngestUrl
 from tracker.supply import delay_risk, still_to_come
 from tracker.tracks import RISK_TRACK, TRACK_LABELS, TRACK_MILESTONES, TRACKS
-from tracker.upsert import blocker_rationale
+from tracker.upsert import WITHHELD, blocker_rationale
 from tracker.vocab import (
     EVENT_TYPES,
     PHASES,
@@ -96,16 +96,24 @@ def _nulls(project) -> dict[str, dict[str, Any]]:
 def _not_stated(project, field: str) -> dict[str, Any]:
     """A field searched for twice and set by nothing: "not stated", or a figure seen.
 
-    The search agent may look for investment and never set it
-    (`gapfill.AGENT_WITHHELD`), so a searched-out investment is either one nobody
-    published or one only the agent found. The two read differently: the second is
-    a lead for a person, not an absence.
+    The search agent may look for investment and never set it (`upsert.WITHHELD`), so
+    a searched-out investment is either one nobody published or one only the agent
+    found. The two read differently: the second is a lead for a person, not an
+    absence.
+
+    **Only a withheld field has such a find.** Everywhere else the agent's claim took
+    part in the merge, so one that set nothing was ruled out or refused, and offering
+    it as a lead would put back what a decision removed. Reading every field this way
+    also stopped the whole Projects table from 2026-12-18: a searched-out online date
+    is text, and formatting it as money raised on the first page's tenth row.
     """
+    writers = tuple(prefix for prefix, fields in WITHHELD.items() if field in fields)
     seen = sorted(
         {
             claims[field]
             for source in project.sources
-            if (source.extractor or "").startswith("gapfill-agent")
+            if writers
+            and (source.extractor or "").startswith(writers)
             and (claims := _claims_of(source)).get(field) is not None
         }
     )
