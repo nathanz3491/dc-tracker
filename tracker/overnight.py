@@ -1044,6 +1044,9 @@ class Night:
     #: What the rule reader and the matching did since the night began (naive UTC), for
     #: the morning report (`record.rules_tonight`), or None to leave the line out.
     rules_read: Callable[[dt.datetime], record_mod.RulesTonight] | None = None
+    #: What the console cannot show its readers, one line each (`webui/faults.py`), for
+    #: the morning's summary: a page that stays broken is said again every morning.
+    unshown: Callable[[], list[str]] = list
     #: Each kind's measured price over recent nights (`record.prices`): what the money
     #: kept for upkeep is reckoned at. Empty: nothing is kept back.
     prices: dict[str, record_mod.Price] = field(default_factory=dict)
@@ -2016,6 +2019,9 @@ class Night:
                 f"({last.acton - first.acton:+d}); rows below T2: {first.below} -> {last.below} "
                 f"({last.below - first.below:+d})"
             )
+        # An error here must not cost the summary the lines after it.
+        with contextlib.suppress(Exception):
+            out += [f"    THE CONSOLE: {line}" for line in self.unshown()]
         out += [f"    kept for upkeep: {line}" for line in self.kept]
         out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
         changes = self.changes()
@@ -2320,6 +2326,7 @@ def build(o: Options, stream: BinaryIO) -> Night:
         ),
         director_spent=lambda: director_spend(ledger),
         rules_read=lambda since: record_mod.rules_tonight(db, since),
+        unshown=lambda: console_faults(db),
         prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
         draw=groups_mod.load(ledger.parent, started.date()),
         night_id=f"{started:%Y%m%d-%H%M%S}",
@@ -2468,6 +2475,18 @@ def known_conditions(settings: Any) -> list[str]:
     except Exception:
         pass
     return out
+
+
+def console_faults(db: Path) -> list[str]:
+    """What the console beside `db` could not show when it last tried, one line each.
+
+    Read from `status.db`, which the console writes. It rebuilds its pages once the data
+    has been still for a minute, so what tonight's last writes broke is not here yet: it
+    is in the console's email about 20 minutes later, and here tomorrow.
+    """
+    from tracker.webui import faults, statussite
+
+    return [faults.line(f) for f in faults.Faults(statussite.Store(db.parent / "status.db")).open()]
 
 
 def night_findings(db: Path, now: dt.datetime) -> int:

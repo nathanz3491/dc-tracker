@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tracker import __version__
@@ -41,6 +42,7 @@ from tracker.vocab import (
     SOURCE_TYPES,
     TRACKED_FIELDS,
 )
+from tracker.webui import faults
 
 log = logging.getLogger(__name__)
 
@@ -601,6 +603,43 @@ def _name_buyers(payload: dict[str, Any], named: list[Any], names: Any) -> None:
         payload["customer_slug"] = None
 
 
+def _without_evidence(project: Any, *, claims: bool) -> dict[str, Any]:
+    """`export.to_json_object`'s shape from the campus's own columns, nothing derived.
+
+    What a campus is shown as when that object cannot be built at all. Every value it
+    holds reads 待确认: who vouches for a value is the thing that could not be read, and
+    a figure must never look quoted because its evidence failed to load.
+    """
+    columns = (
+        "id", "name", "company", "customer", "city", "county", "state", "country", "lat",
+        "lon", "mw_planned", "mw_built", "mw_planned_basis", "mw_built_basis",
+        "h200_equivalent", "investment_usd", "phase", "blocker", "notes", "confidence",
+        "dedup_key",
+    )  # fmt: skip
+    dates = ("first_announced", "expected_online", "created_at", "updated_at", "last_verified_at")
+    held = [f for f in TRACKED_FIELDS if getattr(project, f, None) is not None]
+    unread = {
+        "tier": "unconfirmed",
+        "quote": None,
+        "quote_is_exact": False,
+        "source_url": None,
+        "source_index": None,
+        "via": "the evidence behind it could not be read",
+    }
+    return {
+        **{name: getattr(project, name) for name in columns},
+        **{name: iso(getattr(project, name)) for name in dates},
+        "basis": dict.fromkeys(held, "unconfirmed"),
+        "prov": {field: dict(unread) for field in held},
+        **({"claims_by_field": {}} if claims else {}),
+        "standing": {"tracks": [], "binding_blocker": None, "watch_for": None, "timeline": []},
+        "company_key": None,
+        "suspected_delay": None,
+        "accounting": None,
+        **{name: [] for name in ("sources", "events", "risks", "blocks", "parties", "sections")},
+    }
+
+
 def project_payload(project: Any, *, claims: bool = False, names: Any = None) -> dict[str, Any]:
     """One project as the console reads it: the export shape, plus what the page adds.
 
@@ -609,6 +648,12 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     page, and both have to agree about what a project *is* — two copies of this
     decoration would drift, and the page would then show a different `filled`
     count or a different obstacle rationale than the row the reader clicked.
+
+    **Each part is built on its own** (`faults.part`), so one that fails costs this
+    campus that part and not the table: from 2026-12-18 to 12-23 one campus's note
+    could not be worded and the Projects page failed for everybody. `short` then lists
+    what the campus is shown without, and is absent otherwise. Each part's keys are set
+    first to what they read as when it is missing, since the page draws every one.
 
     `claims` is the one thing they legitimately differ on. `claims_by_field` is
     48% of the list payload — 9.2 MB of 19 MB across 300 projects — for a table
@@ -619,10 +664,22 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     passes in rather than have every row count the fleet's spellings again.
     """
     names = _names(project, names)
-    payload = to_json_object(project, claims=claims)
-    payload["iso"] = _iso_of(project)
-    payload["nulls"] = _nulls(project)
-    payload["unconfirmed_because"] = _unconfirmed_because(project)
+    try:
+        payload = to_json_object(project, claims=claims)
+    except SQLAlchemyError:
+        raise
+    except Exception as exc:
+        payload = _without_evidence(project, claims=claims)
+        faults.lost(project, payload, "evidence and history", exc)
+    payload["iso"] = None
+    with faults.part(project, payload, "the grid operator"):
+        payload["iso"] = _iso_of(project)
+    payload["nulls"] = {}
+    with faults.part(project, payload, "the reasons for empty fields"):
+        payload["nulls"] = _nulls(project)
+    payload["unconfirmed_because"] = {}
+    with faults.part(project, payload, "the reasons for unconfirmed values"):
+        payload["unconfirmed_because"] = _unconfirmed_because(project)
     payload["filled"] = sum(1 for f in TRACKED_FIELDS if getattr(project, f, None) is not None)
     # Whether the accelerator count is a source's own figure rather than a
     # restatement of capacity. Asked of the citations, which are where the answer
@@ -631,72 +688,91 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     # Python's `round` takes it to even — so a 16.25 MW campus was labelled "stated
     # by a source" on the strength of a rounding difference. One question, one
     # answer, asked where the evidence is.
-    payload["h200_cited"] = "h200_equivalent" in cited_fields(getattr(project, "sources", ()) or ())
+    payload["h200_cited"] = False
+    with faults.part(project, payload, "the origin of the accelerator count"):
+        payload["h200_cited"] = "h200_equivalent" in cited_fields(
+            getattr(project, "sources", ()) or ()
+        )
     # Why this obstacle and not the other twenty-six. Computed by the module
     # that picked it, so the explanation cannot name a different risk than the
     # column holds.
-    payload["blocker_rationale"] = blocker_rationale(project)
-    # Where the company names link: `/companies/<slug>` (`tracker.company`). From
-    # the same key a watchlist entry matches on, so the link and a watch on that
-    # name lead to the same campuses.
-    payload["company_slug"] = company_slug(company_key(project.company))
-    payload["customer_slug"] = (
-        company_slug(customer_key(project.customer)) if customer_key(project.customer) else None
-    )
-    # What the page prints for them: one name per company, however this row's
-    # source spelled it. `company` and `customer` stay the source's own words —
-    # the project page shows them beside the name when they differ.
-    payload["company_name"] = names.company(project.company)
-    payload["customer_name"] = names.customer(project.customer)
-    payload["customer_former"] = _former_customer(project, names)
-    # Every party under its company's one name too: "DPR" and "DPR Construction" on
-    # one campus are one party (`parties._folded`), and it reads as the company the
-    # rest of the console names. The source's spelling rides along for the popover.
-    for party in payload.get("parties") or ():
-        shown = names.of_key(party.get("key"), party.get("name"))
-        if shown and shown != party.get("name"):
-            party["spelling"], party["name"] = party.get("name"), shown
-    # The page's summary (client review, 2026-10-21): how likely the campus is to
-    # miss its date, and every buyer the site names. Both are the readings the
-    # company page and Capex already make — `supply.delay_risk` and
-    # `parties.named_buyers` — so the project page cannot call a campus low risk
-    # while its company's supply table calls it high, or name one buyer where
-    # Capex declined to choose between three.
-    today = delays_mod.as_of()
-    late = delays_mod.suspected_delay(project, today=today)
-    payload["delay_risk"] = delay_risk(project, today=today, suspected=late).as_json()
-    payload["still_to_come"] = still_to_come(project, today=today, suspected=late)
-    # The online date as its source stated it ("Q3 2026"), which the page cannot
-    # rebuild from a stored first-of-the-period day without guessing the period.
-    payload["expected_online_stated"] = (
-        delays_mod.stated(project.expected_online, project.expected_online_precision)
-        if project.expected_online is not None
-        else None
-    )
-    named = parties_mod.named_buyers(project.parties)
-    payload["buyers"] = [
-        {"name": names.customer(party.name), "slug": company_slug(customer_key(party.name))}
-        for party in named
-    ]
-    _name_buyers(payload, named, names)
+    payload["blocker_rationale"] = None
+    with faults.part(project, payload, "the choice of main obstacle"):
+        payload["blocker_rationale"] = blocker_rationale(project)
+    payload["company_slug"] = payload["customer_slug"] = None
+    payload["company_name"], payload["customer_name"] = project.company, project.customer
+    payload["customer_former"] = None
+    with faults.part(project, payload, "the names companies go by"):
+        # Where the company names link: `/companies/<slug>` (`tracker.company`). From
+        # the same key a watchlist entry matches on, so the link and a watch on that
+        # name lead to the same campuses.
+        payload["company_slug"] = company_slug(company_key(project.company))
+        payload["customer_slug"] = (
+            company_slug(customer_key(project.customer)) if customer_key(project.customer) else None
+        )
+        # What the page prints for them: one name per company, however this row's
+        # source spelled it. `company` and `customer` stay the source's own words —
+        # the project page shows them beside the name when they differ.
+        payload["company_name"] = names.company(project.company)
+        payload["customer_name"] = names.customer(project.customer)
+        payload["customer_former"] = _former_customer(project, names)
+        # Every party under its company's one name too: "DPR" and "DPR Construction" on
+        # one campus are one party (`parties._folded`), and it reads as the company the
+        # rest of the console names. The source's spelling rides along for the popover.
+        for party in payload.get("parties") or ():
+            shown = names.of_key(party.get("key"), party.get("name"))
+            if shown and shown != party.get("name"):
+                party["spelling"], party["name"] = party.get("name"), shown
+    payload["delay_risk"] = {"level": "unknown", "reasons": ["This could not be worked out."]}
+    payload["still_to_come"] = payload["expected_online_stated"] = None
+    with faults.part(project, payload, "the delay reading"):
+        # The page's summary (client review, 2026-10-21): how likely the campus is to
+        # miss its date, and every buyer the site names. Both are the readings the
+        # company page and Capex already make — `supply.delay_risk` and
+        # `parties.named_buyers` — so the project page cannot call a campus low risk
+        # while its company's supply table calls it high, or name one buyer where
+        # Capex declined to choose between three.
+        today = delays_mod.as_of()
+        late = delays_mod.suspected_delay(project, today=today)
+        payload["delay_risk"] = delay_risk(project, today=today, suspected=late).as_json()
+        payload["still_to_come"] = still_to_come(project, today=today, suspected=late)
+        # The online date as its source stated it ("Q3 2026"), which the page cannot
+        # rebuild from a stored first-of-the-period day without guessing the period.
+        payload["expected_online_stated"] = (
+            delays_mod.stated(project.expected_online, project.expected_online_precision)
+            if project.expected_online is not None
+            else None
+        )
+    payload["buyers"], payload["customer_shared"] = [], False
+    with faults.part(project, payload, "the buyers"):
+        named = parties_mod.named_buyers(project.parties)
+        payload["buyers"] = [
+            {"name": names.customer(party.name), "slug": company_slug(customer_key(party.name))}
+            for party in named
+        ]
+        _name_buyers(payload, named, names)
     # The relationships this campus does not yet close (勾稽关系, `tracker/invariants.py`),
     # read from the campus alone: tranches that describe it twice, a phase naming no
     # facility, dates out of order. Held ones are refused on write and never appear.
     from tracker import invariants as invariants_mod
 
-    payload["relations"] = [
-        {
-            "key": invariant.key,
-            "statement": invariant.statement,
-            "zh": invariant.zh,
-            "detail": violation.detail,
-            "mw": round(violation.mw, 1),
-        }
-        for invariant, violation in invariants_mod.campus_breaks(
-            project, kind=invariants_mod.REPORTED
-        )
-    ]
-    _split_serving(payload)
+    payload["relations"] = []
+    with faults.part(project, payload, "the check of how figures relate"):
+        payload["relations"] = [
+            {
+                "key": invariant.key,
+                "statement": invariant.statement,
+                "zh": invariant.zh,
+                "detail": violation.detail,
+                "mw": round(violation.mw, 1),
+            }
+            for invariant, violation in invariants_mod.campus_breaks(
+                project, kind=invariants_mod.REPORTED
+            )
+        ]
+    payload["serving"] = []
+    with faults.part(project, payload, "power plants set apart from tranches"):
+        _split_serving(payload)
     return payload
 
 
@@ -932,25 +1008,34 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
         row["updated_at"] = iso(project.updated_at)
         row["risks"] = risks.get(project.id, [])
         row["delays"] = delays.get(project.id, [])
-        found = late.get(project.id)
-        row["suspected_delay"] = found.as_json() if found is not None else None
         row["n_sources"] = counts.get(project.id, 0)
-        # Who the company is, not how this row's source spelled it: the name every
-        # page prints, and the key (as its slug) the watch picker groups on. The
-        # picker grouped the stored strings and offered NTT eight times.
-        tenant = customer_key(project.customer)
-        row["company_name"] = names.company(project.company)
-        row["company_slug"] = company_slug(company_key(project.company))
-        row["customer_name"] = names.customer(project.customer)
-        row["customer_slug"] = company_slug(tenant) if tenant else None
-        row["customer_former"] = (
-            _former_customer(
-                SimpleNamespace(customer=project.customer, parties=gone[project.id]), names
+        # Built on their own, as in `project_payload`: every view opens with this list,
+        # so one campus it cannot word would otherwise close the whole console.
+        row["suspected_delay"] = None
+        with faults.part(project, row, "the delay reading"):
+            found = late.get(project.id)
+            row["suspected_delay"] = found.as_json() if found is not None else None
+        row["company_name"], row["customer_name"] = project.company, project.customer
+        row["company_slug"] = row["customer_slug"] = row["customer_former"] = None
+        with faults.part(project, row, "the names companies go by"):
+            # Who the company is, not how this row's source spelled it: the name every
+            # page prints, and the key (as its slug) the watch picker groups on. The
+            # picker grouped the stored strings and offered NTT eight times.
+            tenant = customer_key(project.customer)
+            row["company_name"] = names.company(project.company)
+            row["company_slug"] = company_slug(company_key(project.company))
+            row["customer_name"] = names.customer(project.customer)
+            row["customer_slug"] = company_slug(tenant) if tenant else None
+            row["customer_former"] = (
+                _former_customer(
+                    SimpleNamespace(customer=project.customer, parties=gone[project.id]), names
+                )
+                if project.id in gone
+                else None
             )
-            if project.id in gone
-            else None
-        )
-        _name_buyers(row, parties_mod.named_buyers(customers.get(project.id, [])), names)
+        row["customer_shared"] = False
+        with faults.part(project, row, "the buyers"):
+            _name_buyers(row, parties_mod.named_buyers(customers.get(project.id, [])), names)
         rows.append(row)
     return rows
 

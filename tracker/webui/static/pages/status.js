@@ -53,8 +53,10 @@
         silent: "The page is being served, but no check has reported since. What it shows may be out of date.",
         night_interrupted: "It stopped before finishing. Whatever it had settled is kept; the next night runs in full.",
         outage: "Failed every check in this stretch.",
+        page: "The server could not build it from the data, so every reader who opened it got an error.",
       },
       down: (names) => `${names} down`,
+      unshown: (page) => (page ? `The console could not show its ${page} page` : "The console could not be shown"),
       ongoing: "ongoing", and: " and ",
       howTitle: "How this page knows",
       how1: "Every few minutes the server asks each public address for a page, over the internet, the way a reader would. A page that answers is up; one that fails twice running is down.",
@@ -104,8 +106,10 @@
         silent: "页面仍在提供，但此后没有检查结果，显示的内容可能已过时。",
         night_interrupted: "在完成前停止。已处理的部分会保留，下一晚会完整运行。",
         outage: "这段时间每次检查都失败。",
+        page: "服务器无法用数据生成这个页面，每位打开它的读者都会看到错误。",
       },
       down: (names) => `${names}中断`,
+      unshown: (page) => (page ? `控制台无法显示 ${page} 页面` : "控制台无法显示"),
       ongoing: "仍在持续", and: "和",
       howTitle: "这个页面如何得知",
       how1: "服务器每隔几分钟就像读者一样，通过互联网访问每个公开地址。能打开就是正常；连续两次失败就算中断。",
@@ -230,6 +234,9 @@
       } else if (i.kind === "outage") {
         title = t("down")(names(i.services));
         body = t("bodies").outage;
+      } else if (i.kind === "page") {
+        title = t("unshown")(i.page);
+        body = t("bodies").page;
       } else {
         title = t("kinds")[i.kind] || i.kind;
         const b = t("bodies")[i.kind];

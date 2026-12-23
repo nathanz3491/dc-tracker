@@ -364,26 +364,33 @@ def page(
     time, so the console keeps one such map per database version
     (`Handler._projects`) and a page anyone has scrolled past comes back at once.
     """
-    from tracker.company import display_names
-    from tracker.export import fetch_projects
-    from tracker.webui.dataset import table_row
-
     matching = ids(session, filters)
     wanted = matching[offset : offset + limit]
     if not wanted:
         return len(matching), []
 
-    cache = built if built is not None else {}
-    missing = [pid for pid in wanted if pid not in cache]
-    if missing:
-        # Counted once for the page rather than once per row.
-        names = display_names(session)
-        for project in fetch_projects(session, only=missing):
-            cache[project.id] = table_row(project, names=names)
+    cache = rows(session, wanted, built if built is not None else {})
     # In the order the page asked for, not the order the database returned them
     # in: `fetch_projects` orders by content for the export's sake, and a page
     # sorted by investment must arrive sorted by investment.
     return len(matching), [cache[pid] for pid in wanted if pid in cache]
+
+
+def rows(
+    session: Session, wanted: list[int], built: dict[int, dict[str, Any]]
+) -> dict[int, dict[str, Any]]:
+    """`built`, with the rows of `wanted` it lacked made and added."""
+    from tracker.company import display_names
+    from tracker.export import fetch_projects
+    from tracker.webui.dataset import table_row
+
+    missing = [pid for pid in wanted if pid not in built]
+    if missing:
+        # Counted once for the page rather than once per row.
+        names = display_names(session)
+        for project in fetch_projects(session, only=missing):
+            built[project.id] = table_row(project, names=names)
+    return built
 
 
 # --- "Quoted only" ----------------------------------------------------------

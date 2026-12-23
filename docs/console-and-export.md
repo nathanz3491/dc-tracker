@@ -100,6 +100,17 @@ server cannot express in SQL, because a value's tier is derived from its sources
 rather than stored; it is computed once and memoised against a fingerprint of the
 data. See `tracker/webui/query.py`.
 
+**One campus that cannot be shown does not take the page with it.** From 2026-12-18 to
+12-23 the Projects page failed for every reader: one of 1,885 campuses held a date where
+a note expected money, and the table was built whole or not at all. Each part of a row
+is now built on its own (`webui/faults.py`, `part`; `dataset.project_payload`). A part
+that fails is left out of that row alone, a **!** beside the campus's number says what
+it is shown without, and the server's log names the campus and the error. A campus whose
+evidence cannot be read at all is shown from its own columns with every value marked
+待确认, because who vouches for a value is exactly what could not be read. The light
+index, which every view loads first, is built the same way. What became of such a fault
+is under [a page that cannot be shown](#a-page-that-cannot-be-shown).
+
 **Suspected delays** are the other answer the table cannot read off a column.
 Whether a campus is late depends on its tranches, its running capacity and its
 milestones as well as its date (`tracker/delays.py`, the function `logic check`
@@ -635,6 +646,36 @@ reading a copy of the database, does not watch. See the email section of
 [analysis.md](analysis.md#sending-it-tracker-notify) for what it covers and what it
 leaves to Cloudflare's tunnel alert.
 
+## A page that cannot be shown
+
+Nothing used to say when a console page was broken. The console rebuilds its shared
+pages in the background after every change to the data (`webui/warm.py`), so it met the
+error behind the Projects page's five days down within minutes, at every change, and
+wrote it to a log nobody reads. What it cannot build is now kept in `status.db`
+(`page_fault`, beside the status page's checks) and said where a person looks:
+
+- **by email, once for each fault**, to the same people as the morning email's alerts,
+  within about 20 minutes (`mailwatch.Watchdog`, which looks every 15). A hundred failed
+  rebuilds are one email. A page that is mended and breaks again within a day has the
+  same fault, since the nightly loop moves the data under it all evening. An email that
+  cannot go is tried again an hour later;
+- **on the Admin page**, for as long as it lasts, with the error;
+- **on the status page**, when a whole page fails for everybody: which page and since
+  when, never the error;
+- **in the night's report**, under *the night in brief*, every morning until it is
+  mended.
+
+Three things count as a fault. A *shared page* the background rebuild fails to make
+twice running, a minute apart: one failure can be a database busy for a moment. A
+*part of a row*, with the campuses it is missing from; the rebuild tries those campuses
+again each time, so a repaired one leaves the list by itself. And a *reader's request*
+answered with an error, which is the only sign that a page made per reader (Updates,
+Monitor, a company's) is broken: it stands for a day after the last one. A database
+that is only busy is none of these.
+
+The console emails only when it is published and can send mail, as with the morning
+watch. On a laptop the `!` marks and the log are what there is.
+
 ## The status page
 
 One more public site on the same server, on its own hostname from `.env`
@@ -643,9 +684,9 @@ One more public site on the same server, on its own hostname from `.env`
 nothing of the console, the API or the docs is reachable there, and it answers no
 write.
 
-**The status page** (`webui/statussite.py`, `static/pages/status.js`) answers three
-questions: does each public address answer, did last night's update run, and how
-fresh is the data.
+**The status page** (`webui/statussite.py`, `static/pages/status.js`) answers four
+questions: does each public address answer, can the console show its pages, did last
+night's update run, and how fresh is the data.
 
 - *Checks.* With a status hostname set, `serve` starts a thread that asks the
   console's front page, the API's `/v1/health` and the docs through the
@@ -661,6 +702,9 @@ fresh is the data.
   as downtime for every address — never left out, which would report the best uptime
   on the worst days — and called a restart when the machine's boot time, recorded at
   each start, falls inside it. One missed round is enough to count.
+- *The console's own pages.* An address can answer while a page behind the sign-in
+  shows every reader an error. One that cannot be built is an incident, and marks the
+  console degraded until it can ([above](#a-page-that-cannot-be-shown)).
 - *The nightly update* is read from `data/runs/overnight.log`: a night is from one
   "overnight starting" to the next, finished if it printed "overnight complete",
   running if the loop holds its lock with a live pid, cut off otherwise. A run

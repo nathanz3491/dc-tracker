@@ -617,6 +617,8 @@ along with what it reports, with nothing added beyond what the tracker already u
   people in the run's place, once a day. An alert it cannot send is tried again an
   hour later, so one lost to a Resend outage arrives once Resend is back. Only the
   published console watches: a laptop's copy of the database never had today's run.
+  The same watch says when the console cannot show one of its own pages
+  ([a page that cannot be shown](console-and-export.md#a-page-that-cannot-be-shown)).
 
 What the tracker cannot report about itself: the machine being down takes the console
 with it. Cloudflare's **Tunnel Health Alert** (Notifications, on every plan) covers

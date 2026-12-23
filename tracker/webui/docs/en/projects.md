@@ -69,7 +69,8 @@ Each value is drawn in a style that says where it came from, and hovering it (ta
 
 - **~** approximate, **≤** at most, **+** after a number means at least;
 - **◒** the figure is the whole site's power draw, not its computing load; **⚡** it is a generator's rating. Neither is comparable with an unmarked figure. See [Numbers and dates](numbers-and-dates);
-- a date shows only as precisely as the source gave it: "2027" means the source said 2027, not 1 January.
+- a date shows only as precisely as the source gave it: "2027" means the source said 2027, not 1 January;
+- **!** beside a campus's number means part of its row could not be worked out, and hovering it says which part. The rest of the row is as usual, and the administrators have been told.
 
 **coverage** above the table shows the three best- and worst-filled fields.
 

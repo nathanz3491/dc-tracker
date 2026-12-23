@@ -1,4 +1,5 @@
-"""Did this morning's email go out? Asked by the console, which runs all day.
+"""Did this morning's email go out, and can the console show its pages? Asked by the
+console, which runs all day.
 
 The morning email (`tracker notify send`, scheduled for 08:00 on the production
 host) alerts the administrators when something in it failed. Three things it
@@ -18,6 +19,11 @@ sends the alert in its place, to the same people (`notify.send_alert`). Each kin
 of alert goes once a day: one that went is an `alert` row the next look finds.
 One that could not be sent is tried again an hour later, so an alert lost to a
 Resend outage arrives once Resend is back.
+
+**The console's own pages.** The same look asks whether every page can still be built
+(`webui/faults.py`): from 2026-12-18 to 12-23 the Projects page failed for every reader
+and nothing said so. That alert goes to the same people, once for each fault however
+many rebuilds fail, and at any hour.
 
 **What it cannot see.** The machine being down takes the console with it; the
 tunnel's own health alert covers that (Cloudflare: Notifications, Tunnel Health
@@ -40,6 +46,7 @@ from sqlalchemy.orm import Session
 
 from tracker import notify
 from tracker.models import NotifyDelivery, NotifyRun, utcnow
+from tracker.webui import faults as faults_mod
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +67,9 @@ FIRST_LOOK_S: Final[float] = 60.0
 
 _FOOTER: Final = (
     "Anyone who has not had today's email is owed its updates and gets them with the next one."
+)
+_PAGES_FOOTER: Final = (
+    "This is sent once. Until it is mended, the Admin page and the night's report list it."
 )
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
@@ -179,14 +189,17 @@ def already_told(session: Session, subject: str, *, now: dt.datetime) -> bool:
 
 
 class Watchdog(threading.Thread):
-    """Looks at the morning email every :data:`TICK_S`, from the console."""
+    """Looks at the morning email, and at what the console could not build, every
+    :data:`TICK_S`, from the console. Without `due` only the second; without `pages`
+    only the first."""
 
     def __init__(
         self,
         *,
         read: SessionFactory,
         write: SessionFactory,
-        due: dt.time,
+        due: dt.time | None,
+        pages: faults_mod.Faults | None = None,
         transport: Callable[[], notify.Transport] = notify.ResendTransport,
         clock: Callable[[], dt.datetime] = utcnow,
         interval_s: float = TICK_S,
@@ -196,6 +209,7 @@ class Watchdog(threading.Thread):
         self.read = read
         self.write = write
         self.due = due
+        self.pages = pages
         self.transport = transport
         self.clock = clock
         self.interval_s = interval_s
@@ -205,15 +219,42 @@ class Watchdog(threading.Thread):
         self.retry_at: dt.datetime | None = None
 
     def look(self) -> list[notify.Outcome]:
-        """One look: send the alert when this morning went unreported and untold."""
+        """One look: say what went wrong and nobody has been told."""
         now = self.clock()
         if self.retry_at is not None and now < self.retry_at:
+            return []
+        self.retry_at = None
+        return [*self._morning(now), *self._pages(now)]
+
+    def _morning(self, now: dt.datetime) -> list[notify.Outcome]:
+        """The alert when this morning went unreported and untold."""
+        if self.due is None:
             return []
         with self.read() as session:
             found = unreported(session, now=now, due=self.due)
             if found is None or already_told(session, found[0], now=now):
                 return []
-        subject, problems = found
+        return self._say(now, *found, footer=_FOOTER)
+
+    def _pages(self, now: dt.datetime) -> list[notify.Outcome]:
+        """The alert for whatever the console cannot show and nobody has heard of."""
+        untold = [f for f in (self.pages.open() if self.pages else ()) if f.told_at is None]
+        if not untold:
+            return []
+        problems = [faults_mod.problem(fault) for fault in untold]
+        subject = (
+            f"dc-tracker: {problems[0].title}"
+            if len(problems) == 1
+            else f"dc-tracker: {len(problems)} faults on the console's pages"
+        )
+        out = self._say(now, subject, problems, footer=_PAGES_FOOTER)
+        if any(outcome.sent for outcome in out):
+            self.pages.told(untold)
+        return out
+
+    def _say(
+        self, now: dt.datetime, subject: str, problems: list[notify.Problem], *, footer: str
+    ) -> list[notify.Outcome]:
         with self.write() as session:
             out = notify.send_alert(
                 session,
@@ -221,10 +262,10 @@ class Watchdog(threading.Thread):
                 subject=subject,
                 intro=f"The console looked at {notify.local_time(now):%H:%M}.",
                 found=problems,
-                footer=_FOOTER,
+                footer=footer,
             )
-        failed = bool(out) and not any(outcome.sent for outcome in out)
-        self.retry_at = now + RETRY if failed else None
+        if out and not any(outcome.sent for outcome in out):
+            self.retry_at = now + RETRY
         return out
 
     def run(self) -> None:

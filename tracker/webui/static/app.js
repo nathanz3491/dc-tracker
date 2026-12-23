@@ -293,6 +293,17 @@ function DelayChip({ delay, compact = false, short = false }) {
   return html`<span style=${{ ...chip("--warning"), ...wrap }} title=${delay.reason}>${text}</span>`;
 }
 
+/* A campus the server could not build whole (`webui/faults.py`): what it is shown
+ * without. Said on the row, because a missing part otherwise reads as nothing to say —
+ * an empty field with no reason beside it looks like one nobody has looked at. */
+const shortText = (p) => p.short && p.short.length
+  ? `Shown without ${p.short.join(", ")}: building that failed. The administrators are told.`
+  : null;
+const ShortMark = ({ p }) => shortText(p) && html`
+  <abbr title=${shortText(p)} aria-label=${shortText(p)}
+        style=${{ marginLeft: 3, fontWeight: 700, textDecoration: "none", cursor: "help",
+                  color: "var(--warning)" }}>!</abbr>`;
+
 /* Which tier a field sits at, and the sentence behind it. Both come from the
    API — `gaps.provenance()` — so the page never has to reason about evidence. */
 const provOf = (p, key) => (p.prov || {})[key] || null;
@@ -900,7 +911,7 @@ function ProjectCard({ p, data, onOpen, onQuote }) {
             onClick=${() => onOpen(p.id)}
             aria-label=${`${companyName(p)} ${p.name}, ${place(p)}, confidence ${p.confidence}`}>
       <div class="dc-pcard-top">
-        <span class="dc-pcard-name">${companyName(p)} — ${p.name}</span>
+        <span class="dc-pcard-name">${companyName(p)} — ${p.name}<${ShortMark} p=${p} /></span>
         <span style=${chip(p.confidence >= 3 ? "--success" : p.confidence === 2 ? "--chart-1" : "--warning")}>
           ${p.confidence}</span>
       </div>
@@ -1328,7 +1339,7 @@ function ProjectsView({ data, onOpen, watch, onGoto }) {
                       style=${fit ? { whiteSpace: "nowrap" } : { left: 0, whiteSpace: "nowrap", width: ID_COL_W, minWidth: ID_COL_W }}>
                     <${WatchButton} id=${p.id} watch=${watch} onGoto=${onGoto} />
                     <span class="dc-v dc-num" style=${{ fontSize: 12, color: "var(--muted-foreground)" }}
-                          title=${p.dedup_key}>#${p.id}</span>
+                          title=${p.dedup_key}>#${p.id}</span><${ShortMark} p=${p} />
                   </td>
                   ${columns.slice(1).map((key, i) => html`
                     <td key=${key}
@@ -1669,6 +1680,8 @@ function ProjectPage({ id, data, onBack, watch, onGoto, onOpenCompany, onAllSour
                 ? `exposed to ${restricting.length} rule${restricting.length === 1 ? "" : "s"}`
                 : `helped by ${easing.length} rule${easing.length === 1 ? "" : "s"}`}</button>`}
         </div>
+        ${shortText(p) && html`
+          <${Alert} variant="warning"><div class="mrd-alert-desc">${shortText(p)}</div><//>`}
       </header>
 
       ${/* Sticky jump nav. A closed section opens when it is jumped to — for this
