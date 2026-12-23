@@ -317,7 +317,7 @@ the crawl's identity check (`ingest queue --new-first`). A model reads
 their headlines first and sets aside the pages about a place abroad (`--no-screen` to
 skip it): measured on past reads, the one kind that loses next to no campus. Pages on a
 publisher that has refused every read lately — its last four pages tried, on two days or
-more, after every rung of the fetch ladder, with none read since — are set aside unread
+more, once the fetch ladder had its turn, with none read since — are set aside unread
 too, about one read in seven on the nights to 10-28; once a week one of its pages is read
 first, so a publisher that relents, or that DeepSeek's fetch can read once its account
 has a balance, comes back with its pages ([how](docs/workflows/sync.md#a-publisher-that-refuses-every-read-is-learned-not-listed)). Everything
@@ -565,9 +565,9 @@ subscriber's page (bizjournals, Bloomberg, the NYT, the FT, …), whose text wou
 the teaser our own clients already got. Nor for a page's publication date, which its text
 never carries (`backfill dates`). Each page is a line in the night's
 spend ledger, apart from the model's money, and the morning report prices the pages
-beside it. A publisher every rung has refused lately is learned and its pages set aside
-(`tracker queue unreadable` lists them); one of its pages is read once a week through
-the whole ladder, so within about a week of the account being topped up, every such
+beside it. A publisher that has refused every read lately is learned and its pages set
+aside (`tracker queue unreadable` lists them); one of its pages is read once a week through
+the ladder, so within about a week of the account being topped up, every such
 publisher the fetch can read is back with its queued pages.
 
 Nothing here defeats an access control, and the distinction is the whole

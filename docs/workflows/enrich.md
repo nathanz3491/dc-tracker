@@ -244,10 +244,14 @@ one night sent 487 of them, most the same queries round after round.
 4,174 pages research found by search and read in December had no date, while the search
 client was dropping the one Google sends. It is kept as the day itself, not as "3 days
 ago", because the result may be served from disk a week later, and a date counted in weeks
-or months is not kept at all (`discover.result_date`). It goes where a news-watch find's
-date goes, to the prompt, the citation and the queue row (`crawl.run(dates=)`), and only
-ever stands in: the page's own date and SEC's come first, and replace it when a later read
-learns one.
+or months is not kept at all (`discover.result_date`). It goes to the prompt and the
+citation (`crawl.run(dates=)`), and only ever stands in: the page's own date, the one in its
+address and SEC's come first. One learned later replaces it on the queue row, and on the
+citation when it is the earlier, as for any citation. **It reaches the queue row only once
+the page itself has been asked** (`crawl._asked_its_date`): an undated row is what the
+nightly `backfill dates` asks the publisher about, and text from the cache or from
+DeepSeek's fetch carries no date. That step had found 269 of research's finds their own date
+by 2026-12-23, 261 of them pages last read from the cache.
 
 **Every URL a harvester offers is labelled with its name** when the queue did not
 already hold it (`ingest_url.feed` = `enrich:search`, `enrich:archive`, ...). Until
@@ -313,8 +317,8 @@ it; the last two keep the article budget for pages that can be read at all.
   four in five give themselves away like that, and the rest are known only once fetched.
   County reports go with the others, because they never could be read: of the 1,193 such
   addresses on record not one ever was. The queue's other rules are not applied here,
-  since research uses pages they name: it asked for ten ZIP-code listings and nine are
-  cited.
+  since research uses pages they name: it had asked for 52 ZIP-code listings by 2026-12-23
+  and 46 are cited.
 
 **What is the same for every row is worked out once a pass.** Which publishers refuse
 every read takes a second to learn from the 44,000 pages tried, and matching a row to its
@@ -622,7 +626,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/discover.py` — `retry_line`, `project_identities(project_id=)`, `matches_known_project`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering, and files | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py`; `tracker/ingest/screen.py` — `file_kind` |
-| The date of a page a search found | `tracker/ingest/search.py` — `SerperProvider.search`, `SearchHit.date`; `tracker/ingest/discover.py` — `result_date`; `tracker/ingest/enrich.py` — `Harvest.dates`; `tracker/ingest/crawl.py` — `run(dates=)`, `record_url(found=)` |
+| The date of a page a search found | `tracker/ingest/search.py` — `SerperProvider.search`, `SearchHit.date`; `tracker/ingest/discover.py` — `result_date`; `tracker/ingest/enrich.py` — `Harvest.dates`; `tracker/ingest/crawl.py` — `run(dates=)`, `record_url(found=)`, `_asked_its_date`; `tracker/dates.py` — `undated_urls` |
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |

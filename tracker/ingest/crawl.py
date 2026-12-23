@@ -37,7 +37,14 @@ from sqlalchemy.orm import Session
 from tracker.config import Settings, get_settings
 from tracker.dedup import looks_like_county
 from tracker.ingest import dateline
-from tracker.ingest.fetch import Fetcher, FetchResult, cache_path, fetch_all
+from tracker.ingest.fetch import (
+    DeepSeekFetcher,
+    Fetcher,
+    FetchResult,
+    cache_path,
+    date_from_url,
+    fetch_all,
+)
 from tracker.ingest.records import (
     BlockRecord,
     EventRecord,
@@ -57,7 +64,7 @@ from tracker.llm import (
     parse_json_object,
     without_thinking,
 )
-from tracker.models import IngestUrl, Project, utcnow
+from tracker.models import DateProbe, IngestUrl, Project, utcnow
 from tracker.normalize import (
     NormalizationError,
     ParsedDate,
@@ -4308,6 +4315,23 @@ def _origin(origins: dict[str, str] | None, url: str) -> str | None:
 _FOUND_BY_SEARCH: Final = ("watch:", "enrich:search")
 
 
+def _asked_its_date(session: Session, outcome: ExtractionOutcome) -> bool:
+    """Whether the page itself has been asked when it was published, and did not say.
+
+    Until it has, a search's day stays off its queue row: an undated row is what the
+    nightly date step asks the publisher about (`dates.undated_urls`), and a dated one it
+    leaves alone for good. A read that failed says nothing, and neither does the text the
+    cache or DeepSeek's fetch hands over, which never carries a date: by 2026-12-23 the
+    date step had found 269 of research's finds their own, 261 of them pages last read
+    from the cache, where the search agent leaves what it reads. Such a page waits for that
+    step to have asked it (`date_probe`).
+    """
+    if outcome.status != "fetch_error" and outcome.via not in ("cache", DeepSeekFetcher.VIA):
+        return True
+    asked = select(DateProbe.id).where(DateProbe.url == outcome.url).limit(1)
+    return session.scalar(asked) is not None
+
+
 def record_url(
     session: Session,
     run_id: str,
@@ -4323,9 +4347,10 @@ def record_url(
     enrich found carried no label at all: 178 of about 205 touched on 10-17, the
     Kuna go-live among them, so nobody could say which method found news.
 
-    `found` is the day the search that found the URL gave it. It fills an empty date, and
-    only on a row a search found: the page's own date replaces it whenever a later read
-    learns one, and nothing but that label tells the two apart.
+    `found` is the day the search that found the URL gave it. It fills an empty date once
+    the page has been asked for its own (:func:`_asked_its_date`), and only on a row a
+    search found: the page's own date replaces it whenever a later read learns one, and
+    nothing but that label tells the two apart.
 
     This table is why re-running a URL list is cheap: URLs already `ok` are
     skipped, and `--retry-failed` can target just the ones that were not.
@@ -4389,7 +4414,7 @@ def record_url(
     if outcome.published_at is not None:
         if row.published_at is None or by_search:
             row.published_at = outcome.published_at
-    elif by_search and row.published_at is None:
+    elif found and by_search and row.published_at is None and _asked_its_date(session, outcome):
         row.published_at = found
     session.flush()
 
@@ -4934,7 +4959,8 @@ def run(
     not hold (:func:`record_url`). `dates` maps one to the day the search that found it
     gave: the last resort, for a page that states no date of its own and that neither the
     queue nor SEC dates. It then goes where a news-watch find's date goes, to the prompt,
-    the citation and the queue row.
+    the citation and, once the page itself has been asked, the queue row
+    (:func:`_asked_its_date`).
 
     **A filing is dated by SEC, because its page cannot be.** An EDGAR document states
     no publication date, so a page of one that no date reached is dated from SEC's own
@@ -5075,15 +5101,16 @@ def run(
         # row's estimate, which can be years later than a filing found by a search.
         published.update({url: when.date().isoformat() for url, when in filed.items()})
     # A page the queue does not date is dated here, for the prompt and the citation in one
-    # write, as a filing is: by its own word, else by the search that found it. The
-    # citation is written before the queue row, so left to the queue it stood undated, and
-    # so never out of date, until the night's next `backfill dates`.
+    # write, as a filing is: by its own word or its address, which is all the cache and
+    # DeepSeek's fetch leave of it, else by the search that found it. The citation is
+    # written before the queue row, so left to the queue it stood undated, and so never
+    # out of date, until the night's next `backfill dates`.
     learned = {
         r.url: day
         for r in [*cached, *fetched]
         if r.ok
         and r.url not in published
-        and (day := r.published_at or (dates or {}).get(r.url)) is not None
+        and (day := r.published_at or date_from_url(r.url) or (dates or {}).get(r.url)) is not None
     }
     published.update({url: day.date().isoformat() for url, day in learned.items()})
     # Read here, on this thread, for the same reason as `published`: the workers

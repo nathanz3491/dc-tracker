@@ -1646,8 +1646,9 @@ def _backfill_dates(*, limit: int, refetch: bool, apply: bool, yes: bool, everyt
         atexit.register(release_lock)
 
     # Not the paid reader. It returns a page's text and never its date, the one thing
-    # asked for here, so the 35 or so pages a night sent to it were paid for in vain; and
-    # it takes a page once, ever, so an unread one could not be read through it after.
+    # asked for here: some 30 pages a night climbed to it, and the 20 it returned and
+    # billed in ten nights were paid for in vain. And it takes a page once, ever, so an
+    # unread one could not be read through it after.
     escalate = escalation_ladder(settings, paid=False) if refetch else None
     with _explain_db_locks(), session_scope(engine, commit=apply) as session:
         report = dates_mod.run(

@@ -2055,8 +2055,8 @@ def _offered(monkeypatch, *harvests: list[str]) -> list[list[str]]:
 def test_a_file_takes_no_place_among_the_pages_a_round_reads(session, monkeypatch):
     """24 to 48 PDFs a night were fetched by research for nothing: no text is taken from
     one, and none of the 1,175 on record was ever read well. Only the queue's rule about
-    files is applied: nine of the ten ZIP-code listings research asked for are cited, and
-    so is one of the two attachment pages."""
+    files is applied: 46 of the 52 ZIP-code listings research asked for are cited, and so
+    is the one attachment page."""
     pages = [
         "https://alliance.test/page/9/?attachment_id=emqnfbmugfa",
         "https://morethanjustparks.com/data-center-tracker/near/84052",
@@ -2195,6 +2195,63 @@ def test_a_date_counted_in_weeks_dates_nothing(session):
         max_rounds=1, skip_settle=True)  # fmt: skip
     row = session.scalars(select(IngestUrl).where(IngestUrl.url == STORY)).one()
     assert row.published_at is None
+
+
+def test_a_page_read_from_the_cache_is_still_asked_for_its_own_date(session, tmp_path):
+    """The cache holds a page's text and not its date, and the search agent caches what it
+    reads: by 2026-12-23 the nightly date step had found 269 of research's finds their own
+    date, 261 of them pages last read that way. It asks only about an undated row, so a
+    day from Google there would have stood in for good."""
+    from tracker import dates
+    from tracker.ingest.fetch import cache_path
+
+    cache_path(STORY, tmp_path).write_text(ARTICLE, encoding="utf-8")
+    project = add_project(session)
+    llm = ReadingLLM()
+    run(session, project.id, skip_search=False, search_provider=DatedSearch({STORY: "2026-02-20"}),
+        extractor=llm, cache_dir=tmp_path, max_rounds=1, skip_settle=True)  # fmt: skip
+    cited = select(Source.published_at).where(Source.url == STORY)
+    assert "ARTICLE_DATE: 2026-02-20" in llm.asked[0]
+    assert session.scalars(cited).one() == GIVEN, "it stands in until the page is asked"
+
+    dates.run(session, refetch=True, apply=True, fetcher=DatedFetcher(OWN))
+
+    row = session.scalars(select(IngestUrl).where(IngestUrl.url == STORY)).one()
+    assert (row.feed, row.published_at) == ("enrich:search", OWN)
+    assert session.scalars(cited).one() == OWN
+
+
+def test_a_dated_address_comes_before_the_day_a_search_gives(session, tmp_path):
+    """`/2026/02/03/` is the publisher's own date, and all that is left of it in a page read
+    from the cache or by DeepSeek: 58 of December's finds were such."""
+    from tracker.ingest.fetch import cache_path
+
+    dated = f"https://trade.example/{OWN:%Y/%m/%d}/stack-hillsboro"
+    cache_path(dated, tmp_path).write_text(ARTICLE, encoding="utf-8")
+    llm = ReadingLLM()
+    run(session, add_project(session).id, skip_search=False, extractor=llm, cache_dir=tmp_path,
+        search_provider=DatedSearch({dated: "2026-02-20"}), max_rounds=1, skip_settle=True)  # fmt: skip
+    assert f"ARTICLE_DATE: {OWN:%Y-%m-%d}" in llm.asked[0]
+    assert session.scalars(select(Source.published_at).where(Source.url == dated)).one() == OWN
+
+
+def test_a_page_refused_at_first_is_read_under_its_own_date_later(session):
+    """A failed read says nothing of when the page was published, so the day the search
+    gave must not be waiting on the queue row ahead of the page's own."""
+
+    class Refusing(FakeFetcher):
+        async def fetch(self, url: str) -> FetchResult:
+            return FetchResult(url, False, status=403, error="HTTP 403", fetched_at=NOW)
+
+    project = add_project(session)
+    llm = ReadingLLM()
+    found = {"search_provider": DatedSearch({STORY: "2026-02-20"}), "skip_search": False}
+    for fetcher in (Refusing(), DatedFetcher(OWN)):
+        run(session, project.id, fetcher=fetcher, extractor=llm, max_rounds=1,
+            skip_settle=True, **found)  # fmt: skip
+
+    assert len(llm.asked) == 1 and f"ARTICLE_DATE: {OWN:%Y-%m-%d}" in llm.asked[0]
+    assert session.scalars(select(Source.published_at).where(Source.url == STORY)).one() == OWN
 
 
 # --- the batch table counts what the agent pass found -----------------------------

@@ -3690,13 +3690,37 @@ def test_a_searchs_day_is_kept_only_where_the_pages_own_can_replace_it(session, 
     def dated() -> dt.datetime | None:
         return session.scalar(select(IngestUrl.published_at).where(IngestUrl.url == URL))
 
-    record_url(session, "a", ExtractionOutcome(URL, "fetch_error", error="HTTP 403"), found=found)
-    assert dated() == kept, "a page not read yet is dated too, for the read that comes"
+    record_url(session, "a", ExtractionOutcome(URL, "ok"), found=found)
+    assert dated() == kept
     own = dt.datetime(2026, 7, 20)
     record_url(session, "b", ExtractionOutcome(URL, "ok", published_at=own), found=found)
     assert dated() == own, "the page's own date, though it is the later one"
     record_url(session, "c", ExtractionOutcome(URL, "ok"), found=found)
     assert dated() == own
+
+
+@pytest.mark.parametrize(
+    ("status", "via"),
+    [("fetch_error", "httpx"), ("ok", "cache"), ("ok", "deepseek-fetch")],
+    ids=["a failed read", "from the cache", "from DeepSeek's fetch"],
+)
+def test_a_searchs_day_waits_until_the_page_has_been_asked_for_its_own(session, status, via):
+    """None of these says when the page was published, and the nightly date step asks only
+    about an undated row: a day from Google here would have kept it from ever asking."""
+    from tracker.ingest.crawl import ExtractionOutcome, record_url
+    from tracker.models import DateProbe
+
+    found = dt.datetime(2026, 7, 13)
+    session.add(IngestUrl(url=URL, run_id="q", status="discovered", feed="enrich:search"))
+    session.flush()
+    read = ExtractionOutcome(URL, status, via=via)
+    dated = select(IngestUrl.published_at).where(IngestUrl.url == URL)
+
+    record_url(session, "a", read, found=found)
+    assert session.scalar(dated) is None
+    session.add(DateProbe(url=URL, asked_at=NOW, outcome="none"))
+    record_url(session, "b", read, found=found)
+    assert session.scalar(dated) == found, "the page was asked, and states none"
 
 
 def test_a_date_the_queue_already_holds_is_not_overwritten_by_sec(session):

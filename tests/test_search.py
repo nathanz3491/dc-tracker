@@ -890,11 +890,12 @@ def test_serper_parses_organic_results():
 @respx.mock
 def test_a_web_result_keeps_the_day_google_gives_it(monkeypatch):
     """The news search kept its dates and this one dropped them. Kept as the day itself:
-    `cached` hands the results out for a week, and "3 days ago" would move with them."""
+    `cached` hands the results out for a week, and "3 days ago" would move with them. And
+    not 1970, what a page with a broken date is given: every claim in it would be stale."""
     import datetime as dt
 
     monkeypatch.setattr(srch, "utcnow", lambda: dt.datetime(2026, 12, 23, 10, 0))
-    said = ["3 days ago", "Oct 7, 2026", "3 weeks ago", "Jan 2, 2031", None]
+    said = ["3 days ago", "Oct 7, 2026", "3 weeks ago", "Jan 2, 2031", None, "Jan 1, 1970"]
     respx.post(srch.SerperProvider.ENDPOINT).mock(
         return_value=httpx.Response(
             200,
@@ -907,7 +908,7 @@ def test_a_web_result_keeps_the_day_google_gives_it(monkeypatch):
         )
     )
     hits = srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
-    assert [h.date for h in hits] == ["2026-12-20", "2026-10-07", "", "", ""]
+    assert [h.date for h in hits] == ["2026-12-20", "2026-10-07", "", "", "", ""]
 
 
 @respx.mock

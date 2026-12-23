@@ -97,9 +97,9 @@ def file_kind(url: str) -> str | None:
 
     Asked of research's finds as well as of the queue (`enrich.Round.urls`), alone of
     the rules here. Of the 1,193 such addresses on record on 2026-12-23 not one was ever
-    read well: 1,175 PDFs, 12 spreadsheets, a handful of the rest. The other rules would
-    cost research pages it uses: it asked for ten ZIP-code listings and nine are cited,
-    and so is one of the two attachment pages.
+    read well: 1,175 PDFs, 14 spreadsheets, a handful of the rest. The other rules would
+    cost research pages it uses: it had asked for 52 ZIP-code listings and 46 are cited,
+    and so is the one attachment page it asked for.
     """
     ext = _extension(urlsplit(url).path)
     if ext == "pdf":

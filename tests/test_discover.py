@@ -702,6 +702,16 @@ def test_what_a_run_just_read_is_all_that_is_learned_again(session):
     assert set(discover.refusing_publishers(session, hosts={"nearly.test"})) == {"nearly.test"}
 
 
+def test_a_round_that_asked_hundreds_of_publishers_is_learned_from_as_well(session):
+    """`--max-articles` has no top. Asked for by address, 250 publishers are a condition
+    deeper than SQLite takes, and the pass died with every page it had just read."""
+    _refused(session, "refuses.test", days=2)
+    asked = [f"https://paper{n}.test/story/" for n in range(400)] + ["https://refuses.test/x/"]
+    refusing: dict = {}
+    discover.relearn(session, refusing, asked)
+    assert set(refusing) == {"refuses.test"}
+
+
 def test_one_rows_identity_is_the_one_the_whole_list_gives(session):
     from tracker.ingest.discover import project_identities
 

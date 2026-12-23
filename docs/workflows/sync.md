@@ -458,8 +458,8 @@ person who asks for it.
 
 **Once a week each refusing publisher has one page read, first**
 (`discover.probe_refusing`): its most recently queued page with nothing cached, put
-back in the queue and read ahead of everything but a late campus's news, through
-every rung. It is due once none of its pages has been asked for in a week, counted in
+back in the queue and read ahead of everything but a late campus's news, through the
+fetch ladder. It is due once none of its pages has been asked for in a week, counted in
 calendar days so that a page refused at 10:48 is checked by the crawl that starts at
 10:30 a week on. A page read clears the publisher; a page refused moves its clock a
 week. So a refusing publisher costs one read a week, and comes back within a week of
@@ -998,10 +998,10 @@ replaces that on the queue row. A citation written in between kept the sighting 
 DCK's 2017 Digital Realty article read as 2026-10-12 and won a capacity field on
 recency. A citation now takes the earliest date known for its URL, never a later one,
 on every write and in `backfill dates`. **A page the queue had no date for is dated in the
-write that cites it** (since 2026-12-24), by its own word or, where it gives none, by the
-day the search that found it did. The citation is written before the queue row, so it used
-to stand undated until the night's next `backfill dates`, and what an undated page says is
-never out of date.
+write that cites it** (since 2026-12-24), by its own word or its address or, where neither
+says, by the day the search that found it did. The citation is written before the queue
+row, so it used to stand undated until the night's next `backfill dates`, and what an
+undated page says is never out of date.
 
 **A filing is dated by SEC, because its page states no date.** An EDGAR document has no
 publication metadata for the fetcher to read, so on 2026-10-26 172 of the 173 citations
@@ -1251,7 +1251,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Parties, and what fills them without a crawl | `tracker/parties.py` — `rebuild` (copies an ended role from `party_tenure`, migration 0044), `reconcile`, `parties_by_key`, `_inferred_parties`, `split_names`, `same_company_names`, `known_keys` |
 | Which kind of megawatt a figure is | `tracker/ingest/crawl.py` — `axis_gate`, `_BASIS_MARKERS`; `tracker/vocab.py` — `basis_from_quote`, `BASIS_WINDOW`; `tracker/backfill.py` — `derive_basis`; `tracker/gapfill.py` — `_fact_axes` |
 | Money that is not spending on the site, and figures for more than the campus | `tracker/ingest/crawl.py` — `money_kind`, `_dollar_signs`, `_WORD_FIGURE`, `_SPECULATIVE_MONEY`, `_CONTRACT_MONEY`, `_PURCHASE_MONEY`, `_FOR_PRICE`, `_NO_BUILDING`, `_FINANCING_MONEY`, `_OTHER_MONEY`, `wider_kind`, `_clause_figures`, `_INFRASTRUCTURE_FOR_IT`, `_OPERATIONS`, `_MW_IS_PLANT`, `_EXPANSION_CEILING`, `stated_roughly`, `_ROUGHLY`, `online_kind`, `_BUILD_OUT`, `_FIRST_PART`, `construction_not_of_the_campus`; `tracker/vocab.py` — `MONEY_REFUSALS`, `READING_REFUSALS` (`build_out`); `tracker/upsert.py` — `_not_this_figure`, `_fallbacks_of_refused`, `rank_claims`, `rough_claims`, `hold_out_early_stops`; `tracker/backfill.py` — `regate_scope`, `_regate_money`, `regate_phases`; `tracker/capex.py` — `_demoted_investment` |
-| A citation's date: the article's, never the watch's sighting | `tracker/upsert.py` — `upsert_record` (`_published_at`); `tracker/dates.py` — `_propagate`; `tracker/ingest/crawl.py` — `run` (`dates=`), `record_url` (`found=`), `_FOUND_BY_SEARCH`; `tracker/ingest/discover.py` — `result_date` |
+| A citation's date: the article's, never the watch's sighting | `tracker/upsert.py` — `upsert_record` (`_published_at`); `tracker/dates.py` — `_propagate`; `tracker/ingest/crawl.py` — `run` (`dates=`), `record_url` (`found=`), `_FOUND_BY_SEARCH`, `_asked_its_date`; `tracker/ingest/discover.py` — `result_date` |
 | A filing's date: SEC's record, never its page | `tracker/ingest/edgar.py` — `parse_filing_url`, `FilingDates`, `dates_of`; `tracker/ingest/crawl.py` — `run` (`filing_dates=`), `_filing_dates`, `_dated`; `tracker/upsert.py` — `upsert_record` (`read_dates=`); `tracker/dates.py` — `_ask_sec`, `_undated_filings`; `tracker/cli/quality.py` — `_backfill_dates` |
 | A month, quarter or half written as 1 January; a season or hedge read as its year | `tracker/normalize.py` — `period_named_in_quote`, `_named_before`, `_MONTH_THEN_YEAR`, `_QUARTER_THEN_YEAR`, `_HALF_THEN_YEAR`, `_HEDGE_THEN_YEAR`, `precision_in_quote`; `tracker/delays.py` — `period_end`; `tracker/gapfill.py` — `_fact_axes`; `tracker/ingest/crawl.py` — `build_records`, after `evidence_gate`; `tracker/backfill.py` — `derive_date_precision` |
 | Whether a figure is one building's | `tracker/ingest/crawl.py` — `axis_gate`; `tracker/vocab.py` — `part_from_quote`, `PART_FIELDS`, `PART_WINDOW`, `INITIAL_WINDOW`; `tracker/backfill.py` — `regate_scope`; `tracker/upsert.py` — `contenders`; `tracker/gapfill.py` — `_fact_axes` |

@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from tracker.config import Settings, get_settings, seed_path
 from tracker.ingest import links
 from tracker.ingest.fetch import (
+    _PLAUSIBLE_FROM,
     MIN_USEFUL_CHARS,
     Fetcher,
     FetchResult,
@@ -1756,7 +1757,7 @@ def discard_unreadable(
 # pages is read, by any rung.
 #
 # Nothing has to notice that by hand. Once a week each refusing publisher has one page
-# put through the night's crawl, first, through every rung (:func:`probe_refusing`).
+# put through the night's crawl, first, and so the ladder (:func:`probe_refusing`).
 # One that relents, or that a rung can read again -- DeepSeek's fetch once its account
 # has a balance -- is read, which clears it, and :func:`requeue_reopened` puts its
 # pages back the next night.
@@ -1867,6 +1868,12 @@ class Refusing:
         return now.date() - self.last_tried.date() >= PROBE_EVERY
 
 
+#: Publishers :func:`refusing_publishers` looks up by address. Each is four ranges of one
+#: condition, and SQLite takes none more than a thousand deep; a round of the night's
+#: research reads 25 pages, one a person asks for has no top (`--max-articles`).
+_BY_ADDRESS: Final = 100
+
+
 def refusing_publishers(
     session: Session,
     *,
@@ -1889,9 +1896,9 @@ def refusing_publishers(
     link or some other site's on the page behind it, and google.com's own pages are not to
     be held back for it.
 
-    `hosts` asks about those publishers alone, through the index on the address, for a run
-    that has just read a few pages (:func:`relearn`): over the whole table this takes a
-    second.
+    `hosts` asks about those publishers alone, for a run that has just read a few pages
+    (:func:`relearn`): over the whole table this takes a second. Up to :data:`_BY_ADDRESS`
+    of them it asks through the index on the address; for more it reads the table.
     """
     from tracker.confidence import registrable_domain
 
@@ -1909,7 +1916,7 @@ def refusing_publishers(
         .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache", IngestUrl.status.in_(_TRIED))
         .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
     )
-    if hosts is not None:
+    if hosts is not None and len(hosts) <= _BY_ADDRESS:
         starts = [
             f"{scheme}://{www}{host}"
             for host in sorted(hosts)
@@ -3111,7 +3118,7 @@ def probe_refusing(
     The check for a publisher learned from its reads (:func:`refusing_publishers`), as
     :func:`probe_closed` is for one marked closed, and on the same clock: due once none
     of its pages has been asked for in `PROBE_EVERY`. It reads a page and not a feed,
-    through the night's crawl and so through every rung of the ladder, because what is
+    through the night's crawl and so through the fetch ladder, because what is
     in question is whether the crawl can read the publisher's pages -- and a publisher
     learned this way usually has no feed here. A page read clears the publisher, and
     :func:`requeue_reopened` brings back the rest the next time the queue is read; a
@@ -3378,12 +3385,15 @@ def result_date(raw: str, now: dt.datetime) -> dt.datetime | None:
     """A search result's date where it is good enough to file its page under, or None.
 
     Not "3 weeks ago": the reader resolves "next month" against the date a page is filed
-    under. Not one in the future, which is a misread and not news from tomorrow. What is
-    kept is still Google's word, as often a story's last update as its first appearance,
+    under. Not one in the future, which is a misread and not news from tomorrow, nor one
+    too old to be real, by the line a page's own is held to (`fetch.published_date`). What
+    is kept is still Google's word, as often a story's last update as its first appearance,
     so it only stands in until the page's own is known (`crawl.record_url`).
     """
     when = None if _COARSE.search(raw or "") else _news_date(raw, now)
-    return when if when is not None and when <= now + dt.timedelta(days=1) else None
+    if when is None or not _PLAUSIBLE_FROM <= when <= now + dt.timedelta(days=1):
+        return None
+    return when
 
 
 def news_headlines(
