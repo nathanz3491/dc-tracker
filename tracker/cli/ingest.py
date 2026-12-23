@@ -1027,6 +1027,20 @@ def ingest_geo(
         )
         for name in report.unmatched_places:
             console.print(f"  [dim]{name}[/dim]")
+    if report.namesakes_retired:
+        console.print(
+            f"[yellow]{len(report.namesakes_retired)}[/yellow] township(s) taken off a town of "
+            "the same name in another county:"
+        )
+        for name in report.namesakes_retired:
+            console.print(f"  [dim]{escape(name)}[/dim]")
+    if report.namesakes:
+        console.print(
+            f"[yellow]{len(report.namesakes)}[/yellow] township(s) left without a point: the "
+            "Census file has only a town of the same name, not known to be in the same county:"
+        )
+        for name in report.namesakes:
+            console.print(f"  [dim]{name}[/dim]")
 
 
 def _screen_headlines(session, queued: list, *, want: int | None, apply: bool) -> list:

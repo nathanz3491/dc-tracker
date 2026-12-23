@@ -15,6 +15,7 @@ The assertions that matter:
 
 from __future__ import annotations
 
+import datetime as dt
 import types
 import zipfile
 from pathlib import Path
@@ -39,6 +40,8 @@ MO|29|095|Jackson County|38000|02395064|Kansas City city|INCORPORATED PLACE|C1|A
 MO|29|047|Clay County|38000|02395064|Kansas City city|INCORPORATED PLACE|C1|A
 IL|17|031|Cook County|14000|00428803|Chicago city|INCORPORATED PLACE|C1|A
 MO|29|183|St. Charles County|64730|02397907|St. Charles city|INCORPORATED PLACE|C1|A
+MI|26|077|Kalamazoo County|04100|02398009|Augusta village|INCORPORATED PLACE|C1|A
+MI|26|161|Washtenaw County|89140|01616969|Ypsilanti city|INCORPORATED PLACE|C1|A
 """
 
 GAZ_ROWS = (
@@ -50,6 +53,8 @@ GAZ_ROWS = (
     "GA\t1304204\t02405078\tAugusta-Richmond County consolidated government (balance)"
     "\t00\tF\t1\t1\t1\t1\t33.383084\t-82.070778   \n"
     "MO\t2938000\t02395064\tKansas City city\t25\tA\t1\t1\t1\t1\t39.124228\t-94.550898   \n"
+    "MI\t2604100\t02398009\tAugusta village\t47\tA\t1\t1\t1\t1\t42.337672\t-85.352464   \n"
+    "MI\t2689140\t01616969\tYpsilanti city\t25\tA\t1\t1\t1\t1\t42.244174\t-83.620392   \n"
 )
 
 
@@ -247,6 +252,63 @@ def test_run_reports_an_unknown_city_instead_of_guessing(session, census_dir):
     assert report.unmatched == 1
     assert "Nowheresville, WI" in report.unmatched_places
     assert projects(session)[0].county is None
+
+
+def test_the_point_goes_to_the_row_it_was_looked_up_for(session, census_dir):
+    """Two rows of one operator in one town, one filed by town and one by county: the first
+    took the second's point, every night, and the second never had one."""
+    where = {"city": "Mount Pleasant", "state": "WI", "county": "Racine County"}
+    first = add(session, **where, lat=42.7, lon=-87.9)
+    second = add(session, **where, dedup_key="acme|county:racine|WI")
+    geo.run(session, data_dir=census_dir)
+    session.commit()
+    assert (second.lat, second.lon) == (42.708832, -87.884894)
+    assert (first.lat, first.sources) == (42.7, [])
+
+
+def test_a_township_is_not_placed_on_a_town_of_its_name_in_another_county(session, census_dir):
+    """Three campuses at Augusta Township, Washtenaw, stood on Augusta in Kalamazoo County."""
+    add(session, city="Augusta Township", state="MI", county="Washtenaw County")
+    add(session, city="Ypsilanti Township", state="MI", county="Washtenaw", company="Beta")
+    add(session, city="Augusta Township", state="MI", company="Gamma")
+    add(session, city="Augusta", state="MI", company="Delta")
+    report = geo.run(session, data_dir=census_dir)
+    session.commit()
+
+    augusta, ypsilanti, unknown, town = projects(session)
+    assert (augusta.lat, augusta.county) == (None, "Washtenaw County")
+    assert ypsilanti.lat == 42.244174, "the town of the same name in its own county is next door"
+    assert (unknown.lat, unknown.county) == (None, None), "its county would be a guess"
+    assert (town.lat, town.county) == (42.337672, "Kalamazoo County")
+    assert report.namesakes == ["Augusta Township, MI"] * 2
+
+
+def test_what_an_earlier_pass_derived_from_a_namesake_is_taken_back(
+    session, census_dir, monkeypatch
+):
+    known = add(session, city="Augusta Township", state="MI", county="Washtenaw County")
+    session.add(Source(project_id=known.id, url="https://a.example/x", source_type="trade_press",
+                       claims='{"county": "Washtenaw County"}', fields="county",
+                       fetched_at=dt.datetime(2026, 12, 1)))  # fmt: skip
+    add(session, city="Augusta Township", state="MI", company="Beta")
+    add(session, city="Ypsilanti Township", state="MI", county="Washtenaw County", company="Gamma")
+    with monkeypatch.context() as before:
+        before.setattr(geo, "is_namesake", lambda *_: False)
+        geo.run(session, data_dir=census_dir)
+        session.commit()
+    first, second, third = projects(session)
+    assert (first.lat, second.lat, second.county) == (42.337672, 42.337672, "Kalamazoo County")
+
+    assert len(geo.run(session, data_dir=census_dir, dry_run=True).namesakes_retired) == 2
+    assert first.lat == 42.337672
+    report = geo.run(session, data_dir=census_dir)
+    session.commit()
+    assert report.namesakes_retired == [f"Augusta Township, MI (#{p.id})" for p in (first, second)]
+    assert (first.lat, first.lon, first.county) == (None, None, "Washtenaw County")
+    assert (second.lat, second.county) == (None, None), "no other citation gave that county"
+    assert third.lat == 42.244174
+    assert [s.project_id for s in sources(session) if s.extractor == geo.EXTRACTOR] == [third.id]
+    assert geo.run(session, data_dir=census_dir).namesakes_retired == []
 
 
 def test_run_skips_a_project_with_no_city(session, census_dir):

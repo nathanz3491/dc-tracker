@@ -379,7 +379,7 @@ searching fixes them:
 no rate limit). On the current database that moved `county` from 49% to 80% and
 `lat`/`lon` from 0% to 89%, at zero LLM cost.
 
-Two honesty constraints shape it:
+Three honesty constraints shape it:
 
 1. **A place centroid is not the site.** "Abilene, TX" resolves to the middle of
    Abilene, kilometres from the campus. Fine for a dot on a national map, wrong for
@@ -390,6 +390,10 @@ Two honesty constraints shape it:
    run reports which cities were skipped and why. That is what holds `county` to
    80% rather than 100%, and the remaining 20% is genuinely not derivable from a
    city name — it needs a site address.
+3. **A township is not the town of its name.** Neither file lists townships, so "Perry
+   Township" is found under a village called Perry, which may be in another county. It is
+   taken only in the county the row is known to be in, where the two are neighbours;
+   otherwise the row stays without a point, and one placed that way before is taken off it.
 
 A derived row is a real citation (it points at the Census file, and a reviewer can
 check the mapping by hand) but it is **not testimony about the project**, so

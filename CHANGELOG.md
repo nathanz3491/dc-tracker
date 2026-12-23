@@ -507,6 +507,15 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **Fourteen campuses are no longer placed on a town of the same name in another county.** The
+  Census files the tracker looks towns up in list no townships, so "Augusta Township" was found
+  under the village of Augusta, 140 km west of it. Of the 27 rows placed by a township's name 14
+  were on the wrong town, up to 180 km away on the map, and two of those had taken its county
+  as well: Microsoft's Gaines Township campus was filed in Genesee County, while its articles
+  say Kent. A township now takes the point of its namesake only in the county the row is known
+  to be in. The nightly lookup also gives a point to the eight rows that never got one, because
+  each night it landed on another row of the same operator in the same town.
+  (`tracker/ingest/geo.py` — `is_namesake`, `_retire_namesakes`, `run`)
 - **Most of the news the tracker found each night was never read, and no report said
   so.** Since 2026-11-18 Serper's news search has returned most results not as the
   article's address but as a Google redirect link (`google.com/goto?url=...`, some

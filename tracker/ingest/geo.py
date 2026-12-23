@@ -14,7 +14,7 @@ Two files, both free, no API key, no rate limit:
 * ``2024_Gaz_place_national.zip`` — tab-delimited gazetteer carrying each place's
   internal point (``INTPTLAT``/``INTPTLONG``).
 
-Two honesty constraints shape the design:
+Three honesty constraints shape the design:
 
 1. **A place centroid is not the site.** "Abilene, TX" resolves to the middle of
    Abilene, several kilometres from the campus. Good enough to put a dot on a
@@ -23,12 +23,16 @@ Two honesty constraints shape the design:
 2. **A place spanning several counties has no derivable county.** Kansas City
    touches four. Picking one would invent a fact, so `county` is left NULL and the
    ambiguity is reported.
+3. **A township is not the town of its name.** Neither file lists townships, so "Perry
+   Township" is found under a village called Perry, which may be in another county
+   (:func:`is_namesake`).
 """
 
 from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import re
 import zipfile
@@ -99,6 +103,15 @@ _PLACE_TYPES: Final[tuple[str, ...]] = (
 
 _PLACE_TYPE_RE: Final = re.compile(
     r"\s+(?:" + "|".join(re.escape(t) for t in _PLACE_TYPES) + r")$", re.I
+)
+
+
+#: A township, as an article names it. The place file lists five in the whole country.
+_TOWNSHIP_RE: Final = re.compile(r"\btownship$", re.I)
+
+#: The township a derived citation is about, out of what :func:`_excerpt` wrote.
+_TOWNSHIP_CITED_RE: Final = re.compile(
+    r"(?:for|place-to-county:) ([^.:]+? township), ([A-Z]{2})(?::| is in)", re.I
 )
 
 
@@ -311,6 +324,24 @@ def lookup(
     return places.get((state.strip().upper(), place_key(city)))
 
 
+def is_namesake(city: str | None, county: str | None, place: Place) -> bool:
+    """Whether the place found for a township may be another town of the same name.
+
+    It is taken for the township's own only in the county the row is known to be in,
+    where the two are neighbours: Ypsilanti and Ypsilanti Township, Muncy and Muncy
+    Township. Of the 27 rows placed by a township's name on 2026-12-23, 12 sat on a
+    village in another county: three at Augusta Township (Washtenaw, MI) were on Augusta
+    in Kalamazoo County, 140 km west. With no county known there is nothing to tell by,
+    and the namesake's own county would be a guess: Microsoft's campus at Gaines Township
+    was filed in Genesee County, while its articles say Kent.
+    """
+    from tracker.dedup import county_key
+
+    if not _TOWNSHIP_RE.search((city or "").strip()):
+        return False
+    return not county or county_key(county) not in {county_key(c) for c in place.counties}
+
+
 def county_names(data_dir: Path) -> dict[tuple[str, str], str]:
     """(state, county_key) -> the county's official Census name.
 
@@ -378,6 +409,10 @@ class GeoReport:
     unmatched: int = 0
     no_city: int = 0
     unmatched_places: list[str] = dc_field(default_factory=list)
+    #: Townships the files know only by a town of the same name, perhaps elsewhere.
+    namesakes: list[str] = dc_field(default_factory=list)
+    #: The rows placed on such a town by an earlier pass, and now without a point.
+    namesakes_retired: list[str] = dc_field(default_factory=list)
     #: (before, after) county spellings canonicalised against Census.
     county_renames: list[tuple[str, str]] = dc_field(default_factory=list)
     multi_county_places: list[str] = dc_field(default_factory=list)
@@ -407,6 +442,56 @@ def _excerpt(
     return " ".join(parts)
 
 
+def _retire_namesakes(
+    session: Session,
+    places: dict[tuple[str, str], Place],
+    *,
+    dry_run: bool,
+    only_project_id: int | None,
+) -> list[str]:
+    """Take back what an earlier pass derived for a township from its namesake.
+
+    A county that came from the namesake cannot vouch for it: then the row's county is
+    known only if another citation states it.
+    """
+    from tracker.dedup import county_key
+    from tracker.models import Source
+    from tracker.upsert import recompute_from_sources
+
+    query = select(Source).where(
+        Source.extractor == EXTRACTOR, Source.excerpt.ilike("% township, %")
+    )
+    if only_project_id is not None:
+        query = query.where(Source.project_id == only_project_id)
+    retired = []
+    for source in session.scalars(query).all():
+        named = _TOWNSHIP_CITED_RE.search(source.excerpt or "")
+        place = lookup(named[1], named[2], places) if named else None
+        if named is None or place is None:
+            continue
+        project = source.project
+        derived = json.loads(source.claims or "{}")
+        county = project.county
+        if "county" in derived:
+            others = [json.loads(s.claims or "{}") for s in project.sources if s.id != source.id]
+            stated = {county_key(c["county"]) for c in others if c.get("county")}
+            county = county if county_key(county) in stated else None
+        if not is_namesake(named[1], county, place):
+            continue
+        retired.append(f"{named[1]}, {named[2]} (#{project.id})")
+        if dry_run:
+            continue
+        if (project.lat, project.lon) == (derived.get("lat"), derived.get("lon")):
+            project.lat = project.lon = None
+        if county is None and project.county == derived.get("county"):
+            project.county = None
+        project.sources.remove(source)
+        session.delete(source)
+        session.flush()
+        recompute_from_sources(session, project)
+    return retired
+
+
 def run(
     session: Session,
     *,
@@ -431,6 +516,9 @@ def run(
     places = load_places(data_dir)
     report = GeoReport()
 
+    report.namesakes_retired = _retire_namesakes(
+        session, places, dry_run=dry_run, only_project_id=only_project_id
+    )
     # Canonicalise before deriving: the derived values use Census spellings, so
     # leaving the existing ones alone would mean one database holding both forms.
     report.county_renames = canonicalise_counties(session, data_dir, dry_run=dry_run)
@@ -453,6 +541,9 @@ def run(
         if place is None:
             report.unmatched += 1
             report.unmatched_places.append(f"{project.city}, {project.state}")
+            continue
+        if is_namesake(project.city, project.county, place):
+            report.namesakes.append(f"{project.city}, {project.state}")
             continue
 
         claims: dict[str, object] = {}
@@ -498,7 +589,9 @@ def run(
                 )
             ],
         )
-        upsert_record(session, record)
+        # To this row, not to whichever the key finds: with two rows of one operator in one
+        # town the other took it, and this one was looked up again every night.
+        upsert_record(session, record, route_to=project.id)
 
     return report
 
@@ -514,6 +607,7 @@ __all__ = [
     "Place",
     "canonicalise_counties",
     "county_names",
+    "is_namesake",
     "load_places",
     "lookup",
     "place_aliases",
