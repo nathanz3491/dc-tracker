@@ -3673,6 +3673,32 @@ def test_a_news_watch_estimate_gives_way_to_the_date_sec_gives(session):
     assert session.scalar(select(Source.published_at)) == FILED
 
 
+@pytest.mark.parametrize(
+    ("label", "kept"),
+    [("enrich:search", dt.datetime(2026, 7, 13)), ("feeds", None)],
+    ids=["found by a search", "known already"],
+)
+def test_a_searchs_day_is_kept_only_where_the_pages_own_can_replace_it(session, label, kept):
+    """The label is all that tells Google's date from the page's, so a page the queue knew
+    from elsewhere keeps its empty date for the page to fill."""
+    from tracker.ingest.crawl import ExtractionOutcome, record_url
+
+    found = dt.datetime(2026, 7, 13)
+    session.add(IngestUrl(url=URL, run_id="q", status="discovered", feed=label))
+    session.flush()
+
+    def dated() -> dt.datetime | None:
+        return session.scalar(select(IngestUrl.published_at).where(IngestUrl.url == URL))
+
+    record_url(session, "a", ExtractionOutcome(URL, "fetch_error", error="HTTP 403"), found=found)
+    assert dated() == kept, "a page not read yet is dated too, for the read that comes"
+    own = dt.datetime(2026, 7, 20)
+    record_url(session, "b", ExtractionOutcome(URL, "ok", published_at=own), found=found)
+    assert dated() == own, "the page's own date, though it is the later one"
+    record_url(session, "c", ExtractionOutcome(URL, "ok"), found=found)
+    assert dated() == own
+
+
 def test_a_date_the_queue_already_holds_is_not_overwritten_by_sec(session):
     """`record_url` fills and never overwrites, for a filing as for any page."""
     session.add(

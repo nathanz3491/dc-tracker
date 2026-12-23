@@ -4303,8 +4303,18 @@ def _origin(origins: dict[str, str] | None, url: str) -> str | None:
     return next((label for u, label in origins.items() if url_identity(u) == wanted), None)
 
 
+#: What the label of a page a search found begins with. Its date may be Google's rather
+#: than the page's, and the label is what says so.
+_FOUND_BY_SEARCH: Final = ("watch:", "enrich:search")
+
+
 def record_url(
-    session: Session, run_id: str, outcome: ExtractionOutcome, *, origin: str | None = None
+    session: Session,
+    run_id: str,
+    outcome: ExtractionOutcome,
+    *,
+    origin: str | None = None,
+    found: dt.datetime | None = None,
 ) -> None:
     """Upsert the per-URL outcome.
 
@@ -4312,6 +4322,10 @@ def record_url(
     (`ingest_url.feed`: "enrich:search", "watch:#1543"). Before 2026-10-18 a URL
     enrich found carried no label at all: 178 of about 205 touched on 10-17, the
     Kuna go-live among them, so nobody could say which method found news.
+
+    `found` is the day the search that found the URL gave it. It fills an empty date, and
+    only on a row a search found: the page's own date replaces it whenever a later read
+    learns one, and nothing but that label tells the two apart.
 
     This table is why re-running a URL list is cheap: URLs already `ok` are
     skipped, and `--retry-failed` can target just the ones that were not.
@@ -4368,13 +4382,15 @@ def record_url(
     # None is what makes a cache hit harmless — cached bodies are text with the
     # metadata already stripped, so they always report None, and without this a
     # re-extraction run would erase every date the original fetch found.
-    # Except a news-watch row's: its date is a search result's estimate ("3 days
-    # ago"), and the page's own is better. For a filing, whose page states none, the
-    # page's own is the date SEC filed it, which `run` puts on the result.
-    if outcome.published_at is not None and (
-        row.published_at is None or (row.feed or "").startswith("watch:")
-    ):
-        row.published_at = outcome.published_at
+    # Except where a search found the page: the date there may be the result's estimate
+    # ("3 days ago"), and the page's own is better. For a filing, whose page states
+    # none, the page's own is the date SEC filed it, which `run` puts on the result.
+    by_search = (row.feed or "").startswith(_FOUND_BY_SEARCH)
+    if outcome.published_at is not None:
+        if row.published_at is None or by_search:
+            row.published_at = outcome.published_at
+    elif by_search and row.published_at is None:
+        row.published_at = found
     session.flush()
 
 
@@ -4902,6 +4918,7 @@ def run(
     focus: str | None = None,
     about: Callable[[str], bool] | None = None,
     origins: dict[str, str] | None = None,
+    dates: Mapping[str, dt.datetime] | None = None,
     filing_dates: FilingDates | None = None,
     require_figure: bool = True,
 ) -> IngestReport:
@@ -4914,7 +4931,10 @@ def run(
     the campus.
 
     `origins` maps a URL to how it was found, for the queue's record of a URL it did
-    not hold (:func:`record_url`).
+    not hold (:func:`record_url`). `dates` maps one to the day the search that found it
+    gave: the last resort, for a page that states no date of its own and that neither the
+    queue nor SEC dates. It then goes where a news-watch find's date goes, to the prompt,
+    the citation and the queue row.
 
     **A filing is dated by SEC, because its page cannot be.** An EDGAR document states
     no publication date, so a page of one that no date reached is dated from SEC's own
@@ -5054,6 +5074,18 @@ def run(
         # The date the prompt resolves "next year" against: SEC's, over a news-watch
         # row's estimate, which can be years later than a filing found by a search.
         published.update({url: when.date().isoformat() for url, when in filed.items()})
+    # A page the queue does not date is dated here, for the prompt and the citation in one
+    # write, as a filing is: by its own word, else by the search that found it. The
+    # citation is written before the queue row, so left to the queue it stood undated, and
+    # so never out of date, until the night's next `backfill dates`.
+    learned = {
+        r.url: day
+        for r in [*cached, *fetched]
+        if r.ok
+        and r.url not in published
+        and (day := r.published_at or (dates or {}).get(r.url)) is not None
+    }
+    published.update({url: day.date().isoformat() for url, day in learned.items()})
     # Read here, on this thread, for the same reason as `published`: the workers
     # below must not touch the session.
     last_good = (
@@ -5108,8 +5140,7 @@ def run(
             prompt=prompt,
             extractor=extractor,
             settings=settings,
-            published_date=published.get(result.url)
-            or (result.published_at.date().isoformat() if result.published_at else "unknown"),
+            published_date=published.get(result.url, "unknown"),
             focus=focus,
         )
 
@@ -5135,6 +5166,16 @@ def run(
                 over.append(why)
         return bool(over)
 
+    def note(outcome: ExtractionOutcome) -> None:
+        url = outcome.url
+        record_url(
+            session,
+            run_id,
+            outcome,
+            origin=_origin(origins, url),
+            found=dates.get(url) if dates else None,
+        )
+
     consumed = 0
     for result, outcome in map_ordered(
         to_read,
@@ -5147,14 +5188,14 @@ def run(
         if not result.ok:
             report.fetch_error += 1
             log.warning("fetch failed: %s (%s)", result.url, result.error)
-            record_url(session, run_id, outcome, origin=_origin(origins, outcome.url))
+            note(outcome)
             _checkpoint(session, dry_run)
             continue
 
         if outcome.unchanged:
             report.skipped_unchanged += 1
             log.info("unchanged since its last read under this prompt: %s", result.url)
-            record_url(session, run_id, outcome, origin=_origin(origins, outcome.url))
+            note(outcome)
             _checkpoint(session, dry_run)
             continue
 
@@ -5214,7 +5255,7 @@ def run(
                     # not make the duplicate. See `gatekeeper`.
                     arbiter=record_arbiter,
                     reading=reading,
-                    read_dates=filed,
+                    read_dates=learned | filed,
                     require_figure=require_figure,
                 )
             except HeldBroken as exc:
@@ -5279,7 +5320,7 @@ def run(
             if upsert.duplicate_of is not None:
                 report.duplicates_flagged += 1
 
-        record_url(session, run_id, outcome, origin=_origin(origins, outcome.url))
+        note(outcome)
         _checkpoint(session, dry_run)
 
     if over:

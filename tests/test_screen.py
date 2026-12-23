@@ -47,6 +47,19 @@ def test_media_files_and_attachment_pages_are_not_articles():
     assert screen.not_news("https://a.test/news/hyperscale-campus.html") is None
 
 
+def test_a_file_is_known_by_its_ending_alone():
+    """The one rule research's finds are held to as well as the queue's."""
+    assert screen.file_kind("https://a.test/minutes.pdf?download=1")
+    assert screen.file_kind("https://a.test/exhibit.XLSX")
+    for page in (
+        "https://a.test/page/9/?attachment_id=42",
+        "https://a.test/read?file=minutes.pdf",
+        "https://seekingalpha.com/article/1",
+        "https://a.test",
+    ):
+        assert screen.file_kind(page) is None
+
+
 def test_a_translated_copy_of_a_page_is_set_aside_and_the_english_one_kept():
     """Google's data-center site serves every page again in twelve translations."""
     assert screen.not_news("https://datacenters.google/intl/fi_ALL/locations/hamina-finland/")

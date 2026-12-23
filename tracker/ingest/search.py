@@ -63,6 +63,7 @@ from tracker.ingest.discover import (
     load_config,
     normalize_haystack,
     queue_candidates,
+    result_date,
 )
 from tracker.llm import Extractor, LLMError, parse_json_object
 from tracker.models import utcnow
@@ -257,7 +258,8 @@ class SearchHit:
     snippet: str = ""
     query: str = ""
     #: When the result says it was published, as the backend wrote it ("3 days
-    #: ago", "Oct 7, 2026"). Only the news search fills it.
+    #: ago", "Oct 7, 2026"). Only Serper fills it, and its plain web search as a
+    #: calendar day (`SerperProvider.search`).
     date: str = ""
     #: The outlet the backend names, for a news result.
     source: str = ""
@@ -554,16 +556,31 @@ class SerperProvider:
         self._counting = threading.Lock()
 
     def search(self, query: str, *, limit: int = 10) -> list[SearchHit]:
+        """Web results for `query`, each dated by the day Google gives it, where it gives one.
+
+        The date used to be dropped here, though many of the pages research finds state
+        none of their own: 1,759 of the 4,174 it found by search and read in December 2026
+        had none. As the day itself ("2026-10-07") and not as Google words it, because
+        `CachedProvider` hands these results out for a week and "3 days ago" would move
+        with them.
+        """
         response = self._post(
             self.ENDPOINT, {"q": query, "num": min(limit, 10), "gl": "us", "hl": "en"}
         )
         payload = _payload(response, "Serper")
+        now = utcnow()
+
+        def day(item: dict[str, Any]) -> str:
+            when = result_date(str(item.get("date") or ""), now)
+            return when.date().isoformat() if when else ""
+
         return [
             SearchHit(
                 url=item.get("link", ""),
                 title=item.get("title", ""),
                 snippet=item.get("snippet", ""),
                 query=query,
+                date=day(item),
             )
             for item in _items(payload.get("organic"))
             if item.get("link")

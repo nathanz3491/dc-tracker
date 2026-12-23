@@ -78,12 +78,13 @@
 <text x="649.0" y="485.9" font-size="10" fill="#5C6B73" text-anchor="middle">its own citations, re-read</text>
 <text x="649.0" y="499.5" font-size="10" fill="#5C6B73" text-anchor="middle">round 1 only</text>
 <polyline points="456.0,521.0 474.0,521.0 474.0,232.0 514.0,232.0" fill="none" stroke="#5C6B73" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#a5C6B73)"/>
-<rect x="844.0" y="232.0" width="186.0" height="86.0" rx="7" fill="#F7F9F9" stroke="#B9C6CC" stroke-width="1.3"/>
-<text x="937.0" y="252.3" font-size="12.5" fill="#16242E" text-anchor="middle" font-weight="700">Pooled, then filtered</text>
-<text x="937.0" y="269.3" font-size="10" fill="#5C6B73" text-anchor="middle">de-duplicated across harvesters;</text>
-<text x="937.0" y="282.9" font-size="10" fill="#5C6B73" text-anchor="middle">publishers seed/sources.toml</text>
-<text x="937.0" y="296.5" font-size="10" fill="#5C6B73" text-anchor="middle">ignores are dropped; a closed</text>
-<text x="937.0" y="310.1" font-size="10" fill="#5C6B73" text-anchor="middle">publisher's pages go last</text>
+<rect x="844.0" y="232.0" width="186.0" height="94.0" rx="7" fill="#F7F9F9" stroke="#B9C6CC" stroke-width="1.3"/>
+<text x="937.0" y="249.5" font-size="12.5" fill="#16242E" text-anchor="middle" font-weight="700">Pooled, then filtered</text>
+<text x="937.0" y="266.5" font-size="10" fill="#5C6B73" text-anchor="middle">de-duplicated across harvesters;</text>
+<text x="937.0" y="280.1" font-size="10" fill="#5C6B73" text-anchor="middle">files and the publishers</text>
+<text x="937.0" y="293.7" font-size="10" fill="#5C6B73" text-anchor="middle">seed/sources.toml ignores are</text>
+<text x="937.0" y="307.3" font-size="10" fill="#5C6B73" text-anchor="middle">dropped; a closed publisher's</text>
+<text x="937.0" y="320.9" font-size="10" fill="#5C6B73" text-anchor="middle">pages go last</text>
 <rect x="844.0" y="362.0" width="186.0" height="92.0" rx="7" fill="#EDF1F2" stroke="#B9C6CC" stroke-width="1.3"/>
 <text x="937.0" y="378.5" font-size="12.5" fill="#16242E" text-anchor="middle" font-weight="700">Read and extract</text>
 <text x="937.0" y="395.5" font-size="10" fill="#5C6B73" text-anchor="middle">about this row only, and never</text>
@@ -92,9 +93,9 @@
 <text x="937.0" y="436.3" font-size="10" fill="#5C6B73" text-anchor="middle">is skipped for free</text>
 <text x="937.0" y="449.9" font-size="10" fill="#5C6B73" text-anchor="middle">(--reread asks anyway)</text>
 <polyline points="806.0,352.0 825.0,352.0 825.0,275.0 844.0,275.0" fill="none" stroke="#5C6B73" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#a5C6B73)"/>
-<polyline points="937.0,318.0 937.0,362.0" fill="none" stroke="#5C6B73" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#a5C6B73)"/>
-<rect x="900.9" y="323.0" width="72.1" height="15" fill="#FFFFFF" opacity="0.94"/>
-<text x="937.0" y="334.0" font-size="10" fill="#5C6B73" text-anchor="middle" font-weight="700">unread only</text>
+<polyline points="937.0,326.0 937.0,362.0" fill="none" stroke="#5C6B73" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#a5C6B73)"/>
+<rect x="900.9" y="327.0" width="72.1" height="15" fill="#FFFFFF" opacity="0.94"/>
+<text x="937.0" y="338.0" font-size="10" fill="#5C6B73" text-anchor="middle" font-weight="700">unread only</text>
 <rect x="1076.0" y="344.0" width="190.0" height="92.0" rx="7" fill="#FDF6E9" stroke="#D9891F" stroke-width="1.3"/>
 <text x="1171.0" y="387.7" font-size="13" fill="#16242E" text-anchor="middle" font-weight="700">Did the round fill</text>
 <text x="1171.0" y="404.7" font-size="10" fill="#5C6B73" text-anchor="middle">a field that was empty?</text>

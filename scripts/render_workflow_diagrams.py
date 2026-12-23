@@ -362,8 +362,8 @@ def enrich() -> Canvas:
     c.arrow([derive.right(), (474, derive.cy), (474, 232), (514, 232)])
 
     pool = c.box(
-        844, 232, 186, 86, "Pooled, then filtered",
-        ["de-duplicated across harvesters;", "publishers seed/sources.toml", "ignores are dropped; a closed", "publisher's pages go last"],
+        844, 232, 186, 94, "Pooled, then filtered",
+        ["de-duplicated across harvesters;", "files and the publishers", "seed/sources.toml ignores are", "dropped; a closed publisher's", "pages go last"],
         role="panel",
     )
     read = c.box(

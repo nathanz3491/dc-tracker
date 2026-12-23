@@ -219,7 +219,6 @@ _NOT_A_PLACE: Final = frozenset({"various", "multiple", "tbd", "unknown", "n/a",
 _DC_SUFFIX = re.compile(r"\s+(data\s*cent(er|re)s?|datacent(er|re)s?)$", re.I)
 _ADMIN = re.compile(r"\b(count(?:y|ies)|parish(?:es)?|boroughs?)\b", re.I)
 _CODENAME = re.compile(r"\bproject\s+[a-z0-9][\w-]*", re.I)
-_COARSE = re.compile(r"\b(week|month|year)s?\s+ago\b", re.I)
 _WORDS = re.compile(r"[^A-Za-z0-9\u00c0-\u024f]+")
 #: A builder's site code: "IAD3", "MP2", "AZ15", "VA-2" (split to "VA 2").
 _SITE_CODE = re.compile(r"[A-Za-z]{1,4} ?\d{1,3}[A-Za-z]?")
@@ -899,14 +898,6 @@ def due(
 # --- Judging results ----------------------------------------------------------------
 
 
-def _naive_utc(when: dt.datetime | None) -> dt.datetime | None:
-    if when is None:
-        return None
-    if when.tzinfo is not None:
-        when = when.astimezone(dt.UTC).replace(tzinfo=None)
-    return when
-
-
 def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
     """(result, its headline and snippet, the date to store) for each result worth
     judging: a page on a usable host, in English, dated inside the window.
@@ -930,7 +921,7 @@ def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
     next search starts where this one ended; one queued and set aside comes back when
     its publisher is read again."""
     from tracker.ingest import screen
-    from tracker.ingest.discover import _news_date
+    from tracker.ingest.discover import _news_date, result_date
     from tracker.ingest.search import is_useful_host
     from tracker.normalize import looks_english
 
@@ -941,15 +932,10 @@ def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
         if not looks_english(text):
             continue
         raw = getattr(hit, "date", "") or ""
-        when = _naive_utc(_news_date(raw, now))
+        when = _news_date(raw, now)
         if when is not None and when < query.since - SLACK:
             continue
-        if when is not None and when > now + dt.timedelta(days=1):
-            when = None  # a date in the future is a misread, not news from tomorrow
-        # "3 weeks ago" is good enough to judge the window and not to store: the
-        # model resolves "next month" against the stored date. The page's own date
-        # fills it when the article is read.
-        yield hit, text, (None if _COARSE.search(raw) else when)
+        yield hit, text, result_date(raw, now)
 
 
 def judge(

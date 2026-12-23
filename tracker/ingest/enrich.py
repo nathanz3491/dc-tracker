@@ -48,11 +48,12 @@ from tracker.config import Settings, get_settings
 from tracker.gaps import FILLED, NOT_APPLICABLE, FieldState, for_project
 from tracker.llm import LLMUnavailable, spend_stage
 from tracker.llm import judgement_extractor as _judgement_extractor
-from tracker.models import IngestUrl, Project, Source
+from tracker.models import IngestUrl, Project, Source, utcnow
 from tracker.spend import CEILING_REACHED, ceiling_reached
 from tracker.vocab import TRACKED_FIELDS
 
 if TYPE_CHECKING:
+    from tracker.ingest.discover import Refusing
     from tracker.ingest.fetch import Fetcher
     from tracker.llm import Extractor
 
@@ -97,6 +98,8 @@ class Harvest:
     urls: list[str] = dc_field(default_factory=list)
     skipped: str | None = None
     note: str | None = None
+    #: The day a search gave each of `urls` it gave one for (`crawl.run(dates=)`).
+    dates: dict[str, dt.datetime] = dc_field(default_factory=dict)
 
 
 @dataclass
@@ -117,7 +120,8 @@ class Round:
 
     @property
     def urls(self) -> list[str]:
-        """Every URL this round harvested, best first, minus the ignored publishers.
+        """Every URL this round harvested, best first, minus the ignored publishers and
+        the files.
 
         **One place, five harvesters.** Only `harvest_search` filters hosts today;
         the queue, retry, archive and refresh harvesters apply nothing. Doing it
@@ -126,9 +130,12 @@ class Round:
 
         **Before the batch slice, not after.** `run()` takes `fresh[:max_articles]`,
         so an ignored host filtered later would still have eaten the round's budget
-        and `articles_read` would count pages that were never read.
+        and `articles_read` would count pages that were never read. A PDF did just that:
+        nothing takes text from one, and 24 to 48 a night took a place among the pages
+        research reads (`screen.file_kind`).
         """
         from tracker import policy as policy_mod
+        from tracker.ingest import screen
 
         seen: list[str] = []
         for harvest in self.harvests:
@@ -136,7 +143,7 @@ class Round:
                 if url not in seen:
                     seen.append(url)
         kept, _ignored = policy_mod.load().partition(seen)
-        return kept
+        return [url for url in kept if not screen.file_kind(url)]
 
 
 @dataclass
@@ -354,16 +361,18 @@ def harvest_queue(session: Session, project_id: int) -> Harvest:
 
     implied = newsroom_companies()
 
-    identities = [i for i in project_identities(session) if i.project_id == project_id]
+    identities = project_identities(session, project_id=project_id)
     if not identities:
         return Harvest("queue", skipped="project has no company/locality to match on")
 
-    rows = session.scalars(select(IngestUrl).where(IngestUrl.status == "discovered")).all()
+    # Two columns, not the rows: this runs for every row of a pass, over the whole queue.
+    rows = session.execute(
+        select(IngestUrl.url, IngestUrl.title).where(IngestUrl.status == "discovered")
+    ).all()
     hits = [
-        r.url
-        for r in rows
-        if matches_known_project(r.url, r.title, identities, implied_companies=implied)
-        == project_id
+        url
+        for url, title in rows
+        if matches_known_project(url, title, identities, implied_companies=implied) == project_id
     ]
     return Harvest("queue", hits, note=f"{len(rows)} candidate(s) in the queue")
 
@@ -380,20 +389,19 @@ def harvest_retry(session: Session, project_id: int) -> Harvest:
         matches_known_project,
         newsroom_companies,
         project_identities,
-        retryable,
+        retry_line,
     )
 
     implied = newsroom_companies()
-    identities = [i for i in project_identities(session) if i.project_id == project_id]
+    identities = project_identities(session, project_id=project_id)
     if not identities:
         return Harvest("retry", skipped="project has no company/locality to match on")
 
-    rows = retryable(session)
+    rows = session.execute(retry_line(IngestUrl.url, IngestUrl.title)).all()
     hits = [
-        r.url
-        for r in rows
-        if matches_known_project(r.url, r.title, identities, implied_companies=implied)
-        == project_id
+        url
+        for url, title in rows
+        if matches_known_project(url, title, identities, implied_companies=implied) == project_id
     ]
     return Harvest("retry", hits, note=f"{len(rows)} previously-failed URL(s)")
 
@@ -485,7 +493,7 @@ def harvest_archive(
     if sweep.skipped:
         return Harvest("archive", skipped=sweep.skipped)
 
-    identities = [i for i in project_identities(session) if i.project_id == project_id]
+    identities = project_identities(session, project_id=project_id)
     if not identities:
         return Harvest("archive", skipped="project has no company/locality to match on")
 
@@ -525,7 +533,7 @@ def harvest_search(
     still offered to this one, which re-sending the query was the only way to get.
     """
     from tracker.ingest import wiki
-    from tracker.ingest.discover import load_config
+    from tracker.ingest.discover import load_config, result_date
     from tracker.ingest.search import (
         QuotaExhausted,
         SearchError,
@@ -553,6 +561,8 @@ def harvest_search(
         return Harvest("search", skipped="project has no company/locality to anchor a query")
 
     urls: list[str] = []
+    dates: dict[str, dt.datetime] = {}
+    now = utcnow()
     ran = reused = 0
     note = ""
     for query in queries:
@@ -575,6 +585,8 @@ def harvest_search(
         for hit in hits:
             if is_useful_host(hit.url) and hit.url not in urls:
                 urls.append(hit.url)
+                if (day := result_date(hit.date, now)) is not None:
+                    dates[hit.url] = day
 
     wiki_urls = [u for u in urls if wiki.is_wikipedia(u)]
     mined = 0
@@ -600,7 +612,7 @@ def harvest_search(
     note += f" via {provider_name(provider)}"
     if mined:
         note += f"; {mined} wikipedia reference(s)"
-    return Harvest("search", urls, note=note)
+    return Harvest("search", urls, note=note, dates=dates)
 
 
 def harvest_refresh(session: Session, project_id: int) -> Harvest:
@@ -751,6 +763,7 @@ def run(
     budget: int | None = None,
     reread: bool = False,
     focus: bool = True,
+    publishers: tuple[Callable[[str], bool], dict[str, Refusing]] | None = None,
 ) -> EnrichReport:
     """Recruit every method against one project until rounds stop paying.
 
@@ -770,6 +783,10 @@ def run(
     per-round cap, and a project then read that share once a round, up to six
     times over — see `run_many`.
 
+    `publishers` is `discover.unreadable_now`'s answer, for a caller that works several
+    rows and asks once: which pages nothing can read, and the refusing publishers behind
+    that. It is kept up to date here as pages are read (`discover.relearn`).
+
     **A last stage settles what the sources disagree about.** Adding sources is
     what creates contested fields — two publishers, two figures, both quoted — and
     until now the run ended by handing that disagreement to a sort: quote-backed
@@ -779,12 +796,7 @@ def run(
     picks one with a reason or refuses. `skip_settle` turns it off.
     """
     from tracker.ingest import crawl
-    from tracker.ingest.discover import (
-        readable_first,
-        refusing_publishers,
-        reopened_names,
-        unreadable_test,
-    )
+    from tracker.ingest.discover import readable_first, relearn, unreadable_now
 
     settings = settings or get_settings()
     project = session.get(Project, project_id)
@@ -813,10 +825,7 @@ def run(
     assert project is not None
 
     tried: set[str] = project_urls(session, project_id)
-    reopened = reopened_names(session)
-    unreadable = unreadable_test(
-        cache_dir, reopened=reopened, refusing=refusing_publishers(session, reopened=reopened)
-    )
+    unreadable, refusing = publishers or unreadable_now(session, cache_dir)
     #: Every query this run has sent, with its hits. See `harvest_search`.
     searched: dict[str, list] = {}
     spent = 0
@@ -949,7 +958,9 @@ def run(
                 existing_only=focus,
                 route=focus_route(project) if focus else None,
                 origins=_origins(current.harvests),
+                dates={url: day for h in current.harvests for url, day in h.dates.items()},
             )
+        relearn(session, refusing, batch)
         # A page skipped as unchanged cost nothing and is not counted against the
         # article budget, so the share it would have taken goes to a page that is new.
         current.unchanged = ingest.skipped_unchanged
@@ -1253,7 +1264,13 @@ def run_many(
 
     `max_articles` is the budget for the whole batch, not per project, so one
     obscure project cannot consume a run aimed at thirty.
+
+    **Which publishers refuse every read is worked out once as well**, from the last
+    answer of every page ever tried: a second over the 44,000 of 2026-12-23, which each of
+    a night's 200 or so rows used to spend again.
     """
+    from tracker.ingest.discover import unreadable_now
+
     settings = settings or get_settings()
     batch = BatchReport()
 
@@ -1293,6 +1310,7 @@ def run_many(
     # use passes to the ones after it, so the ceiling holds and nothing is stranded.
     spent = 0
     unreached = list(project_ids)
+    publishers = None
     for project_id in project_ids:
         # Every project reads articles through the model, and settles what it
         # finds with another: the night's money is asked about before each one.
@@ -1312,6 +1330,7 @@ def run_many(
             break
         share = min(remaining, max(1, remaining // len(unreached)))
         unreached.remove(project_id)
+        publishers = publishers or unreadable_now(session, kwargs.get("cache_dir"))
         report = run(
             session,
             project_id,
@@ -1324,6 +1343,7 @@ def run_many(
             dry_run=dry_run,
             sweep=sweep,
             target_fields=target_fields,
+            publishers=publishers,
             **kwargs,
         )
         spent += report.articles_read

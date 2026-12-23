@@ -888,6 +888,29 @@ def test_serper_parses_organic_results():
 
 
 @respx.mock
+def test_a_web_result_keeps_the_day_google_gives_it(monkeypatch):
+    """The news search kept its dates and this one dropped them. Kept as the day itself:
+    `cached` hands the results out for a week, and "3 days ago" would move with them."""
+    import datetime as dt
+
+    monkeypatch.setattr(srch, "utcnow", lambda: dt.datetime(2026, 12, 23, 10, 0))
+    said = ["3 days ago", "Oct 7, 2026", "3 weeks ago", "Jan 2, 2031", None]
+    respx.post(srch.SerperProvider.ENDPOINT).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "organic": [
+                    {"link": f"https://a.example/{n}", "title": "A", "date": date}
+                    for n, date in enumerate(said)
+                ]
+            },
+        )
+    )
+    hits = srch.SerperProvider(settings_with(serper_api_key="k")).search("q")
+    assert [h.date for h in hits] == ["2026-12-20", "2026-10-07", "", "", ""]
+
+
+@respx.mock
 def test_a_provider_swap_needs_no_change_anywhere_else():
     """The point of the protocol: `run()` never learns which engine answered."""
     respx.get(srch.BraveProvider.ENDPOINT).mock(
