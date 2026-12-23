@@ -202,6 +202,10 @@ def test_a_fit_ranks_what_gave_something_over_what_gave_nothing():
     assert pagescore.auc([True] * 40 + [False] * 80, [-r for r in every], [1.0] * 120) > 0.9
     assert pagescore.auc([False] * 80 + [True] * 40, every, [1.0] * 120) > 0.9
     assert pagescore.auc([True, True], [1, 2], [1, 1]) is None, "nothing to compare with"
+    # Measured against the pages held out, not the ones learned from: beside empty pages
+    # alone, one that names a campus stands at the top.
+    beside = pagescore.fit(learn, gave, [1.0] * len(gave), held[pagescore.NOTHING])
+    assert sum(beside.ranks(held[pagescore.SAME])) / 40 > 0.9 > same
 
 
 def test_a_saved_model_scores_as_the_one_fitted(db_path, model):
@@ -212,6 +216,28 @@ def test_a_saved_model_scores_as_the_one_fitted(db_path, model):
     assert not list(db_path.parent.glob("models/*.part")), (
         "the half-written file is moved, not left"
     )
+
+
+def test_a_crash_part_way_through_a_write_leaves_the_file_as_it_was(tmp_path):
+    path = tmp_path / "models" / "a.json"
+    pagescore._replace(path, lambda handle: handle.write(b"whole"))
+
+    def killed(handle) -> None:
+        handle.write(b"ha")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        pagescore._replace(path, killed)
+    assert path.read_bytes() == b"whole"
+
+
+def test_a_saved_cut_is_kept_inside_the_limits_and_a_broken_one_is_the_start(db_path, model):
+    path = db_path.parent / "models" / pagescore.CUT
+    for saved, used in ((0.9, pagescore.HIGHEST), (0.0, pagescore.LOWEST), (0.15, 0.15)):
+        path.write_text(json.dumps({"cut": saved, "night": "2026-12-24", "why": ""}))
+        assert pagescore.cut_of(db_path, model) == used
+    path.write_text('{"cut": ')
+    assert pagescore.cut_of(db_path, model) == 0.2
 
 
 # --- when it does nothing ---------------------------------------------------------------
@@ -918,6 +944,7 @@ def test_a_worse_model_does_not_replace_the_one_in_use(
     report = pagescore.train(session, db_path, tmp_path)
     assert report["kept"] == "the new one" and report["before"]["nothing"] > 0.9
     assert pagescore.load(db_path).about["fitted"] == today.isoformat()
+    assert pagescore.load(db_path).about["start"] == first.about["start"]
     assert len(pagescore.read_log(db_path)) == lines, "the back-test is the first model's alone"
 
 
@@ -930,9 +957,13 @@ def test_too_few_reads_fit_nothing(session, db_path, tmp_path, small):
 def test_what_was_skipped_does_not_teach_that_every_low_page_is_dull(session, db_path, tmp_path):
     """The sampled read counts for twenty; the page nobody read is ranked, not learned."""
     sample, unread, plain = "https://n.example/s", "https://n.example/u", "https://n.example/p"
+    seen = utcnow() - 9 * DAY
     queued(session, sample, status="no_project", attempts=1)
     aside(session, unread, attempts=1)
-    queued(session, plain, status="no_project", feed="enrich:search", attempts=3)
+    queued(
+        session, plain, status="no_project", feed="enrich:search", attempts=3,
+        first_seen_at=seen, last_tried_at=utcnow(),
+    )  # fmt: skip
     queued(session, "https://n.example/no-text", status="no_project")
     for url in (sample, unread, plain):
         cache_path(url, tmp_path).write_text(PROSE, encoding="utf-8")
@@ -945,6 +976,22 @@ def test_what_was_skipped_does_not_teach_that_every_low_page_is_dull(session, db
         unread: ("", 1, True),
         plain: ("no campus", 1, False),
     }
+    assert reads[plain].night == seen.date(), "a later try moved the date it was tried"
+
+
+def test_a_page_nobody_read_still_counts_in_the_rank(session, db_path, tmp_path, small):
+    """Ranked among read pages alone, each new model would take its fifth from what the last
+    one had left, and the same cut would set more and more aside."""
+    past(session, tmp_path)
+    for n in range(20):
+        row = aside(session, f"https://news.example/aside-{n}", title="dull headline", attempts=1)
+        cache_path(row.url, tmp_path).write_text(f"webinar tips on a campus {PROSE}")
+    reads = pagescore.past_reads(session, tmp_path, db_path=db_path)
+    fitted, held = pagescore._fit_to(reads, reads[-1].night, tmp_path)
+    assert fitted.about["held_out_pages"] == len(held) == 7 * 3 + 20
+    same = next(r for r in held if "/same-" in r.url)
+    # Under it: the week's seven empty pages, and the twenty that were not read.
+    assert fitted.page.ranks([same.page])[0] == pytest.approx(27 / 41, abs=0.03)
 
 
 def test_the_back_test_applies_the_new_campus_rule_as_it_stood_that_night(session, tmp_path):

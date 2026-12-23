@@ -2347,11 +2347,12 @@ def pending(
     re-dates 60 pages in one site-wide edit would otherwise fill the night's reads before
     another source's story from yesterday was reached.
 
-    **Within all of these, the most promising headline first** (`pagescore.headline_ranks`),
-    and newest first between equals or when there is no model to ask. The classes above
-    decide what kind of page is read; the headline says which of a kind is worth the money
-    if it runs out part-way. Over five weeks of news reads, newest first put 42% of the
-    pages that added something in the first half of a night and best headline first 76%.
+    **Within all of these, the most promising headline first** (`pagescore.headline_ranks`).
+    Between equals, or with no model to ask, newest first, and the rest oldest first as
+    ever. The classes above decide what kind of page is read; the headline says which of a
+    kind is worth the money if it runs out part-way. Over five weeks of news reads, newest
+    first put 43% of the pages that added something in the first half of a night and best
+    headline first 72%.
 
     **Before any of it, in every order, the results that decide a flag**
     (:func:`deciding`): the news watch's finds about a campus that is late by the

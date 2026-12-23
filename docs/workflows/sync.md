@@ -654,7 +654,7 @@ prioritising after would reorder a batch that was already chosen:
    when the night ends those reads say what skipping costs and move the cut a step, down when
    the estimate's upper end passes 2% of the useful pages. Launched on 12-08 from what had
    been read by then, it would have set aside 63 pages a night to 12-22, a quarter of the
-   empty reads, and lost 5 of 620 useful ones. `tracker queue score` shows the cut, what it
+   empty reads, and lost 6 of 621 useful ones. `tracker queue score` shows the cut, what it
    is estimated to cost and what it set aside; `--undo` queues all of it again;
    `TRACKER_PAGE_SCORE=false` turns it off.
 
@@ -680,10 +680,10 @@ them come the night's weekly checks** of publishers refusing every read, one pag
 `tracker ingest queue --new-first` asks a different question, and is what the
 nightly loop's discovery step runs. It reads the classes below in turn, and **within each
 the most promising headline first** (`pagescore.headline_ranks`: rule 8's score from the
-headline and address alone, which are known before a page is fetched), newest first between
-equals or when no model has been fitted. Over five weeks of news reads the first half of a
-night held 76% of the pages that added something read that way, and 42% newest first, which
-matters on a night the money or the limit runs out part-way.
+headline and address alone, which are known before a page is fetched), and between equals, or
+until a model has been fitted, newest first (the last class, oldest first). Over five weeks of
+news reads the first half of a night held 72% of the pages that added something read that way,
+and 43% newest first, which matters on a night the money or the limit runs out part-way.
 
 **The news goes first:** every article the
 feeds and archives offered that was published within the email's window

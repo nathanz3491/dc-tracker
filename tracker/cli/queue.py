@@ -733,7 +733,7 @@ def queue_score(
         typer.Option(
             "--nightly",
             help="File what the night's reads gave, move the cut one step and, once a week, "
-            "fit a new model. The nightly loop runs it last.",
+            "fit a new model. The nightly loop runs it in its morning report.",
         ),
     ] = False,
     train: Annotated[

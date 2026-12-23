@@ -109,10 +109,10 @@ HALF_LIFE_DAYS: Final = 120
 TAIL: Final = 0.1
 
 #: Words of a page's text the score reads. 500 did as well as 1,100 on the weeks of 12-06
-#: and 12-15 (0.83 and 0.76, 0.81 and 0.82 against 0.82 and 0.76, 0.81 and 0.82).
+#: and 12-15 (0.83 and 0.76, 0.81 and 0.82 against 0.82 and 0.74, 0.80 and 0.82).
 TEXT_WORDS: Final = 500
 TITLE_WORDS: Final = 40
-#: Slots the terms are hashed into. A page holds about 700 of them.
+#: Slots the terms are hashed into. A page holds about 600 of them.
 DIM: Final = 1 << 18
 #: The newest reads a fit learns from; 16,000 did no better.
 SAMPLE: Final = 12_000
@@ -290,8 +290,8 @@ def fit(
 
     Two regressions, "names no campus" and "adds something", each put on the scale of its
     spread over the held-out pages, then the second less the first. Neither does as well
-    alone: cutting the lowest fifth of five weeks' news pages lost 1.3% of the useful ones
-    on the difference, 2.1% on the first alone and 3.0% on the second.
+    alone: cutting the lowest fifth of five weeks' news pages lost 1.5% of the useful ones
+    on the difference, 2.8% on the first alone and 4.1% on the second.
     """
     np = _numpy()
     flat, out = _Flat(np, pages), _Flat(np, held_out)
@@ -722,8 +722,8 @@ def headline_ranks(session: Session, rows: Iterable[IngestUrl]) -> dict[int, flo
     """Queue row -> how promising its headline and address look; {} when nothing can say.
 
     It only orders the queue inside its classes, so being wrong costs nothing. Over five
-    weeks of news reads the first half of a night, best headline first, held 76% of the
-    pages that added something; newest first, which it replaces, held 42%.
+    weeks of news reads the first half of a night, best headline first, held 72% of the
+    pages that added something; newest first, which it replaces, held 43%.
     """
     from tracker import labels
     from tracker.config import get_settings
