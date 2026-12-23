@@ -719,6 +719,19 @@ the queue is read and before anything slow — the headline screen's model calls
 the queue as it found it. On a dry run it is rolled back, and the read that follows sees
 the queue as it stood.
 
+**A page the model failed on comes back the next night** (`discover.requeue_lost`, part of
+that same step). A page whose text was fetched and whose reading failed, because the
+provider was down or its reply could not be read, was tried, so it was in no queue, and
+the nightly read never looked at it again: 140 of the 156 pages lost to the outage of
+2026-12-01 had still been read by nobody three weeks later, and 38 from 11-02. They are
+that night's news, since the news is read first. Now they go back in the queue before the
+rules above run, so that each is held to them, and a story read through another copy in
+the meantime is not read twice; on the 12-23 queue that settled 18 of the 214 for free.
+**At most a quarter of what the crawl may read** (`discover.LOST_SHARE`), the latest
+night's first, and **three tries each in all** (`discover.MAX_SAME_FAILURES`), whatever
+each failed on. A provider that is down is [waited for](../ingesting.md#when-the-provider-stops-answering)
+first; this is for the outage that outlasts the wait.
+
 **Whatever the order, news of a campus past its date is read first**
 (`discover.deciding`): the news watch's finds about a campus that is late by the
 record. The console flags such a campus as a suspected delay once its go-live search
@@ -735,7 +748,8 @@ feeds and archives offered that was published within the email's window
 (`feed.REPORT_WINDOW_DAYS`, 60 days), newest first,
 whatever campus it names, because what the crawl reads tonight is mailed tomorrow. A
 2026-09-21 report of a lawsuit against a *tracked* campus used to sort behind 1,600
-backlog articles; it was read on 10-03 and mailed on 10-04 as news. **Then what was
+backlog articles; it was read on 10-03 and mailed on 10-04 as news. **Then the pages an
+earlier night lost at the model**, whoever had found them. **Then what was
 looked for on purpose**, the two taking turns, each newest first: the news watch's
 results, whatever their date (last night's follow-ups lead its share), and a
 builder's own posts — those its newsroom added since the night before
@@ -1137,8 +1151,7 @@ retry and named in the summary instead: a transient failure rarely repeats
 identically on three separate runs, and a structural one repeats every time.
 Measured on a copy of production, 9 URLs failing "reply truncated" had been tried 66
 times and 14 failing with one SSL error 190 times. `tracker ingest crawl --url` still
-reads one, and the retry after a starved reply no longer doubles past the configured
-token ceiling. **A Google redirect link is never retried**: nothing here may open one, so
+reads one. **A Google redirect link is never retried**: nothing here may open one, so
 a retry only repeats the refusal. The same test governs enrich's retry harvester and the
 queued leads `--prospect` hands the crawl.
 
@@ -1202,7 +1215,8 @@ Touching any of these means the poster is in scope. Re-render with
 | Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |
 | What search looks for | `tracker/ingest/search.py` — `_PLACE_TEMPLATES`, `rank_places`, `plan_queries`, `PlannedQuery.label`, `templates`; `tracker/normalize.py` — `state_name` |
 | Judging a template | `tracker/funnel.py` — `feed_group`, `survey`, `verdicts`; `tracker/ingest/search.py` — `LabelStat` |
-| Queue ordering and counts | `tracker/ingest/discover.py` — `deciding` (a late campus's watch finds, ahead of every order), `pending` (`known_first`, `new_first`; news first by `feed.REPORT_WINDOW_DAYS`, read in turn across sources by `in_turn` and `_source_of`, then the watch's finds in turn with builders' posts, a future date as none), `pending_split`, `pending_risk_count`, `failed`, `retryable`, `given_up`, `MAX_SAME_FAILURES`, `failure_summary` |
+| A page lost at the model comes back | `tracker/ingest/discover.py` — `requeue_lost`, `LOST_AT_THE_MODEL`, `LOST_SHARE`, `MAX_SAME_FAILURES`, `prepare_queue`, `pending`; `tracker/ingest/crawl.py` — `record_url` (the streak); `tracker/cli/ingest.py` — `_print_prepared` |
+| Queue ordering and counts | `tracker/ingest/discover.py` — `deciding` (a late campus's watch finds, ahead of every order), `pending` (`known_first`, `new_first`; news first by `feed.REPORT_WINDOW_DAYS`, read in turn across sources by `in_turn` and `_source_of`, then what an earlier night lost, then the watch's finds in turn with builders' posts, a future date as none), `pending_split`, `pending_risk_count`, `failed`, `retryable`, `given_up`, `MAX_SAME_FAILURES`, `failure_summary` |
 | Prospect | `tracker/prospect.py`; `tracker/roster.py` — `hunt_order`, `measure` |
 | Extract and refresh | `tracker/ingest/crawl.py` — `run` (`origins=`), `stale_sources`, `unchanged_reads`, `LastRead`, `record_url` (`origin=`), `_origin`, `failure_reason`, `MAX_REFRESH_BACKOFF`, `build_records(placeless=)`; `tracker/ingest/records.py` — `IngestReport.incomplete`, `IngestReport.not_a_data_center`; `tracker/ingest/vintage.py` — `EDITS`, `stands`, `settle` |
 | A re-read replaces its citation; drops are listed | `tracker/upsert.py` — `upsert_record`, `reinstate` (by hand only); `tracker/losses.py` — `find`, `restore`; `tracker/ingest/crawl.py` — `still_states`; `tracker/overnight.py` — `Night.list_losses` |

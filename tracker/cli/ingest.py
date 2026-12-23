@@ -453,14 +453,15 @@ def ingest_queue(
     Before choosing anything, the queue is tidied (`discover.prepare_queue`, which
     `tracker sync` shares): pages on a publisher closed to us or refusing every read,
     with nothing cached, are discarded, and put back once their publisher is readable
-    again; pages no campus story can be in, and every other copy of a story, are set
-    aside; and once a week a refusing publisher has one page read first, to see
-    whether it still refuses. Each step is reported. That tidying is committed before
-    the queue is read, so a dry run reports the queue as it stood.
+    again; pages an earlier night lost because the model failed come back, up to a
+    quarter of `--limit` and three tries each; pages no campus story can be in, and every
+    other copy of a story, are set aside; and once a week a refusing publisher has one
+    page read first, to see whether it still refuses. Each step is reported. That tidying
+    is committed before the queue is read, so a dry run reports the queue as it stood.
 
     Then the queue is read in order — the news-watch results that decide a flag, the
-    weekly checks, then with `--new-first` the recent news and the articles naming no
-    tracked campus — up to `--limit`. `--screen` first has a model read the headlines
+    weekly checks, then with `--new-first` the recent news, the pages an earlier night
+    lost and the articles naming no tracked campus — up to `--limit`. `--screen` first has a model read the headlines
     and set aside what cannot be campus news; the limit then counts what it kept.
     """
     _use_llm(llm_provider)
@@ -568,6 +569,11 @@ def _print_prepared(prep, *, dry_run: bool) -> None:
         console.print(
             f"[dim]{prep.requeued} discarded article(s) are back in the queue: their "
             "publisher answered its weekly check, or had a page read[/dim]"
+        )
+    if prep.lost:
+        console.print(
+            f"[dim]{prep.lost} page(s) an earlier night lost because the model failed "
+            f"{would} put back in the queue[/dim]"
         )
     if prep.refusing:
         worst = sorted(prep.refusing.values(), key=lambda r: (-r.pages, r.host))[:5]

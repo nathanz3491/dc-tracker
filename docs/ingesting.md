@@ -207,7 +207,8 @@ word is answered at once, it was only that call: it is tried once more and then 
 
 A command waits twenty minutes in all, and not past the end of the night
 (`TRACKER_NIGHT_ENDS_AT`, which the nightly loop sets). After that its calls fail as they
-come, one tried every five minutes, and the log says so. Nothing waits while it holds
+come, one tried every five minutes, and the log says so; the pages it could not read come
+back [the next night](workflows/sync.md#where-the-queued-rows-come-from). Nothing waits while it holds
 the database: a dry run, which keeps its writes open to the end, fails its call instead,
 because the console could not sign anybody in meanwhile. Ctrl-C ends a wait at once.
 

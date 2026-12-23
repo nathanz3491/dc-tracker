@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypeVar
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings, seed_path
@@ -2196,6 +2196,46 @@ def requeue_reopened(session: Session, unreadable: Callable[[str], bool]) -> int
     return len(rows)
 
 
+#: Outcomes in which a page was fetched and the model failed on it: the provider was
+#: down, or its reply could not be read. Nobody has read such a page.
+LOST_AT_THE_MODEL: Final = ("llm_error", "parse_error")
+
+#: Of what a crawl may read, the part it gives to pages an earlier night lost, as one in
+#: this many: after an outage that cost a whole night's reading, the next still has three
+#: quarters of its places for its own news.
+LOST_SHARE: Final = 4
+
+
+def requeue_lost(session: Session, *, limit: int | None = None) -> int:
+    """Put back in the queue the pages an earlier night lost at the model. Returns how many.
+
+    Nothing else in the nightly read looks at them: the queue holds what nobody has
+    tried, and these were tried. 140 of the 156 pages lost to the outage of 2026-12-01
+    had still been read by nobody three weeks later, and 38 from the one of 11-02: news
+    of its night each time, since the reading order puts that first. Enrich takes up a
+    failed page only for a campus its headline names.
+
+    At most `limit`, the latest night's first and in the order that night read them. Each
+    keeps its streak (`ingest_url.failures`), which is how :func:`pending` knows it and
+    reads it before the backlog, and `crawl.record_url` goes on counting it, so a page
+    that fails :data:`MAX_SAME_FAILURES` times in all is left alone.
+    """
+    stmt = (
+        select(IngestUrl)
+        .where(_worth_retrying(), IngestUrl.status.in_(LOST_AT_THE_MODEL))
+        .order_by(
+            func.date(IngestUrl.last_tried_at).desc(),
+            IngestUrl.last_tried_at.asc(),
+            IngestUrl.id.asc(),
+        )
+        .limit(limit)
+    )
+    rows = list(session.scalars(stmt))
+    for row in rows:
+        row.status, row.error = PENDING_URL_STATUS, None
+    return len(rows)
+
+
 def unreadable_now(
     session: Session, cache_dir: Path | None, *, path: Path | None = None
 ) -> tuple[Callable[[str], bool], dict[str, Refusing]]:
@@ -2223,6 +2263,8 @@ class QueuePrep:
     refusing: dict[str, Refusing]
     #: Discarded pages put back: their publisher answered, or a body was cached.
     requeued: int = 0
+    #: Pages an earlier night lost at the model, put back.
+    lost: int = 0
     #: Queued pages taken out of the queue as unreadable.
     discarded: int = 0
     #: Why each page set aside as no campus news was set aside, one entry a page.
@@ -2251,19 +2293,23 @@ def prepare_queue(
     1. learn which publishers refuse every read, and so which pages no fetch will
        read (:func:`unreadable_now`);
     2. put back the discarded pages that are readable again (:func:`requeue_reopened`);
-    3. discard the queued pages that are not, Google redirect links nobody has turned
-       into their page among them (:func:`discard_unreadable`);
-    4. set aside the pages no campus story can be in (:func:`set_aside_not_news`) --
+    3. put back the pages an earlier night lost at the model (:func:`requeue_lost`), at
+       most one in :data:`LOST_SHARE` of `limit`, the crawl's read limit -- before the
+       steps below, so that each is held to the rules of tonight, and is not read beside
+       a copy of its story;
+    4. discard the queued pages that are not readable, Google redirect links nobody has
+       turned into their page among them (:func:`discard_unreadable`);
+    5. set aside the pages no campus story can be in (:func:`set_aside_not_news`) --
        before the next step, so a page never read is not kept as a story's one copy;
-    5. set aside every other copy of a story (:func:`drop_same_story`);
-    6. with `probe`, put one page of each refusing publisher due its weekly check back
+    6. set aside every other copy of a story (:func:`drop_same_story`);
+    7. with `probe`, put one page of each refusing publisher due its weekly check back
        in the queue, to be read first (:func:`probe_refusing`); at most a tenth of
-       `limit`, the crawl's read limit, so a small crawl is not all checks. `tracker
-       sync` leaves this to the nightly queue read.
+       `limit`, so a small crawl is not all checks. `tracker sync` leaves this to the
+       nightly queue read.
 
     **One transaction, the caller's.** Every step writes through `session` and none
     commits: the caller opens it with `session_scope(engine, commit=not dry_run)`, so a
-    real run commits all six together and a dry run rolls all six back, and a run
+    real run commits all seven together and a dry run rolls all seven back, and a run
     that dies part-way leaves the queue as it found it rather than half tidied.
     Commit it **before** reading the queue for the crawl (:func:`pending`) and before
     anything slow, such as the headline screen's model calls: those then run on a
@@ -2291,6 +2337,7 @@ def prepare_queue(
 
     prep = QueuePrep(unreadable=unreadable, refusing=refusing)
     prep.requeued = requeue_reopened(session, unreadable)
+    prep.lost = requeue_lost(session, limit=max(1, limit // LOST_SHARE) if limit else None)
     prep.discarded = discard_unreadable(session, unreadable, refusing=refusing)
     not_news, prep.unset = set_aside_not_news(session)
     prep.not_news = [reason for _, reason in not_news]
@@ -2341,7 +2388,11 @@ def pending(
     the queue: a project's own press release never names its blocker, so an
     adversarial second source is the only way that fact is ever recorded.
 
-    **Second come what was looked for on purpose**: the news watch's results
+    **Behind it, what an earlier night lost at the model** (:func:`requeue_lost`): the
+    pages queued with a failure behind them, whoever found them. They were that night's
+    news and nobody has read them, so they do not wait with the backlog.
+
+    **Then what was looked for on purpose**: the news watch's results
     (`watch:#<id>`, :mod:`tracker.ingest.watch`), whatever their date, and a
     builder's own posts -- those its newsroom added since the last walk
     (:func:`watch_newsrooms`), and those about a campus the database does not hold,
@@ -2405,6 +2456,8 @@ def pending(
         news.sort(key=lambda row: (when(row), row.id), reverse=True)
         news = in_turn(news, key=lambda row: _source_of(row.feed))
         taken = {row.id for row in news}
+        lost = [row for row in rows if row.failures and row.id not in taken]
+        taken |= {row.id for row in lost}
         from tracker.models import SeenUrl
 
         posted = set(
@@ -2434,6 +2487,7 @@ def pending(
         taken |= {row.id for row in fresh}
         ordered = (
             news
+            + newest(lost)
             + in_turn(newest(sought), key=lambda row: "watch" if watched(row) else "builder")
             + newest(fresh)
             + [row for row in rows if row.id not in taken]
@@ -2594,7 +2648,8 @@ def pending_risk_count(session: Session, spec: FilterSpec) -> int:
 RETRYABLE_STATUSES = ("fetch_error", "parse_error", "llm_error", "thin_content")
 
 #: Failed tries in a row, the same way each time, after which a URL is no longer
-#: retried automatically (`ingest_url.failures`, migration 0027).
+#: retried automatically (`ingest_url.failures`, migration 0027). A page lost at the model
+#: and queued again counts every failure since, the same or not (`requeue_lost`).
 #:
 #: A transient failure — a rate limit, an outage, a flaky handshake — rarely repeats
 #: identically on three separate runs; a structural one repeats every time: a page
@@ -2604,8 +2659,9 @@ RETRYABLE_STATUSES = ("fetch_error", "parse_error", "llm_error", "thin_content")
 #: limit" had been tried 66 times, at up to ~98,000 output tokens a try, and 14
 #: failing with one SSL "EOF" error 190 times, still retried on 2026-09-22. Three is
 #: the smallest streak that tells the two apart while giving a transient failure two
-#: more chances. It stops only the *automatic* retries — `sync --retry-failed`,
-#: enrich's retry harvester — and `tracker ingest crawl --url` still reads one.
+#: more chances. It stops only the *automatic* retries — the nightly read's, `sync
+#: --retry-failed`, enrich's retry harvester — and `tracker ingest crawl --url` still
+#: reads one.
 MAX_SAME_FAILURES = 3
 
 
@@ -3762,6 +3818,8 @@ __all__ = [
     "KNOWN",
     "LATE_LISTING_DAYS",
     "LISTED",
+    "LOST_AT_THE_MODEL",
+    "LOST_SHARE",
     "MAX_HEADLINE_LOOKUPS",
     "MAX_PER_FEED",
     "MAX_SAME_FAILURES",

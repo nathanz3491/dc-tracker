@@ -327,8 +327,9 @@ _BROKEN_CONNECTION = (
 #: read's first lost call. That step and the ones after it each put a whole queue
 #: through in under a minute: 156 pages, 116 rule pages, 46 obstacles and 36 findings
 #: failed, in a night that then ended seven hours early. On 12-19 it was twelve minutes.
-#: One outage since October was longer, 39 minutes on 11-02, and there the next command
-#: arrives with twenty minutes of its own.
+#: One outage since October was longer, 39 minutes on 11-02: there the next command
+#: arrives with twenty minutes of its own, and the pages the first one lost come back
+#: the next night (`discover.requeue_lost`).
 OUTAGE_PATIENCE_S: float = 1200.0
 
 #: Seconds between one word to a silent provider and the next, the last repeated.

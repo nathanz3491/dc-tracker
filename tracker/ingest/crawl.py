@@ -93,6 +93,7 @@ from tracker.vocab import (
     EVENT_TYPES,
     PART_FIELDS,
     PARTY_ROLES,
+    PENDING_URL_STATUS,
     TRACKED_FIELDS,
     basis_from_quote,
     part_from_quote,
@@ -4300,7 +4301,9 @@ def record_url(
 
     **`failures` is the length of the current streak** — see migration 0027. A
     failure the same as the last one extends it and anything else restarts it, and
-    `discover.MAX_SAME_FAILURES` is where the automatic retries stop.
+    `discover.MAX_SAME_FAILURES` is where the automatic retries stop. A page queued again
+    after a failure (`discover.requeue_lost`) has its streak extended by any failure: two
+    outages word their errors differently, and it must not come back for ever.
 
     **A failed re-read of a URL that was read keeps what the good read recorded.**
     Its citations still stand, so it is not an unread URL: overwriting `ok` with the
@@ -4322,7 +4325,7 @@ def record_url(
     error = (outcome.error or None) and outcome.error[:1000]
     if not failed:
         row.failures = 0
-    elif row.status in SETTLED_STATUSES:
+    elif row.status in SETTLED_STATUSES or row.status == PENDING_URL_STATUS:
         row.failures = (row.failures or 0) + 1
     else:
         # Compared as stored, so a reason read back off the row matches one computed

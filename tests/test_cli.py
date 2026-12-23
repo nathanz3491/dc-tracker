@@ -847,6 +847,37 @@ def test_queue_read_sets_aside_a_refusing_publisher_but_checks_one_page(
         assert (older.status, older.error) == ("skipped", discover.DISCARDED_REFUSING)
 
 
+def test_the_nightly_queue_read_takes_back_what_an_earlier_night_lost(
+    initialized: Path, monkeypatch
+):
+    """A page whose read failed at the model was never read again by the nightly read."""
+    from tracker.db import init_db, session_scope
+    from tracker.models import IngestUrl, utcnow
+
+    engine, _ = init_db(initialized)
+    with session_scope(engine) as session:
+        session.add(
+            IngestUrl(
+                url="https://a.test/lost/",
+                run_id="r",
+                status="llm_error",
+                error="provider unreachable for 0s; not asking again for 300s",
+                attempts=1,
+                failures=1,
+                last_tried_at=utcnow() - dt.timedelta(days=22),
+            )
+        )
+    seen = _capture_reads(monkeypatch)
+    dry = invoke(initialized, "ingest", "queue", "--new-first", "--limit", "20", "--dry-run")
+    assert "1 page(s) an earlier night lost because the model failed would be" in dry.output
+    assert "queue is empty" in dry.output, "a dry run reports the queue as it stood"
+
+    result = invoke(initialized, "ingest", "queue", "--new-first", "--limit", "20")
+    assert result.exit_code == 0, result.output
+    assert seen["urls"] == ["https://a.test/lost/"]
+    assert "1 page(s) an earlier night lost because the model failed were" in result.output
+
+
 def test_sync_and_the_queue_read_tidy_the_queue_with_one_function(initialized: Path, monkeypatch):
     """`tracker sync` and `tracker ingest queue` once each carried their own copy of the
     queue's preparation, and the copies had drifted in how they were sequenced. Both
