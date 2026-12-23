@@ -322,7 +322,7 @@ look. See [sync](sync.md#keeping-up-what-discovery-looks-at-every-night).
 
 ## What a read costs, and what is not read again
 
-The reply is what the bill is made of, so the first three of these shorten or skip
+The reply is what the bill is made of, so the first four of these shorten or skip
 it; the last two keep the article budget for pages that can be read at all.
 
 * **A page unchanged since its last read is not sent to the model.** `crawl.run`
@@ -358,6 +358,14 @@ it; the last two keep the article budget for pages that can be read at all.
   town or county that matches once spaces are ignored, or none. On 2026-10-19 nine
   reads fetched for their own rows were thrown away as "laporte" against "La Porte"
   and "boxminer io" against "Boxminer" — an exact key decided where they landed.
+* **A new page that does not name this campus may be set aside unread.** A search brings
+  pages that mention the company somewhere, or the town somewhere, and nothing of the
+  campus. Before a page not read before is put to the model, its score says how promising
+  its text looks ([the page score](../page-score.md)), and one of the least promising is set
+  aside for free unless it names this campus's company with its town, county or name. Of
+  396 such pages in the five weeks to 2026-12-22, the 254 that named it added something six
+  times and the 142 that did not, never. It is counted like an unchanged page: its share of
+  the article budget goes to the next page.
 * **A page nothing can read is read last.** A publisher marked `closed` in
   `tracker/seed/feeds.toml` answers every client with a challenge, its articles
   included, so unless a body was cached before the block a fetch of one can only
@@ -726,6 +734,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Ignore-list filtering, and files | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py`; `tracker/ingest/screen.py` — `file_kind` |
 | The date of a page a search found | `tracker/ingest/search.py` — `SerperProvider.search`, `SearchHit.date`; `tracker/ingest/discover.py` — `result_date`; `tracker/ingest/enrich.py` — `Harvest.dates`; `tracker/ingest/crawl.py` — `run(dates=)`, `record_url(found=)`, `_asked_its_date`; `tracker/dates.py` — `undated_urls` |
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |
+| A page set aside unread by its score | `tracker/ingest/pagescore.py` — `gate(focus=)`, `Gate.judge`, `names_row`, `Campus`; `tracker/ingest/enrich.py` — `run`; `tracker/ingest/records.py` — `IngestReport.set_aside`; and [sync](sync.md) |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |
 | Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation` (`finds`, `absorb`), `_carry_finds`, `fold_reading`, `_beside_a_find`, `agent_finds`, `any_claim`; `tracker/backfill.py` — `_reading`, `_regate_money`; `tracker/vocab.py` — `AGENT_ONLY`, `UNQUOTED_REASONS`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |

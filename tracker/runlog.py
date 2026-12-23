@@ -77,6 +77,7 @@ def record_ingest(
             "prompt_tokens": getattr(report, "prompt_tokens", 0),
             "completion_tokens": getattr(report, "completion_tokens", 0),
             "written": getattr(report, "written", 0),
+            "aside": getattr(report, "set_aside", 0),
             "errors": {
                 "fetch": getattr(report, "fetch_error", 0),
                 "parse": getattr(report, "parse_error", 0),

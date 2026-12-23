@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import atexit
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final
@@ -166,14 +167,19 @@ def _read(
     source_label: str,
     force: bool,
     how: _Reading,
+    unscored: Collection[str] | None = None,
 ) -> None:
     """Read `url_list` through the crawl and print what came of it.
 
     The model client is built first, so a missing key fails before a single page is
     fetched; then the fetch ladder, the crawl, the identity arbiter's tally, the run
     ledger and the report. `command` is the subcommand's name, which labels all of it.
+
+    `unscored` lets the page score set new pages aside unread (`pagescore.gate`), all but
+    the ones it names. None, for every command that reads what somebody chose, asks it
+    nothing.
     """
-    from tracker.ingest import crawl
+    from tracker.ingest import crawl, pagescore
     from tracker.ingest.fetch import MissingDependency, ensure_browser_available, escalation_ladder
     from tracker.llm import LLMUnavailable, build_extractor
 
@@ -221,6 +227,9 @@ def _read(
             # spelling aside — see `keys.citing_route`.
             route=keys_mod.citing_route(session) if how.existing_only else None,
             arbiter=_identity_arbiter(how.verify_identity, label=label),
+            gate=pagescore.gate(session, url_list, by=label, exempt=unscored)
+            if unscored is not None
+            else None,
         )
     _report_arbiter(label)
 
@@ -422,7 +431,8 @@ def ingest_queue(
         bool,
         typer.Option(
             "--new-first",
-            help="Read the news first, then articles naming no tracked campus, newest first.",
+            help="Read the news first, then articles naming no tracked campus, the most "
+            "promising headline first within each.",
         ),
     ] = False,
     screen_headlines: Annotated[
@@ -461,8 +471,11 @@ def ingest_queue(
 
     Then the queue is read in order — the news-watch results that decide a flag, the
     weekly checks, then with `--new-first` the recent news, the pages an earlier night
-    lost and the articles naming no tracked campus — up to `--limit`. `--screen` first has a model read the headlines
-    and set aside what cannot be campus news; the limit then counts what it kept.
+    lost and the articles naming no tracked campus — up to `--limit`, each part but the
+    lost pages with the most promising headlines first (`tracker queue score`). `--screen`
+    first has a model read the headlines and set aside what cannot be campus news; the
+    limit then counts what it kept. A new page whose text then looks unlikely to give
+    anything is set aside unread by the page score.
     """
     _use_llm(llm_provider)
     from tracker.ingest import discover as disc
@@ -489,6 +502,9 @@ def ingest_queue(
         if screen_headlines:
             queued = _screen_headlines(session, queued, want=limit, apply=not dry_run)
         url_list = [row.url for row in queued]
+        # Read whatever they score: the results a delay flag waits on, and the one page of
+        # a refusing publisher that says whether it still refuses.
+        unscored = {row.url for row in disc.deciding(session)} | set(prep.probes)
     if not url_list:
         console.print("[green]queue is empty[/green] — run `tracker discover` to look for articles")
         return
@@ -501,6 +517,7 @@ def ingest_queue(
         source_label="queue",
         force=True,
         how=_Reading(prompt_name, browser, dry_run, no_cache, verify_identity),
+        unscored=unscored,
     )
 
 

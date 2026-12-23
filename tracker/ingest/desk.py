@@ -57,7 +57,8 @@ FAILED: Final = ("fetch_error", "parse_error", "llm_error")
 #: What a queued article taken out of the queue unread ends as: another copy of a
 #: story already read or queued, a page on a publisher closed to us or refusing every
 #: read, a headline with no article behind it, a page not in English, a Google redirect
-#: link. Each carries its reason in `error`.
+#: link, a page whose text looked unlikely to give anything (`pagescore`). Each carries its
+#: reason in `error`.
 SET_ASIDE: Final = "skipped"
 
 
@@ -114,7 +115,8 @@ class Desk:
                 f"    {read:,} read; {failed:,} failed — the page would not load, or rarely "
                 f"the model's reply was unusable; {aside:,} set aside unread — a second "
                 "copy of a story, a publisher closed to us or refusing every read, a "
-                "headline with no article, a Google redirect link"
+                "headline with no article, a Google redirect link, a page its score put "
+                "under the cut"
             )
         if self.delays:
             ordered = sorted(self.delays)

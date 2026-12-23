@@ -122,6 +122,7 @@ COMMANDS = {
     "queue stats",
     "queue duplicates",
     "queue aside",
+    "queue score",
     "queue screen",
     "queue unreadable",
     "rename",

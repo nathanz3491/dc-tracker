@@ -110,6 +110,7 @@ from tracker.vocab import (
 
 if TYPE_CHECKING:
     from tracker.ingest.edgar import FilingDates
+    from tracker.ingest.pagescore import Decision, Gate
 
 log = logging.getLogger(__name__)
 
@@ -252,6 +253,8 @@ class ExtractionOutcome:
     #: Projects the reading named that `build_records` dropped for want of a company,
     #: a state or a place. Counted into `IngestReport.incomplete`.
     incomplete: int = 0
+    #: What the page score decided about the page, when it was asked (`pagescore.Gate`).
+    decision: Decision | None = None
 
 
 def classify_source_type(url: str, *, operator_hosts: frozenset[str] | None = None) -> str:
@@ -4121,12 +4124,16 @@ def extract_one(
     settings: Settings | None = None,
     published_date: str = "unknown",
     focus: str | None = None,
+    gate: Gate | None = None,
 ) -> ExtractionOutcome:
     """Run one article through the LLM, with a single corrective retry.
 
     `focus` names the one project the article is being read for (see
     :func:`focus_note`). The model is then asked for that project's object alone,
     rather than for every campus the page names.
+
+    `gate` is the page score (`tracker.ingest.pagescore`), which may set the page aside
+    for free on what its text looks like.
     """
     settings = settings or get_settings()
     outcome = ExtractionOutcome(
@@ -4168,6 +4175,17 @@ def extract_one(
         outcome.error = "not an English-language article"
         log.warning("not in English, refused before the LLM call: %s", result.url)
         return outcome
+
+    # Last of the refusals before the call, because it is the only one that is a guess: a
+    # page set aside keeps its score as its reason, can be queued again, and is not marked
+    # as read -- no prompt read it, and its hash is not a read's to compare with.
+    if gate is not None and (decision := gate.judge(result)) is not None:
+        outcome.decision = decision
+        if decision.aside:
+            outcome.status = "skipped"
+            outcome.error = decision.reason
+            outcome.prompt = outcome.content_sha1 = None
+            return outcome
 
     body = truncate(result.markdown, settings.max_input_chars)
     user = prompt.render_user(
@@ -4976,8 +4994,14 @@ def run(
     dates: Mapping[str, dt.datetime] | None = None,
     filing_dates: FilingDates | None = None,
     require_figure: bool = True,
+    gate: Gate | None = None,
 ) -> IngestReport:
     """Fetch, extract and upsert a list of article URLs.
+
+    `gate` lets the page score set new pages aside unread (`pagescore.gate`), counted in
+    `report.set_aside`. Only a caller choosing pages for itself passes one -- the queue's
+    read, `sync`'s and enrich's -- never one reading a page somebody named, or reading one
+    again. Its decisions are logged as the pages are written, and not on a dry run.
 
     `require_figure` starts no new row from an article that quotes no size, money
     figure or online date for it (`upsert.states_a_figure`), counted in
@@ -5201,6 +5225,7 @@ def run(
             settings=settings,
             published_date=published.get(result.url, "unknown"),
             focus=focus,
+            gate=gate,
         )
 
     # The model is most of this loop's elapsed time and one article's extraction
@@ -5267,8 +5292,12 @@ def run(
             log.error("LLM error for %s: %s", result.url, outcome.error)
         elif outcome.status == "thin_content":
             report.thin_content += 1
+        elif outcome.decision is not None and outcome.decision.aside:
+            report.set_aside += 1
         elif outcome.status == "skipped":
             report.not_english += 1
+        if outcome.decision is not None and not dry_run:
+            gate.note(outcome.decision)
         report.incomplete += outcome.incomplete
 
         # Counted for every outcome, including the failures: a reply that ran out

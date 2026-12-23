@@ -39,7 +39,7 @@ from sqlalchemy import Select, and_, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings, seed_path
-from tracker.ingest import links
+from tracker.ingest import links, pagescore
 from tracker.ingest.fetch import (
     _PLAUSIBLE_FROM,
     MIN_USEFUL_CHARS,
@@ -1836,9 +1836,14 @@ def _what_it_said(
 
     A page served from the cache asked the publisher nothing. A page read before whose
     last re-read failed counts only if that re-read was refused: when it was read is
-    not recorded, so it cannot clear anything.
+    not recorded, so it cannot clear anything. One the page score set aside loaded, so
+    its publisher answered, though nothing read it.
     """
-    if via is None or via == "cache" or status not in _TRIED:
+    if via is None or via == "cache":
+        return None
+    if pagescore.is_set_aside(status, error):
+        return "read"
+    if status not in _TRIED:
         return None
     if status == "fetch_error":
         return "refused" if _refused(http_status, error) else None
@@ -1913,7 +1918,8 @@ def refusing_publishers(
             IngestUrl.error,
             IngestUrl.last_tried_at,
         )
-        .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache", IngestUrl.status.in_(_TRIED))
+        .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache")
+        .where(or_(IngestUrl.status.in_(_TRIED), pagescore.was_set_aside()))
         .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
     )
     if hosts is not None and len(hosts) <= _BY_ADDRESS:
@@ -2041,11 +2047,12 @@ def drop_same_story(
     news.
 
     The copy kept is the one already read (`ok` or `no_project`: the model saw its
-    text), else the best queued copy: a readable one, with its full headline, queued
-    first. A set-aside copy is `skipped` with :data:`SAME_STORY` and the kept
-    address, not deleted, and it is put back when the copy kept failed or came back
-    thin: a paywall on the first site is not a reason to lose the story. A copy that is
-    a Google redirect link is not this step's to put back, as it could not be read here:
+    text) or set aside by the page score, which judged the text every copy holds; else
+    the best queued copy: a readable one, with its full headline, queued first. A
+    set-aside copy is `skipped` with :data:`SAME_STORY` and the kept address, not
+    deleted, and it is put back when the copy kept failed or came back thin: a paywall
+    on the first site is not a reason to lose the story. A copy that is a Google redirect
+    link is not this step's to put back, as it could not be read here:
     `links.resolve_queue`, which runs before it, asks what page it leads to.
 
     `apply=False` reports without writing, for `tracker queue duplicates`.
@@ -2066,12 +2073,17 @@ def drop_same_story(
         kept_urls = list({row.error[len(SAME_STORY) :] for row in aside})
         status_of: dict[str, str] = {}
         for start in range(0, len(kept_urls), 500):  # SQLite caps bound parameters
-            for url, status in session.execute(
-                select(IngestUrl.url, IngestUrl.status).where(
+            for url, status, error in session.execute(
+                select(IngestUrl.url, IngestUrl.status, IngestUrl.error).where(
                     IngestUrl.url.in_(kept_urls[start : start + 500])
                 )
             ):
-                status_of[url] = status
+                # Its score settled the story, as a read that found nothing would have.
+                # Otherwise its copies come back the next night, to be fetched and scored
+                # again: 719 of the 1,613 pages a cut of 22 sets aside in five weeks were
+                # the kept copy of a story, with 2,298 others.
+                settled = pagescore.is_set_aside(status, error)
+                status_of[url] = "no_project" if settled else status
         for row in aside:
             if status_of.get(row.error[len(SAME_STORY) :]) not in _KEPT_HOLDS:
                 restored += 1
@@ -2119,7 +2131,9 @@ def drop_same_story(
     # Every page ever read, so two columns rather than whole rows: it is the largest
     # set this reads (15,600 rows on 2026-10-29), and nothing of it is written.
     for url, title in session.execute(
-        select(IngestUrl.url, IngestUrl.title).where(IngestUrl.status.in_(("ok", "no_project")))
+        select(IngestUrl.url, IngestUrl.title).where(
+            or_(IngestUrl.status.in_(("ok", "no_project")), pagescore.was_set_aside())
+        )
     ):
         note(url, title)
 
@@ -2426,12 +2440,11 @@ def pending(
 
     ``new_first`` is the nightly loop's order, and it starts with the **news**:
     every article the feeds and archives offered that was published within the
-    email's window (`feed.REPORT_WINDOW_DAYS`), newest first, whatever campus it
-    names. Then the articles that name **no**
-    tracked campus, newest published first, then the rest in the usual order —
-    those are where a campus the database has never heard of can turn up. Each is
-    read by the normal crawl, whose identity check decides whether a record is a new
-    campus or an existing one under another name before anything is inserted.
+    email's window (`feed.REPORT_WINDOW_DAYS`), whatever campus it names. Then the
+    articles that name **no** tracked campus, where one the database has never heard of
+    can turn up, then the rest. Each is read by the normal crawl, whose identity check
+    decides whether a record is a new campus or an existing one under another name
+    before anything is inserted.
 
     The news goes first because what the crawl learns tonight is mailed tomorrow.
     An update about a *tracked* campus used to sort behind every untracked article
@@ -2452,9 +2465,8 @@ def pending(
     builder's own posts -- those its newsroom added since the last walk
     (:func:`watch_newsrooms`), and those about a campus the database does not hold,
     which is how a campus Meta announced and the database never had comes in. The
-    two take turns, each newest first, so last night's follow-ups lead the watch's
-    share. The watch's first look at every campus queued about 5,000 results on
-    2026-10-19, about 350 of them inside the email's window: counted as news, those
+    two take turns. The watch's first look at every campus queued about 5,000 results
+    on 2026-10-19, about 350 of them inside the email's window: counted as news, those
     filled the first 400 reads after the feeds' 124, and read one after the other the
     rest would have kept the 703 builder posts about unknown campuses -- the misses
     this whole order exists for -- waiting two weeks. Both are about a campus by
@@ -2464,10 +2476,15 @@ def pending(
     **A date in the future is no date.** An event page dated 2026-12-01 led the
     news-first order on 2026-10-17; such a row sorts as undated.
 
-    **The news is read in turn across its sources**, newest first within each
-    (:func:`in_turn`): a directory that re-dates 60 pages in one site-wide edit would
-    otherwise fill the night's reads before another source's story from yesterday was
-    reached.
+    **The news is read in turn across its sources** (:func:`in_turn`): a directory that
+    re-dates 60 pages in one site-wide edit would otherwise fill the night's reads before
+    another source's story from yesterday was reached.
+
+    **Within all of these, the most promising headline first** (`pagescore.headline_ranks`),
+    and newest first between equals or when there is no model to ask. The classes above
+    decide what kind of page is read; the headline says which of a kind is worth the money
+    if it runs out part-way. Over five weeks of news reads, newest first put 42% of the
+    pages that added something in the first half of a night and best headline first 76%.
 
     **Before any of it, in every order, the results that decide a flag**
     (:func:`deciding`): the news watch's finds about a campus that is late by the
@@ -2490,6 +2507,7 @@ def pending(
         from tracker.feed import REPORT_WINDOW_DAYS
 
         rows = list(session.scalars(stmt))
+        promise = pagescore.headline_ranks(session, rows)
         now = utcnow()
         cutoff = now - dt.timedelta(days=REPORT_WINDOW_DAYS)
         ceiling = now + dt.timedelta(days=1)
@@ -2502,14 +2520,17 @@ def pending(
             dated = sorted((r for r in group if when(r)), key=lambda r: (when(r), r.id))
             return dated[::-1] + [r for r in group if not when(r)]
 
+        def best(group: list[IngestUrl]) -> list[IngestUrl]:
+            """The most promising headline first; the group's own order between equals."""
+            return sorted(group, key=lambda r: -promise.get(r.id, 0.0))
+
         def watched(row: IngestUrl) -> bool:
             return (row.feed or "").startswith("watch:")
 
         news = [
             row for row in rows if not watched(row) and (w := when(row)) is not None and w >= cutoff
         ]
-        news.sort(key=lambda row: (when(row), row.id), reverse=True)
-        news = in_turn(news, key=lambda row: _source_of(row.feed))
+        news = in_turn(best(newest(news)), key=lambda row: _source_of(row.feed))
         taken = {row.id for row in news}
         lost = [row for row in rows if row.failures and row.id not in taken]
         taken |= {row.id for row in lost}
@@ -2543,9 +2564,9 @@ def pending(
         ordered = (
             news
             + newest(lost)
-            + in_turn(newest(sought), key=lambda row: "watch" if watched(row) else "builder")
-            + newest(fresh)
-            + [row for row in rows if row.id not in taken]
+            + in_turn(best(newest(sought)), key=lambda row: "watch" if watched(row) else "builder")
+            + best(newest(fresh))
+            + best([row for row in rows if row.id not in taken])
         )
     elif known_first:
         # Scored in Python: the match needs slug normalization that SQL cannot do,

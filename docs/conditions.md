@@ -17,10 +17,11 @@ should reach every project in that place and stage, the day it is reported.
 ## How a rule gets in
 
 1. **Pages.** Every page the news step reads is saved to the article cache, including
-   the ones it found no campus in. `conditions read` walks the pages read since a date
-   (two days by default) and keeps those a free word test passes: three or more words a
-   rule is stated in (moratorium, ban, pause, ordinance, ballot, governor…), a word for
-   a jurisdiction, and data centers. About 150 of ~700 pages a day pass.
+   the ones it found no campus in and the ones [the page score](page-score.md) set aside
+   unread. `conditions read` walks the pages of the last days (two by default) and keeps
+   those a free word test passes: three or more words a rule is stated in (moratorium,
+   ban, pause, ordinance, ballot, governor…), a word for a jurisdiction, and data
+   centers. About 150 of ~700 pages a day pass.
 2. **One model call per page per prompt** (`STAMP`, `condition_read`). The model is
    shown up to 40 rules already held, best first: the towns and counties the article
    names, then its states' own rules, then those states' other towns and counties,

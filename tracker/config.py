@@ -771,6 +771,12 @@ class Settings(BaseSettings):
     #: round of waits could otherwise run into the morning's email.
     night_ends_at: AwareDatetime | None = None
 
+    #: Let the page score set aside, unread, new pages whose text looks unlikely to give
+    #: anything, and order the queue by headline (`tracker.ingest.pagescore`). `false`
+    #: reads every page in the old order; pages already set aside come back with `tracker
+    #: queue score --undo`.
+    page_score: bool = True
+
     # --- merge policy -----------------------------------------------------
     #: Break a merge tie on when the article was *published* rather than on when
     #: the crawler fetched it (`source.published_at`, migration 0014).
