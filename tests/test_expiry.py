@@ -19,7 +19,7 @@ from tracker import answer_apply, answer_key, expiry
 from tracker.conflicts import DATED_FROM, lift_ruling, ruling_of, supersede
 from tracker.ingest.crawl import reports_change
 from tracker.ingest.records import IngestRecord, SourceRecord
-from tracker.models import AnswerKey, Project, Source
+from tracker.models import AnswerKey, IngestUrl, Project, Source
 from tracker.upsert import recompute_from_sources, upsert_record
 
 # --- reading a change -----------------------------------------------------------------
@@ -387,6 +387,46 @@ def test_a_later_repeat_of_a_misread_figure_is_ruled_out_with_it(session):
     assert project.investment_usd is None
     assert "misread_carried" in (project.notes or "")
     assert expiry.expire(session, apply=False).echoes == [], "carried once"
+
+
+def _reread(session, source, on, status="ok"):
+    """The queue's record of the page's last visit: a re-read moves this, not the citation."""
+    session.add(IngestUrl(url=source.url, run_id="t", status=status, last_tried_at=on))
+
+
+def test_a_misread_figure_a_later_re_read_wrote_back_is_ruled_out_again(session):
+    """Amazon's Louisa County again: the page was on the row before the ruling, and the
+    re-read that wrote "$11 billion" afterwards left its fetch date where it was."""
+    project, ruled, repeat = _louisa(session)
+    _ruled(ruled, "investment_usd", "misread", "2026-11-20")  # after the page was fetched
+    _reread(session, repeat, dt.datetime(2026, 12, 3))
+    session.commit()
+
+    (item,) = expiry.expire(session, apply=True).echoes
+
+    assert item.report.source_id == repeat.id
+    assert project.investment_usd is None
+
+
+def test_a_page_that_failed_to_load_again_keeps_the_day_it_was_read(session):
+    _, ruled, repeat = _louisa(session)
+    _ruled(ruled, "investment_usd", "misread", "2026-11-20")
+    _reread(session, repeat, dt.datetime(2026, 12, 3), status="fetch_error")
+    session.commit()
+
+    assert expiry.expire(session, apply=False).echoes == []
+
+
+def test_an_undated_misreading_reaches_every_repeat(session):
+    """Ruled before rulings carried a day, so nothing says which came first."""
+    _, ruled, repeat = _louisa(session)
+    ruled.unconfirmed_reasons = json.dumps({"investment_usd": "misread"})
+    repeat.fetched_at = dt.datetime(2026, 10, 2)  # before `conflicts.DATED_FROM`
+    session.commit()
+
+    (item,) = expiry.expire(session, apply=False).echoes
+
+    assert item.report.source_id == repeat.id
 
 
 @pytest.mark.parametrize(

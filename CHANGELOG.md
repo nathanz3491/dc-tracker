@@ -25,6 +25,16 @@ initial build of the v1 PRD.
   declares. The clean tiers' "read by a superseded prompt" goes by the same rule, so more
   rows count as settled (T3) from the first night. (`tracker/ingest/vintage.py`;
   `tracker/ingest/crawl.py` — `unchanged_reads`; `tracker/clean.py`; `tracker ingest reread`)
+- **A misread figure no longer comes back when its page is read again.** The rule that rules
+  out a repeat of a misread figure only looked at pages first fetched after the ruling. A page
+  already on the row, read again by a newer prompt, writes its claim afresh and keeps its old
+  fetch date, so the December re-reads put such figures straight back: Amazon's Louisa County
+  "$11 billion" returned that way. The rule now goes by the day a page was last read, and a
+  ruling too old to carry a date reaches every repeat. On the 12-23 copy it rules out 46
+  repeats on 27 campuses and moves 13 values; the answer key goes from 166 to 176 right of
+  220 and loses none. The same date is used by the "repeats a ruled-out figure" check a
+  person can try. (`tracker/expiry.py` — `carry_misreads`, `last_reads`;
+  `tracker/check_registry.py`; `docs/workflows/logic.md`)
 - **Enrich stops asking again about pages that held no campus.** The free check that a page
   has not changed since its last read covered only pages that gave a campus, so one that gave
   none was read again for every row a search turned it up for: 89 a night in the week to

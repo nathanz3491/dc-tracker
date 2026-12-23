@@ -711,13 +711,21 @@ a new article printing the same figure used to put it straight back: on 2026-11-
 Amazon's Louisa County campus took "$11 billion" — two campuses' figure — from one more
 article after twelve citations of it had been ruled out. Now a live claim of a planned
 MW or investment figure already ruled `misread` on another citation of the row is ruled
-`misread` too, when its citation was fetched after the ruling, its sentence reports no
+`misread` too, when its page was read after the ruling, its sentence reports no
 change to the figure, and no verified answer calls the figure right. Not a `superseded`
 figure (a campus can go back to an earlier plan: such repeats were right seven times in
 nine on the answer key) and not a date (compared by year, too loose). On the
 2026-11-30 database it ruled out 33 repeats on 14 campuses and moved 10 values; the
 answer key went from 193 to 201 right and lost none, and `logic check` found the same
 603 findings.
+
+"Read after the ruling" goes by the page's last read, not its first (`last_reads`). A page
+already on the row, read again by a newer prompt, writes a new claim and keeps its old
+fetch date, so until 2026-12-23 every re-read could put a misread figure back and this rule
+looked past it. A ruling with no date reaches every repeat: nothing says the page came
+first. Of the 31 claims this adds that the answer key can judge, it calls 30 wrong. On the
+2026-12-23 database it rules out 46 repeats on 27 campuses and moves 13 values; the answer
+key goes from 166 to 176 right and loses none.
 
 Every answer's claim is also dated with the day the answer was recorded (`as_of`), so
 it grows stale like any other source.
@@ -774,7 +782,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Settled-finding bookkeeping | `tracker/audit.py` — `settled_codes`, `_no_change`, `left_as_it_was`, `free_answer`, `fmt_value`; `tracker/cli/quality.py` — `_print_resolution_summary`; `tracker/changes.py` — `render` |
 | Suspects: the values the score ranks, as findings | `tracker/suspect.py` — `suspects`, `_still_open`, `_carriers`, `ranked`, `score`, `signals`, `SCORED`, `RANDOM_SHARE`, `record_outcomes`; `tracker/declines.py` — `value_evidence`, `field_citations`; `tracker/triage.py` — `finding_evidence`; `tracker/cli/logic.py` — `logic_resolve` (`--suspects`, `--project`), `_suspicion_by_field`, `_suspicion_of`; `tracker/agent.py` — `_director_note`; `tracker/overnight.py` — `Options.suspects` |
 | Survival: re-reading what the searches found | `tracker/night/outcomes.py` — `sample`, `finds`, `previous_night`, `reread_finding`, `verdict`, `REREADABLE`, `CODE_PREFIX`, `HELD`, `RULED_OUT`; `tracker/cli/logic.py` — `logic_resolve` (`--survival`, `--values`), `_rereads`, `_file_rereads`, `_parse_values`, `_triage_by_agent` (the run it returns); `tracker/night/steps.py` — `KINDS` (`survival`), `fixed_round`, `commands`; `tracker/night/referee.py` — `Rules.floor`; `tracker/overnight.py` — `Options.survival` |
-| How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
+| How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `last_reads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
 | CLI | `tracker/cli/logic.py` — `logic_check`, `logic_conflicts`, `logic_resolve`, `logic_rule_out`, `_rule_out_blocks`, `logic_expire`; `tracker/blocks.py` — `RULED_OUT`, `rule_out`, `ruled_out`, `blocks_by_key`; `tracker/upsert.py` — `_carried_reasons`, `_same_claim` |
 
 See also: [enrich](enrich.md), whose settle stage is `logic conflicts` with

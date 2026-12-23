@@ -177,6 +177,7 @@ class Context:
         self.session = session
         self._statements: dict[tuple[int, str], list[Fact]] = {}
         self._events: dict[int, list[Event]] = {}
+        self._read_on: dict[int, dict[int, dt.date]] = {}
         self._stored: dict[tuple[str, str], dict[str, list[tuple[int, float]]]] = {}
 
     def statements(self, project_id: int, name: str) -> list[Fact]:
@@ -196,6 +197,17 @@ class Context:
 
     def source(self, source_id: int | None) -> Source | None:
         return self.session.get(Source, source_id) if source_id else None
+
+    def read_on(self, source: Source) -> dt.date | None:
+        """The day this citation's page was last read (`expiry.last_reads`)."""
+        from tracker.expiry import last_reads
+
+        if source.project_id not in self._read_on:
+            cited = select(Source).where(Source.project_id == source.project_id)
+            self._read_on[source.project_id] = last_reads(
+                self.session, list(self.session.scalars(cited))
+            )
+        return self._read_on[source.project_id].get(source.id)
 
     def events(self, project_id: int) -> list[Event]:
         """The campus's milestones whose sentence the gate confirmed."""
@@ -478,8 +490,7 @@ def _repeat(c: Claim, ctx: Context, p: Mapping[str, Any]) -> bool:
     from tracker.upsert import _same_figure
 
     reasons = _listed(p["reasons"])
-    source = c.source
-    fetched = source.fetched_at.date() if source is not None and source.fetched_at else None
+    read = ctx.read_on(c.source) if c.source is not None else None
     for other in ctx.statements(c.project.id, c.field):
         if other.tier != "ruled_out" or other.reason not in reasons:
             continue
@@ -487,7 +498,9 @@ def _repeat(c: Claim, ctx: Context, p: Mapping[str, Any]) -> bool:
             continue
         if p["after_ruling"]:
             ruling = ruling_of(ctx.source(other.source_id), c.field)
-            if ruling is None or fetched is None or not ruling.made < fetched:
+            if ruling is None or read is None:
+                continue
+            if ruling.on is not None and not ruling.on < read:
                 continue
         if p["unless_change"] and _reports_change(c):
             continue

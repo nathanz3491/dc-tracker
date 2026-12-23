@@ -41,8 +41,16 @@ seven times in nine — a campus goes back to an earlier plan, and the merge alr
 weighs the dates. Not a date either: dates are compared by their year here, too loose
 to say two sentences name the same thing.
 
+A repeat is a claim *read* after the ruling, not a page first fetched after it. A page
+already on the row, read again by a newer prompt, writes a new claim and keeps its old
+fetch date, so until 2026-12-23 a re-read put a misread figure straight back and this
+rule looked past it. On that night's database the answer key can judge 31 such claims, and
+calls 30 of them wrong.
+
 A ruling made before rulings were dated counts as made on `conflicts.DATED_FROM`, the
-latest it can have been made. First-announced dates never reopen: they are history.
+latest it can have been made — except for a repeat, where nothing says the page came
+first, and the figure is taken to be the misread one. First-announced dates never reopen:
+they are history.
 
 Free (no model, no network). `tracker logic expire` previews; the night runs it with
 `--apply` in its free step, before re-deriving.
@@ -53,12 +61,15 @@ from __future__ import annotations
 import datetime as dt
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tracker.models import AnswerKey, Project, Source
+from tracker.models import AnswerKey, IngestUrl, Project, Source
+
+if TYPE_CHECKING:
+    from tracker.conflicts import Ruling
 
 #: Fields whose change a sentence can report (`crawl.reports_change`).
 FIGURES: tuple[str, ...] = ("investment_usd", "mw_planned", "expected_online")
@@ -67,6 +78,10 @@ ANSWER_FIELDS: tuple[str, ...] = (*FIGURES, "phase")
 
 #: Fields a misreading is carried over on (`carry_misreads`): the figures, not the date.
 ECHO_FIELDS: tuple[str, ...] = ("investment_usd", "mw_planned")
+
+#: `ingest_url.status` of a page whose last visit read it, so `last_tried_at` is the day
+#: its claims were last written. A page that failed to load kept the claims it had.
+READ_STATUSES: tuple[str, ...] = ("ok", "no_project")
 
 #: Who a reopening is recorded as: a rule of the code, from a sentence it read.
 BY = "change report"
@@ -354,13 +369,33 @@ def _answered_right(session: Session, project_id: int, name: str, value: Any) ->
     return False
 
 
+def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
+    """The day each citation's page was last read, by source id.
+
+    `Source.fetched_at` stays at the first read: a re-read of a page on file rewrites the
+    claims and moves only `ingest_url.last_tried_at`, so the later of the two is the day
+    the claims standing now were written.
+    """
+    query = select(IngestUrl.url, IngestUrl.last_tried_at).where(
+        IngestUrl.url.in_([s.url for s in sources]), IngestUrl.status.in_(READ_STATUSES)
+    )
+    tried = dict(session.execute(query).tuples().all())
+    out = {}
+    for source in sources:
+        days = [d.date() for d in (source.fetched_at, tried.get(source.url)) if d is not None]
+        if days:
+            out[source.id] = max(days)
+    return out
+
+
 def carry_misreads(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
     """Every live claim repeating a figure already ruled `misread` on its row.
 
-    The repeat must come from a citation fetched after the ruling (one already there
-    was in front of whoever ruled, and left standing), state the figure without
-    reporting a change to it (`crawl.reports_change`), and not be a figure a verified
-    answer calls right. One item per repeat, naming the earliest such ruling.
+    The repeat must have been read after the ruling (one already there was in front of
+    whoever ruled, and left standing), state the figure without reporting a change to it
+    (`crawl.reports_change`), and not be a figure a verified answer calls right. A ruling
+    with no date cannot say which came first and reaches every repeat. One item per
+    repeat, naming the earliest such ruling.
     """
     from tracker.conflicts import MISREAD, ruling_of
     from tracker.ingest.crawl import reports_change
@@ -375,16 +410,17 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
         if project is None:
             continue
         sources = list(project.sources)
-        ruled: dict[str, list[tuple[Any, dt.date, Source]]] = {}
+        ruled: dict[str, list[tuple[Any, Ruling, Source]]] = {}
         for source in sources:
             for name in ECHO_FIELDS:
                 ruling = ruling_of(source, name)
                 value = _claims(source).get(name)
                 if ruling is not None and ruling.reason == MISREAD and value is not None:
-                    ruled.setdefault(name, []).append((value, ruling.made, source))
+                    ruled.setdefault(name, []).append((value, ruling, source))
         if not ruled:
             continue
         by_url = {s.url: s for s in sources}
+        read_on = last_reads(session, sources)
         for name, claims in claims_by_field(sources).items():
             if name not in ruled:
                 continue
@@ -392,22 +428,22 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
                 if claim.decided_against or not claim.confirmed or not claim.quote:
                     continue
                 source = by_url.get(claim.url)
-                if source is None or source.fetched_at is None:
+                if source is None or source.id not in read_on:
                     continue
-                fetched = source.fetched_at.date()
+                read = read_on[source.id]
                 earlier = sorted(
                     (
-                        (made, other)
-                        for value, made, other in ruled[name]
+                        (ruling.made, other)
+                        for value, ruling, other in ruled[name]
                         if other.url != source.url
-                        and made < fetched
+                        and (ruling.on is None or ruling.on < read)
                         and _same_value(name, claim.value, value, claim.precision)
                     ),
                     key=lambda m: (m[0], m[1].id),
                 )
                 if not earlier:
                     continue
-                day = _published_day(claim) or fetched
+                day = _published_day(claim) or read
                 if reports_change(claim.quote, claim.value, name, day.year):
                     continue
                 if _answered_right(session, project.id, name, claim.value):
@@ -553,6 +589,7 @@ __all__ = [
     "BY_ECHO",
     "ECHO_FIELDS",
     "FIGURES",
+    "READ_STATUSES",
     "ExpiryReport",
     "Reopened",
     "Report",
@@ -560,6 +597,7 @@ __all__ = [
     "change_reports",
     "date_answer_claims",
     "expire",
+    "last_reads",
     "reopen_answers",
     "reopen_rulings",
 ]
