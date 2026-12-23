@@ -263,8 +263,9 @@ def test_a_snapshot_from_before_a_migration_can_still_be_scored(tmp_path, migrat
     held = answer_key.snapshot_rows(before)[7]
     assert held["mw_planned"][0] == 300 and held["expected_online"][0] == dt.date(2027, 6, 1)
     db = migrated_copy(tmp_path / "now.db")
-    done = runner.invoke(app, ["--db", str(db), "answers", "--against", str(before)])
-    assert done.exit_code == 0, done.output
+    for command in (["answers"], ["director", "guard"], ["checks", "swaps"]):
+        done = runner.invoke(app, ["--db", str(db), *command, "--against", str(before)])
+        assert done.exit_code == 0, (command, done.output)
 
 
 # --- when -----------------------------------------------------------------------------------

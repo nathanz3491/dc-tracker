@@ -2233,11 +2233,6 @@ class Night:
         # waiting, search credit running low.
         log.say("how the news came in")
         self.tracker("news", "report", "--since", self.started_utc)
-        # What the page score set aside unread, what that is estimated to cost, and its one
-        # step of the cut; once a week a new model. Free, and last among the passes that
-        # change rows, because a campus the news opened may since have been folded into
-        # another and was then never new (`tracker.ingest.pagescore`).
-        self.tracker("queue", "score", "--nightly")
         self.report_rules()
 
         # Every value the night changed, each with the sentence now behind it. The
@@ -2250,6 +2245,12 @@ class Night:
         if self.first_snapshot is not None and self.first_snapshot.is_file():
             log.say("replaced values that wait for a second report")
             self.tracker("checks", "swaps", "--against", self.first_snapshot, "--apply")
+        # What the page score set aside unread, what that is estimated to cost, and its one
+        # step of the cut; once a week a new model. Free, and after the last pass that changes
+        # rows: a campus the news opened may since have been folded into another and was then
+        # never new, and a figure it gave may have been set to wait
+        # (`tracker.ingest.pagescore`).
+        self.tracker("queue", "score", "--nightly")
         log.say("what the night changed")
         if self.first_snapshot is not None and self.first_snapshot.is_file():
             self.tracker("changes", "--against", self.first_snapshot)

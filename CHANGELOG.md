@@ -12,6 +12,51 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The queue is read best headline first within each class.** The nightly read goes through
+  the recent news, then what was looked for, then campuses nobody has heard of, and took
+  each newest first, so when the money or the limit ran out part-way what went unread was a
+  matter of dates. The page score's model, fitted on the headline and address alone, now
+  orders each class. It is free, and the classes, the turns their sources take and the pages
+  a delay flag waits on are as before. Over five weeks of news reads the first half of a
+  night held 72% of the pages that added something that way, against 43% newest first.
+  Without a model the order is the old one. (`tracker/ingest/discover.py` — `pending`;
+  `tracker/ingest/pagescore.py` — `headline_ranks`; `docs/workflows/sync.md`)
+- **Nightly snapshots over two weeks old are compressed.** Each night leaves a copy of the
+  whole database, 310 MB on 12-23 and 5 MB more each day, and nothing ever thinned them:
+  about 147 files. A night's last act, at the lowest priority, is now to compress the old
+  ones to about a quarter: two real copies went from 435 MB to 95 in 14 seconds. The
+  original goes only once its copy has been read back and matches it by size and SHA-256.
+  None is deleted, the newest fourteen stay as they are, a file the loop did not name is
+  never touched, and it stops where the disk has no room for both. Every command that takes
+  `--against` opens a compressed one by the name it was taken under.
+  (`tracker/snapshots.py`, `tracker/overnight.py` — `Night.pack_old`, `README.md`)
+- **The night's log is written once, and holds one month.** It had been one file from the
+  first night on, 107 MB, and the scheduler's own file held the same text again. The first
+  night of a month now moves the ones before it into `overnight-YYYYMM.log`, and where the
+  script's output already goes to a file, that file gets one line saying where the log is. A
+  move cut short is finished by the next night, with no night lost or doubled. `tracker
+  loop` and the status page read the past months too; `tracker loop` reads the host's real
+  log in 0.07 s where it took 0.37. (`scripts/overnight.sh`, `tracker/overnight.py` —
+  `rotate_log`, `log_files`; `tracker/loopstatus.py`, `tracker/webui/statussite.py`)
+- **An article search sends the newest 100 and says how many match.** It runs as the reader
+  types, and one letter brought back all 20,445 matching articles: 26 MB, 5 MB on the wire,
+  1.6 s. The database now does the finding, and the page says "The first 100 of 20,445
+  articles that match": 0.16 MB, 36 KB on the wire, 0.6 s. The quoted sentences, 70% of the
+  old payload, come when an article is opened. (`tracker/webui/dataset.py` — `articles`,
+  `article`; `tracker/webui/server.py`, `tracker/webui/static/app.js`)
+- **The list every view loads first carries open obstacles only.** Obstacles were half of
+  it, and 1,656 of the 6,008 sent were closed, which the map and Capex never read: 502 to
+  420 KB compressed. A campus's own page still shows them all. (`tracker/webui/dataset.py` —
+  `index_rows`)
+- **A re-derive writes only the campuses whose statements changed.** Every pass, four to six
+  a night, deleted and re-inserted all 260,766 statements though nothing about them had
+  changed: 84 MB of write-ahead log a pass on the 12-23 copy, and a new id for every row.
+  They are compared first now, in the order stored: 0 of 1,885 campuses rewritten, 2.7 MB.
+  (`tracker/facts.py` — `rebuild`)
+- **A campus's open obstacles have an index of their own.** SQLite looked them up by status,
+  and 4,352 of 6,008 obstacles are open, so each campus read most of the table: 7.4 s a
+  pass, now 0.03 s. The Projects page's obstacle and severity filters ask the same question;
+  their lookups drop from about 6 s to 5 ms. (migration 0062, `tracker/models.py`)
 - **Every reply may now run to the provider's own maximum.** A dozen steps each had a limit
   of their own, from 1,024 to 24,000 tokens, and a reasoning model spends that before the
   first character of its answer. In the week to 12-22 about 25 replies a night ended exactly
@@ -376,6 +421,48 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **New pages that look unlikely to give anything are set aside unread, and the night learns
+  what that costs.** Nearly half the new pages the night paid a model to read named no
+  campus (46% of the 3,522 first read from 12-15 to 12-22), with their text already on disk.
+  A word model fitted on what past reads gave now scores that text just before the call, and
+  the least promising share is set aside for free. One page in twenty under the cut is read
+  anyway, drawn by a hash of its address and logged with that chance. From those reads the
+  night estimates the share of useful pages lost and moves the cut one step: down two points
+  when the estimate may be over 2%, up one when there is room, never under 5 or over 35. The
+  first model opens the log with a back-test of the four weeks before it, so the cut does
+  not start blind. Once a week a new model is fitted and used only if it does at least as
+  well on nights neither has seen. Never set aside: a page somebody named, read before or
+  put back by hand; a government or company filing; news of a campus that is late; what
+  `prospect` found; a page naming the campus it is read for, however it prints the name
+  ("H&H", "J.P. Morgan", "San José"); and one naming a developer beside a place where it has
+  no row, which may be a new campus. The rule reader still sees every page, a story set
+  aside is settled for its other copies, and a page a search brings back and sets aside
+  again is counted once. With the fifteen nights from 12-08 lived again on a copy of the
+  database, it set aside 63 pages a night, a quarter of the empty reads, and lost 6 of 621
+  useful ones, for ¥0.39 a night at those nights' prices. On the news watch's finds of 10-19
+  to 11-11, the nearest thing to what the repaired Google links will bring, a cut of 22 sets
+  aside 15% and loses 1.1% of the useful ones. `tracker queue score` shows the cut, its cost
+  and what it set aside; `--undo` queues all of it again; `TRACKER_PAGE_SCORE=false` turns
+  it off; without numpy or a model every page is read as before. Measured and left out:
+  reasoning on the pages that score high, which found no more there (1.61 statements a page
+  against 1.55) at two to three times the price. (`tracker/ingest/pagescore.py`,
+  `tracker/ingest/crawl.py`, `tracker/ingest/enrich.py`, `tracker/ingest/discover.py`,
+  `tracker/cli/queue.py`, `tracker/overnight.py`, `docs/page-score.md`)
+- **A console page that cannot be shown is noticed the same day.** From 2026-12-18 to 12-23
+  the Projects page failed for every reader and nothing said so: the console's background
+  rebuild met the error after every change to the data and wrote it to a log nobody reads.
+  What cannot be built is now kept in `status.db` and said where a person looks: one email
+  to the administrators for each fault, however many rebuilds fail; a list on the Admin page
+  with the error; a line in the night's report every morning until it is mended; and an
+  incident on the public status page when a whole page fails for everybody. A shared page
+  counts once it has failed twice running, so a database busy for a moment says nothing. A
+  campus shown short is built again at each rebuild everywhere it is shown, and leaves the
+  list only when it is whole. A reader's request answered with an error counts too, by what
+  was asked for and not by which campus. On the 12-23 copy the rebuild found the fault
+  itself 158 seconds after the console started. (`tracker/webui/faults.py`,
+  `tracker/webui/warm.py`, `tracker/webui/dataset.py` — `shown_without`,
+  `tracker/mailwatch.py`, `tracker/webui/statussite.py`, `tracker/overnight.py` —
+  `console_faults`, `docs/console-and-export.md`)
 - **The spend ledger says which page or campus each paid call was about.** It said which
   step made a call and what it cost; the cost of one page or one campus could only be
   guessed from the clock, which tied 1,356 of 7,536 readings to a line. A last column now
@@ -668,6 +755,32 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **One campus the console cannot work out no longer takes the Projects page with it.**
+  Eight of 1,885 held a date where a note expected money, one of them among the first
+  thirty, and a page of the table was built whole or not at all. Each part of a row is now
+  built on its own: a part that fails is left out of that row, a **!** beside its number
+  says what is missing, and the log names the campus. A campus whose evidence cannot be read
+  at all is shown from its own columns with every value unconfirmed.
+  (`tracker/webui/dataset.py` — `project_payload`, `index_rows`; `tracker/webui/faults.py` —
+  `part`)
+- **An email sent while the nightly loop is writing keeps its record.** What was sent is
+  written down after it goes, so that it is not sent again, and the wait for a busy database
+  began one step after the insert that asks for the lock: a record that met a re-derive was
+  lost after five seconds. It never showed in the morning, when nothing else writes. The new
+  page alert goes at any hour, and with the database held it went four times for one fault.
+  The record now waits up to about three minutes, for every email. (`tracker/notify.py` —
+  `_record`)
+- **Sources says correctly how much rests on one publisher.** It took the eight largest
+  publishers for the whole, so it said 41% of the values rest on one publisher where 13% do,
+  and "nothing here rests on it yet" beside 1,505 that do decide values. It also counted
+  citations as articles, 25,931 where there are 20,448, and an opened article never showed
+  the sentences behind its fields. (`tracker/webui/server.py`, `tracker/webui/dataset.py`,
+  `tracker/webui/static/app.js`)
+- **Campus numbers are back in the Projects table.** The column was too narrow for the watch
+  star beside them, so everyone signed in saw "…". (`tracker/webui/static/app.js`)
+- **`tracker answers --against` reads a snapshot from before the newest migration.** It
+  opened a snapshot as the live database is opened, so each new migration made it refuse
+  every one taken earlier. (`tracker/answer_key.py` — `snapshot_rows`)
 - **A gateway's refusals are tried again.** On 12-19 the provider's gateway answered 404
   "model_not_found" for up to twelve minutes about a model it had served a minute before.
   That counted as the request's own fault, and 166 calls failed on the spot: 85 pages, nine

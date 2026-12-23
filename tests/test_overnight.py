@@ -765,10 +765,10 @@ def _report(snap: Path) -> list[tuple[str, ...]]:
         ("duplicates",),
         ("duplicates", "mixed"),
         ("news", "report", "--since", STARTED_UTC),
-        # What the page score set aside, what that may cost, and its step of the cut.
-        ("queue", "score", "--nightly"),
         # Before the list of changes, so it shows what the rows hold by morning.
         ("checks", "swaps", "--against", str(snap), "--apply"),
+        # What the page score set aside, what that may cost, and its step of the cut.
+        ("queue", "score", "--nightly"),
         ("changes", "--against", str(snap)),
         # Fifteen of the changes drawn for a person to judge (`tracker.spotcheck`).
         ("checks", "draw", "--against", str(snap)),

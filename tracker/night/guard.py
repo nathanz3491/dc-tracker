@@ -223,11 +223,12 @@ def _check(db: Path, before: Path, week: Path | None, since: dt.datetime | None)
     from sqlalchemy import select
 
     from tracker import answer_key, changes
-    from tracker.db import open_db, session_scope
+    from tracker.db import make_engine, open_db, session_scope
     from tracker.models import Project
 
     out = GuardResult(week=week.name if week else "")
-    engine, first = open_db(db), open_db(before)
+    # The snapshot as a file: one from before the newest migration is read all the same.
+    engine, first = open_db(db), make_engine(before, readonly=True)
     try:
         with (
             session_scope(engine, commit=False) as session,

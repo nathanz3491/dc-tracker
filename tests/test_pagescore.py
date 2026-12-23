@@ -26,7 +26,7 @@ from typer.testing import CliRunner
 from tracker import conditions
 from tracker.cli import app
 from tracker.config import get_settings
-from tracker.ingest import crawl, discover, enrich, pagescore
+from tracker.ingest import crawl, discover, enrich, links, pagescore
 from tracker.ingest.fetch import FetchResult, cache_path
 from tracker.llm import LLMReply
 from tracker.models import Fact, IngestUrl, Project, Source, utcnow
@@ -633,6 +633,20 @@ def test_a_story_set_aside_is_settled_for_its_other_copies(session):
 
     kept.error = "not an English-language article"
     assert discover.drop_same_story(session)[1] == 2, "nothing judged the story after all"
+
+
+def test_a_story_set_aside_is_in_hand_for_its_redirect_links(session):
+    """Or each of its Google links would be turned into one more page to fetch."""
+    title = "Developer files plans for a data center campus in Storey County"
+    kept = aside(session, "https://paper.example/plans", title=title)
+    link = "https://www.google.com/goto?url=abc"
+    held = {"status": "skipped", "error": f"{discover.SAME_STORY}{kept.url}", "feed": "watch:#1"}
+    queued(session, link, title, **held)
+    asked = select(IngestUrl.url).where(links.waiting())
+    assert session.scalars(asked).all() == []
+    kept.error = "not an English-language article"
+    session.flush()
+    assert session.scalars(asked).all() == [link]
 
 
 # --- the queue's order ------------------------------------------------------------------

@@ -158,17 +158,19 @@ def in_hand(row: Any = IngestUrl) -> ColumnElement[bool]:
 
     It was read. Or it still can be: a page that is queued, or was itself set aside as a
     copy, which goes back in the queue if the copy kept for it is lost
-    (`discover.drop_same_story`). Or it was set aside for what its headline says, which the
-    other copies say too. Not a page that failed, came back thin or is on a publisher that
+    (`discover.drop_same_story`). Or it was set aside for what its headline or its text says
+    (`headlines`, `pagescore`), which the other copies say too. Not a page that failed, came
+    back thin or is on a publisher that
     refuses us; and not a redirect link, which nothing here may open, queued or not.
     """
+    from tracker.ingest import pagescore
     from tracker.ingest.discover import SAME_STORY
     from tracker.ingest.headlines import ASIDE
 
     aside = row.status == "skipped"
     return or_(
         row.status.in_(("ok", "no_project")),
-        and_(aside, row.error.startswith(ASIDE)),
+        and_(aside, or_(row.error.startswith(ASIDE), row.error.startswith(pagescore.ASIDE))),
         and_(
             or_(row.status == PENDING_URL_STATUS, and_(aside, row.error.startswith(SAME_STORY))),
             ~redirect_rows(row),
