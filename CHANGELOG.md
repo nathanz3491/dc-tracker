@@ -35,6 +35,22 @@ initial build of the v1 PRD.
   220 and loses none. The same date is used by the "repeats a ruled-out figure" check a
   person can try. (`tracker/expiry.py` — `carry_misreads`, `last_reads`;
   `tracker/check_registry.py`; `docs/workflows/logic.md`)
+- **Planned capacity is the site's power, not its computing load, when both are known.** That
+  was decided on 10-31 and nothing in the merge knew it, so whichever article was read last
+  set the figure. A computing (IT) load now gives way to a figure at least as large that is
+  not one, and a sentence giving both sets the power. 16 campuses move on the 12-23 copy.
+  (`tracker/upsert.py` — `it_load_beside_power`; `tracker/ingest/crawl.py` —
+  `facility_figure`, `is_it_load`; `tracker/backfill.py` — `regate_scope`)
+- **"Announced today" counts as an announcement date.** The evidence check wants the date in
+  the sentence, and a newspaper prints it above the story, so 481 dates stood refused. One
+  now stands when it is the article's own day or the day before, the page is no directory,
+  and a sentence of it announces the project. 417 are answered from pages already saved and
+  88 campuses get an earlier or a first date; of the 30 read by hand before the last
+  condition was added, 27 were better and none worse. (`tracker/ingest/dateline.py`)
+- **The model that settles disputes can no longer rule out a verified value.** Nor can the
+  agent or the automatic rules: the claim stands and the attempt is recorded. The model had
+  struck 66 right claims on 9 verified answers since 11-14. (`tracker/conflicts.py` —
+  `JUDGES`; `tracker/answer_key.py` — `calls_right`)
 - **Enrich stops asking again about pages that held no campus.** The free check that a page
   has not changed since its last read covered only pages that gave a campus, so one that gave
   none was read again for every row a search turned it up for: 89 a night in the week to

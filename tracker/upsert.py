@@ -530,6 +530,10 @@ class _Claim:
     #: `quote`), or None. Read by the stage ladder: a newer `construction` whose own
     #: sentence reports a stop-work order is not a campus moving again.
     quote: str | None = None
+    #: True for a planned capacity its sentence gives as computing (IT) load, while a
+    #: bigger figure for the site's power stands (`it_load_beside_power`, set by
+    #: `rank_claims`). Planned megawatts are the facility's power, so it gives way.
+    yields: bool = False
 
     def recency(self, *, by_publication: bool) -> Any:
         """The timestamp this claim is ranked by.
@@ -732,8 +736,13 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
     # approximates (`rough_claims`): Vantage Lighthouse's "nearly 1 gigawatt", read
     # last, beat five articles saying 1,300 MW on 2026-11-11. A heavier source's
     # approximation still wins, and a year-old exact figure is stale before this.
+    #
+    # A computing load beside the site's power gives way after all of those
+    # (`it_load_beside_power`), so which claims it gives way to is read off the order
+    # they leave: hence the second sort.
     by_publication = _prefer_publication_date(settings)
-    for name, claims_list in out.items():
+
+    def rank(name: str, claims_list: list[_Claim]) -> None:
         stale = stale_claims(claims_list)
         rough = rough_claims(name, claims_list)
         claims_list.sort(
@@ -742,6 +751,7 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
                 c.confirmed,
                 not c.part,
                 not c.tertiary,
+                not c.yields,
                 id(c) not in stale,
                 c.weight,
                 id(c) not in rough,
@@ -750,7 +760,41 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
             ),
             reverse=True,
         )
+
+    for name, claims_list in out.items():
+        rank(name, claims_list)
+        if name == "mw_planned" and (yielding := it_load_beside_power(claims_list)):
+            claims_list[:] = [
+                _dataclass_replace(c, yields=True) if id(c) in yielding else c for c in claims_list
+            ]
+            rank(name, claims_list)
     return out
+
+
+def it_load_beside_power(claims: list[_Claim]) -> set[int]:
+    """`id()`s of the contenders giving computing (IT) load, where the site's power is known.
+
+    Planned megawatts are the whole facility's power, decided on 2026-10-31: "430 MW of
+    total utility power ... up to 300 MW of critical IT load" is one campus, of 430.
+    Nothing in the merge knew it, so whichever article was read last set the figure, and
+    a campus went from its power to its computing load and back.
+
+    Every such claim gives way when the best claim left is at least the best of them.
+    A smaller figure cannot be the power of a site whose computers draw more — it is one
+    building's, or an old plan's — so then the computing load stays, as the floor it is.
+    `claims` in ranked order. On the 2026-12-23 copy 17 rows moved.
+    """
+    from tracker.ingest.crawl import is_it_load
+
+    live = [c for c in contenders(claims) if _mw(c.value) is not None]
+    it_load = [c for c in live if is_it_load(c.quote, c.value)]
+    if not it_load:
+        return set()
+    marked = {id(c) for c in it_load}
+    power = [c for c in live if id(c) not in marked]
+    if not power or _mw(power[0].value) < _mw(it_load[0].value):
+        return set()
+    return marked
 
 
 def rough_claims(name: str, claims: list[_Claim]) -> set[int]:
@@ -847,7 +891,7 @@ def stale_claims(claims: list[_Claim]) -> set[int]:
 def contenders(claims: list[_Claim]) -> list[_Claim]:
     """The claims a merge actually chooses among, in the order given.
 
-    Four filters, each a rule rather than a judgement, applied once here so that
+    Five filters, each a rule rather than a judgement, applied once here so that
     `resolve`, the conflict notes and the dispute finder cannot disagree about who
     was in the contest:
 
@@ -868,6 +912,8 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
        the quote rule, deliberately: a directory's quoted figure still beats a news
        figure nobody could find a sentence for, because the second is not evidence
        of anything yet.
+    5. **The site's power beats its computing load**, for planned megawatts: see
+       :func:`it_load_beside_power`, which marks the claims (`yields`).
 
     Every policy needs them, not just PREFER_WEIGHT: MAX, MIN and the phase ladder
     scan every claim, so without the fourth a directory's larger `mw_built` or
@@ -880,6 +926,8 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
         live = [c for c in live if not c.part]
     if any(not c.tertiary for c in live):
         live = [c for c in live if not c.tertiary]
+    if any(not c.yields for c in live):
+        live = [c for c in live if not c.yields]
     return live
 
 

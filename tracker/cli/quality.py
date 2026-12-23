@@ -1326,12 +1326,16 @@ def _backfill_scope(*, apply: bool, dry_run: bool) -> None:
     (`crawl.money_kind`) — and every investment and planned-megawatt sentence for a
     figure that covers more than the campus (`crawl.wider_kind`), and marks it 待确认
     with that reason, which keeps it out of the merge at the next `backfill derive`.
+    A sentence that gives both a computing load and the site's power sets the power
+    (`crawl.facility_figure`), and an announcement date refused because no sentence
+    states it stands when it is the article's own day (`ingest.dateline`).
     """
     from tracker.backfill import regate_scope
+    from tracker.config import cache_dir
 
     engine = _writable("backfill scope") if (apply and not dry_run) else _read_engine()
     with _explain_db_locks(), session_scope(engine, commit=apply and not dry_run) as session:
-        report = regate_scope(session, apply=apply and not dry_run)
+        report = regate_scope(session, apply=apply and not dry_run, articles=cache_dir("articles"))
 
     if json_mode():
         emit(
@@ -1342,6 +1346,8 @@ def _backfill_scope(*, apply: bool, dry_run: bool) -> None:
                 "moved": report.moved,
                 "money_marked": report.money_marked,
                 "money_restored": report.money_restored,
+                "power_taken": report.power_taken,
+                "announced": report.announced,
                 "applied": apply and not dry_run,
             }
         )
@@ -1357,6 +1363,10 @@ def _backfill_scope(*, apply: bool, dry_run: bool) -> None:
         table.add_row(f"figures marked {reason}", f"{count:,}")
     if report.money_restored:
         table.add_row("figures restored to quoted", f"{report.money_restored:,}")
+    if report.power_taken:
+        table.add_row("computing loads moved to the site's power", f"{report.power_taken:,}")
+    if report.announced:
+        table.add_row("announcements dated by their article", f"{report.announced:,}")
     console.print(table)
 
     for was, went in sorted(report.moved.items()):

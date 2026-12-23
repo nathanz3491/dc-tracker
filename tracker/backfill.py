@@ -485,6 +485,11 @@ class ScopeReport:
     #: that no longer do (a rule changed) restored to quoted.
     money_marked: dict[str, int] = field(default_factory=dict)
     money_restored: int = 0
+    #: Planned capacities given as computing load by a sentence that also gives the
+    #: site's power, moved to the power (`crawl.facility_figure`).
+    power_taken: int = 0
+    #: Refused announcement dates the article's own date answers (`ingest.dateline`).
+    announced: int = 0
 
     def note(self, old: str, new: str) -> None:
         bucket = "block:*" if new.startswith("block:") else new
@@ -493,7 +498,9 @@ class ScopeReport:
         self.moved[was][bucket] += 1
 
 
-def regate_scope(session: Session, *, apply: bool = False) -> ScopeReport:
+def regate_scope(
+    session: Session, *, apply: bool = False, articles: Path | None = None
+) -> ScopeReport:
     """Re-run `axis_gate` over every stored claim envelope. No LLM, no network.
 
     **Why this is free, which is the whole reason it exists.** `axis_gate` is a pure
@@ -516,6 +523,10 @@ def regate_scope(session: Session, *, apply: bool = False) -> ScopeReport:
     which is the one way this differs from the ingest path — and it is the right
     source here: the row's name, city and county are what a stored claim is a claim
     about, and 92.9% of sources state at least one of them anyway.
+
+    `articles` is the folder of saved pages. With it, a refused announcement date that is
+    the article's own day is looked up once more in its page (`ingest.dateline`): the
+    sentence that answers it was not kept with the refusal.
     """
     import json
 
@@ -580,10 +591,93 @@ def regate_scope(session: Session, *, apply: bool = False) -> ScopeReport:
                 source.claim_meta = (
                     json.dumps(meta, sort_keys=True, ensure_ascii=False) if meta else None
                 )
+            _regate_power(source, claims, quotes, report, apply=apply)
             _regate_money(source, claims, quotes, report, apply=apply)
+        if articles is not None:
+            for source in project.sources:
+                _regate_announced(project, source, names, articles, report, apply=apply)
     if apply:
         session.flush()
     return report
+
+
+def _regate_power(
+    source: Any, claims: dict, quotes: dict, report: ScopeReport, *, apply: bool
+) -> None:
+    """Take the site's power from a sentence filed for its computing load.
+
+    What `crawl.build_records` does to a page read today, on the sentence on disk. A
+    claim a decision ruled out keeps its value: the ruling was made on it.
+    """
+    import json
+
+    from tracker.ingest.crawl import facility_figure
+    from tracker.upsert import _decided_against
+
+    power = facility_figure(quotes.get("mw_planned"), claims.get("mw_planned"))
+    if power is None or "mw_planned" in _decided_against(source):
+        return
+    report.power_taken += 1
+    if apply:
+        claims["mw_planned"] = power
+        source.claims = json.dumps(claims, sort_keys=True, ensure_ascii=False)
+
+
+def _regate_announced(
+    project: Project,
+    source: Any,
+    names: frozenset[str],
+    articles: Path,
+    report: ScopeReport,
+    *,
+    apply: bool,
+) -> None:
+    """Confirm a refused announcement date that is its article's own day."""
+    import json
+
+    from tracker.ingest import dateline
+    from tracker.ingest.fetch import cache_path
+
+    if "first_announced" not in (source.unconfirmed_reasons or ""):
+        return
+    try:
+        reasons = json.loads(source.unconfirmed_reasons or "{}")
+        value = json.loads(source.claims or "{}").get("first_announced")
+        quotes = json.loads(source.quotes or "{}")
+    except (AttributeError, TypeError, ValueError):
+        return
+    if (
+        not isinstance(reasons, dict)
+        or not isinstance(quotes, dict)
+        or reasons.get("first_announced") not in dateline.ANSWERABLE
+        or not dateline.own_day(value, source.published_at)
+    ):
+        return
+    page = cache_path(source.url, articles)
+    if not page.is_file():
+        return
+    backing = dateline.evidence(
+        value,
+        source.published_at,
+        source.url,
+        page.read_text(encoding="utf-8", errors="replace"),
+        names=names,
+        company=project.company,
+    )
+    if backing is None:
+        return
+    report.announced += 1
+    if apply:
+        reasons.pop("first_announced")
+        quotes["first_announced"] = backing
+        flagged = {f.strip() for f in (source.unconfirmed_fields or "").split(",") if f.strip()}
+        stated = {f.strip() for f in (source.fields or "").split(",") if f.strip()}
+        source.unconfirmed_reasons = (
+            json.dumps(reasons, sort_keys=True, ensure_ascii=False) if reasons else None
+        )
+        source.quotes = json.dumps(quotes, sort_keys=True, ensure_ascii=False)
+        source.unconfirmed_fields = _ordered_fields(flagged - {"first_announced"})
+        source.fields = _ordered_fields({*stated, "first_announced"})
 
 
 def _ordered_fields(names: set[str]) -> str | None:

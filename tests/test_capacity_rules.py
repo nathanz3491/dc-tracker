@@ -10,11 +10,19 @@ what they store.
 from __future__ import annotations
 
 import datetime as dt
+import json
 
+import pytest
+
+from tracker.backfill import regate_scope
+from tracker.ingest.crawl import facility_figure, is_it_load
 from tracker.ingest.records import IngestRecord, SourceRecord
 from tracker.logic import check_collisions
+from tracker.models import Project, Source
 from tracker.upsert import (
     _Claim,
+    contenders,
+    rank_claims,
     recompute_from_sources,
     settle_capacity,
     upsert_record,
@@ -283,3 +291,89 @@ def test_a_plan_only_the_tranches_supply_is_never_below_what_runs(session):
     assert (project.mw_planned, project.mw_built) == (18.0, 18.0)
     assert "a campus has at least what it runs" in (project.notes or "")
     assert list(invariants.campus_breaks(project, kind=invariants.HELD)) == []
+
+
+# --- the site's power, not its computing load (2026-12-23) --------------------------------
+
+#: One sentence, both figures: Applied Digital's Delta Forge 1.
+BOTH = (
+    "Applied Digital says Delta Forge 1 is designed for 430 MW of total utility power "
+    "across two facilities, enabling up to 300 MW of critical IT load."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "value", "power"),
+    [
+        (BOTH, 300.0, 430.0),
+        ("up to 1.8 gigawatts of utility capacity and over 1.2 GW of compute capacity", 1200.0,
+         1800.0),
+        ("1.5 gigawatts of gross power, or about 1.0 GW of leasable capacity.", 1000.0, 1500.0),
+        # The power itself is not moved again.
+        (BOTH, 430.0, None),
+        # More on top is not this site's power.
+        ("Its planned critical IT capacity is 500 MW, while an additional 800 MW utility "
+         "load study is underway.", 500.0, None),
+        # Past any overhead: two plans, not one told twice.
+        ("100 MW of critical IT load beside a 700 MW utility capacity plan.", 100.0, None),
+        # One figure.
+        ("The campus will offer 300 MW of critical IT load.", 300.0, None),
+        (None, 300.0, None),
+    ],
+)  # fmt: skip
+def test_a_sentence_giving_both_figures_gives_the_sites_power(quote, value, power):
+    assert facility_figure(quote, value) == power
+
+
+def _stated(value, quote, day):
+    return _Claim(value, 2, day, "trade_press", f"https://x.test/{value}", quote=quote)
+
+
+def _planned(*claims):
+    ranked = rank_claims({"mw_planned": list(claims)})["mw_planned"]
+    return [c.value for c in contenders(ranked)]
+
+
+def test_the_sites_power_beats_a_later_report_of_its_computing_load():
+    """Whichever page was read last used to win, so a campus went from one to the other."""
+    load = _stated(300.0, "300 MW of critical IT load", dt.datetime(2026, 12, 1))
+    power = _stated(430.0, "a 430 MW campus", dt.datetime(2026, 5, 1))
+    assert is_it_load(load.quote, load.value)
+    assert _planned(load, power) == [430.0]
+
+
+def test_a_smaller_figure_is_not_the_power_of_a_site_that_computes_more():
+    load = _stated(165.0, "165 MW of critical IT load", dt.datetime(2026, 5, 1))
+    building = _stated(50.0, "a 50 MW data center", dt.datetime(2026, 12, 1))
+    assert _planned(load, building) == [50.0, 165.0], "left to the ordinary order"
+    assert _planned(load) == [165.0], "the only figure stands"
+
+
+def test_the_nightly_free_step_moves_a_stored_load_to_the_power(session):
+    project = Project(
+        name="Delta Forge 1", company="Applied Digital", city="Harwood", state="ND",
+        dedup_key="applied digital|city:harwood|ND", phase="construction",
+    )  # fmt: skip
+    session.add(project)
+    session.flush()
+
+    def cite(name, reasons=None):
+        source = Source(
+            project_id=project.id, url=f"https://a.example/{name}", source_type="trade_press",
+            fetched_at=T0, claims=json.dumps({"mw_planned": 300.0}), fields="mw_planned",
+            quotes=json.dumps({"mw_planned": BOTH}),
+            unconfirmed_reasons=json.dumps(reasons) if reasons else None,
+        )  # fmt: skip
+        session.add(source)
+        return source
+
+    standing, ruled = cite("news"), cite("ruled", {"mw_planned": "misread"})
+    session.commit()
+
+    assert regate_scope(session, apply=True).power_taken == 1
+    recompute_from_sources(session, project)
+
+    assert json.loads(standing.claims)["mw_planned"] == 430.0
+    assert json.loads(ruled.claims)["mw_planned"] == 300.0, "a ruling keeps the value it was on"
+    assert project.mw_planned == 430.0
+    assert regate_scope(session, apply=True).power_taken == 0

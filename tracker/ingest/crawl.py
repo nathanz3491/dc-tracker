@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings
 from tracker.dedup import looks_like_county
+from tracker.ingest import dateline
 from tracker.ingest.fetch import Fetcher, FetchResult, cache_path, fetch_all
 from tracker.ingest.records import (
     BlockRecord,
@@ -1587,6 +1588,17 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
         "critical it",
         "critical power",
         "compute load",
+        # Added 2026-12-23, from the sentences that give both figures: "1.8 gigawatts of
+        # utility capacity and over 1.2 GW of compute capacity", "1.5 gigawatts of gross
+        # power, or about 1.0 GW of leasable capacity".
+        "it power",
+        "critical capacity",
+        "compute capacity",
+        "computing capacity",
+        "compute power",
+        "of compute",
+        "of ai compute",
+        "leasable capacity",
     ),
     "facility": (
         "gross",
@@ -1597,6 +1609,17 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
         "grid connection",
         "interconnection capacity",
         "behind the meter",
+        "utility capacity",
+        "utility load",
+        "electrical capacity",
+        "electric capacity",
+        "electrical power",
+        "grid capacity",
+        "power demand",
+        "peak demand",
+        "maximum load",
+        "contracted load",
+        "site demand",
     ),
     "nameplate": (
         "nameplate",
@@ -1606,6 +1629,45 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
         "turbines",
     ),
 }
+
+
+def is_it_load(quote: str | None, value: Any) -> bool:
+    """Whether a capacity's sentence gives it as computing (IT) load, not the site's power."""
+    return basis_from_quote(quote, value, _BASIS_MARKERS) == "it_load"
+
+
+#: The most a site's power can exceed its computing load and still be the same plan told
+#: twice. Cooling and losses take 20 to 60% on top; twice the load is already two plans.
+_MOST_OVERHEAD: Final = 2.2
+
+#: Words that make the figure after them more on top, not the same site's power: "while an
+#: additional 800 MW utility load study is underway".
+_ON_TOP: Final = re.compile(r"\b(?:additional|another|extra|further)\s+$", re.I)
+
+
+def facility_figure(quote: str | None, value: Any) -> float | None:
+    """The site's power, where a sentence gives it beside the computing load `value`.
+
+    "Designed for 430 MW of total utility power across two facilities, enabling up to
+    300 MW of critical IT load": the reader files 300, and planned megawatts mean the
+    facility's power (decided 2026-10-31), which is in the same sentence. None unless
+    `value` is the IT load and a bigger figure is named as the facility's.
+    """
+    if not quote or not isinstance(value, (int, float)) or not is_it_load(quote, value):
+        return None
+    found = []
+    for match in _MW_EXPR.finditer(quote):
+        try:
+            power = norm_mw_detail(match.group(0), field="mw_planned").value
+        except NormalizationError:
+            continue
+        if power is None or not value * 1.02 < power <= value * _MOST_OVERHEAD:
+            continue
+        if _ON_TOP.search(quote[: match.start()]):
+            continue
+        if basis_from_quote(quote, power, _BASIS_MARKERS) == "facility":
+            found.append(float(power))
+    return max(found, default=None)
 
 
 def axis_gate(
@@ -3602,6 +3664,29 @@ def build_records(
                 kept[name] = named.value.isoformat() if isinstance(kept[name], str) else named.value
                 if precisions is not None:
                     precisions[name] = named.precision
+
+        # "Announced today", in an article dated today: the day is the article's own, so
+        # no sentence states it and the gate refused it.
+        if dropped.get("first_announced") in dateline.ANSWERABLE:
+            backing = dateline.evidence(
+                values.get("first_announced"),
+                result.published_at,
+                result.url,
+                result.markdown,
+                names=site_names(values),
+                company=values.get("company"),
+                quoted=quotes.get("first_announced"),
+            )
+            if backing is not None:
+                kept["first_announced"] = values["first_announced"]
+                quotes["first_announced"] = backing
+                dropped.pop("first_announced")
+                precisions.pop("first_announced", None)
+
+        # One sentence with both figures: the row's planned megawatts are the site's
+        # power, and the model filed its computing load.
+        if (power := facility_figure(quotes.get("mw_planned"), kept.get("mw_planned"))) is not None:
+            kept["mw_planned"] = power
 
         # Identity: without a company and a locality there is nothing to dedup on,
         # so the "project" is a passing mention rather than a record.

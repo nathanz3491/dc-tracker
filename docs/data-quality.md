@@ -1071,6 +1071,21 @@ Galaxy's McGregor campus from an initial 75 MW to the 74 MW listed for the whole
 site, and Aligned's SLC02 from an initial $600M credit facility to the $650M
 investment another source states. Its use is mostly ahead: every read from now on.
 
+The same free step answers two more questions from what is already stored (2026-12-23):
+
+- **A computing load beside the site's power.** Planned megawatts are the facility's power.
+  A sentence giving both ("430 MW of total utility power … up to 300 MW of critical IT
+  load") sets the power (`crawl.facility_figure`), and in the merge a computing load gives
+  way to a figure at least as large that is not one (`upsert.it_load_beside_power`).
+- **An announcement dated by its article.** "Yondr has announced plans…" states no date, so
+  the date was refused although the article's own says it. It stands when it is the day the
+  article was published or the day before, the page is no directory, and a sentence of it
+  announces the project without calling the announcement an earlier one
+  (`tracker/ingest/dateline.py`).
+
+On the 12-23 copy the two move 16 planned capacities and 88 announcement dates; the answer
+key goes from 166 to 169 right and loses none.
+
 ## Crawl order is not publication order
 
 The measurement reports one more thing, and it is not fixed by re-reading.
