@@ -163,6 +163,24 @@ def test_a_page_that_held_no_campus_is_asked_again_only_for_one_it_names(session
     assert _skipped(session, here, about=plano) == []
 
 
+def test_a_page_only_another_campus_cites_is_asked_about_this_one(session, tmp_path):
+    """A read for one campus is told to ignore every other, so it never said."""
+    from tracker.ingest.enrich import names_it
+
+    url = "https://a.test/two-campuses"
+    text = "Plano's council met. " + PLAIN
+    reader, other = _project(session), _project(session, "Gamma")
+    _cited(session, reader, url, text, tmp_path, by=NEW)
+    pages, about = {url: text}, names_it(other)
+    assert _skipped(session, pages, about=about, row=other.id) == []
+    assert _skipped(session, pages, about=about, row=reader.id) == [url], "its own reading"
+    assert _skipped(session, pages) == [url], "a crawl reads for every campus at once"
+    assert _skipped(session, {url: PLAIN}, about=about, row=other.id) == [url], "not named"
+
+    _cited(session, other, url, text, tmp_path, by=NEW)
+    assert _skipped(session, pages, about=about, row=other.id) == [url], "asked and cited"
+
+
 def test_a_skipped_page_keeps_the_status_its_read_left(session, tmp_path):
     """Recording it as `ok` would say a campus was found on a page that held none."""
     url = "https://a.test/none"

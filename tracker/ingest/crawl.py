@@ -4811,6 +4811,7 @@ def unchanged_reads(
     *,
     stamp: str,
     about: Callable[[str], bool] | None = None,
+    row: int | None = None,
 ) -> dict[str, LastRead]:
     """url -> its last good read, where reading it again is pointless.
 
@@ -4833,6 +4834,11 @@ def unchanged_reads(
     campus then (`run(focus=)`), so a page that names this one is still worth asking;
     one that does not was read for nothing twice. In the week to 2026-12-22 enrich paid
     for 89 such pages a night, 15% of its reading.
+
+    **And a page only other campuses cite is asked about this one**, `row`, when `about`
+    says it names it. A read for one campus is told to ignore every other
+    (:func:`focus_note`), so what such a page says of this one was never written down:
+    about eight pages a night until 2026-12-24.
     """
     from tracker.ingest.vintage import stands
     from tracker.models import Source
@@ -4854,17 +4860,26 @@ def unchanged_reads(
         elif stands(read_by, stamp, pages[url]) and not (about and about(pages[url])):
             empty[url] = LastRead(sha, status)
     versions: dict[str, set[str]] = {}
+    here: set[str] = set()
     if good:
-        for url, extractor in session.execute(
-            select(Source.url, Source.extractor).where(
+        for url, extractor, project_id in session.execute(
+            select(Source.url, Source.extractor, Source.project_id).where(
                 Source.url.in_(list(good)), Source.extractor.like("crawl:%")
             )
         ):
             versions.setdefault(url, set()).add(vintage(extractor))
+            if project_id == row:
+                here.add(url)
+
+    def asked(url: str) -> bool:
+        return row is None or about is None or url in here or not about(pages[url])
+
     return empty | {
         url: read
         for url, read in good.items()
-        if versions.get(url) and all(stands(v, stamp, pages[url]) for v in versions[url])
+        if versions.get(url)
+        and all(stands(v, stamp, pages[url]) for v in versions[url])
+        and asked(url)
     }
 
 
@@ -4911,6 +4926,7 @@ def run(
     skip_unchanged: bool = False,
     focus: str | None = None,
     about: Callable[[str], bool] | None = None,
+    row: int | None = None,
     origins: dict[str, str] | None = None,
     filing_dates: FilingDates | None = None,
     require_figure: bool = True,
@@ -4937,8 +4953,9 @@ def run(
 
     `focus` asks the model about one named project only — see :func:`focus_note`.
     For a caller reading on behalf of one row; a crawl reads for every row there is.
-    `about` says whether a page's text names that project, for `skip_unchanged`: a page
-    already found to hold no campus is asked again only for one it names.
+    `about` says whether a page's text names that project and `row` is its id, for
+    `skip_unchanged`: a page already found to hold no campus is asked again only for one
+    it names, and so is a page only other campuses cite.
 
     `skip_unchanged` does not put a page to the model when it hashes the same as
     the last good read and that read was this prompt's — see `unchanged_reads`. The
@@ -5072,6 +5089,7 @@ def run(
             {r.url: r.markdown for r in [*cached, *fetched] if r.ok},
             stamp=prompt.stamp,
             about=about,
+            row=row,
         )
         if skip_unchanged
         else {}

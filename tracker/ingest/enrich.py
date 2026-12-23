@@ -940,6 +940,7 @@ def run(
                 focus=_label(project) if focus else None,
                 # A page found to hold no campus is asked again only for one it names.
                 about=names_it(project) if focus else None,
+                row=project_id if focus else None,
                 # A read focused on one row must not found another. Asked about this
                 # project alone, the model writes this project — under the article's
                 # own name for it, which is how "Nebius AI / Highridge Business Park"
