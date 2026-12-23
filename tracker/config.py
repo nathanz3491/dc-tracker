@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: **The DeepSeek model every tier runs on. This is the line to change when
@@ -755,6 +755,12 @@ class Settings(BaseSettings):
     #: measure — see `tracker.spend` for why money is the better one — kept because
     #: the loop still offers it. None is no ceiling; both may be set, and either stops.
     spend_ceiling_tokens: int | None = Field(default=None, ge=0)
+
+    #: When the night that started this command ends; the loop sets it for every command
+    #: it runs. A command waiting for a provider that is down waits no longer than this
+    #: (`llm._Outage`): the loop itself looks at the clock only between rounds, so a
+    #: round of waits could otherwise run into the morning's email.
+    night_ends_at: AwareDatetime | None = None
 
     # --- merge policy -----------------------------------------------------
     #: Break a merge tie on when the article was *published* rather than on when

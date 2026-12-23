@@ -243,8 +243,12 @@ def _fast_and_keyless_settings(monkeypatch, tmp_path_factory):
     # And streaming on: a reply without token counts turns it off for the process.
     llm._STREAM_OFF.clear()
     # And no outage on record: it is per process too, and six failing-call tests
-    # anywhere in the suite would otherwise make every later call fail fast.
-    llm._OUTAGE.answered()
+    # anywhere in the suite would otherwise make every later call fail fast. Nor any
+    # patience for one, which every command that spends arms: a test whose provider
+    # fails would sit there for twenty minutes. The tests about the wait arm it.
+    monkeypatch.setattr(llm, "_OUTAGE", llm._Outage())
+    llm._PATIENT.clear()
+    monkeypatch.setattr(llm, "OUTAGE_PATIENCE_S", 0.0)
     # And the old reserve rule, DeepSeek until a 402: the default asks DeepSeek's
     # balance endpoint first, a request no test mocking one completion expects. The
     # tests about that check set it themselves.

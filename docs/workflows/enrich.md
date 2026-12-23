@@ -377,7 +377,9 @@ would throw away every article the run paid to read.
 `--agent` (on by default) runs the agent per project **after** the harvest rounds
 (`gapfill.fill_rows`, through the shared runner `tracker.judged.run`), committed per
 project so a provider failure on row 20 keeps the first 19, and a row whose write
-raises is rolled back while the rest go on. The runs overlap — up to
+raises is rolled back while the rest go on. A provider that goes away mid-run is waited
+for, each row where it was
+([when the provider stops answering](../ingesting.md#when-the-provider-stops-answering)). The runs overlap — up to
 `TRACKER_LLM_CONCURRENCY` rows at once, one for a local model — each reading through a
 session of its own, since its evidence tools only read (`gapfill.investigate`); what
 it found is stored on the main thread, in input order (`gapfill.conclude`).
@@ -597,6 +599,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation`, `agent_finds`; `tracker/vocab.py` — `AGENT_ONLY`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
+| Waiting out a provider that is down | `tracker/llm.py` — `_Outage`, `OUTAGE_PATIENCE_S`, `arm_patience`, `providers_trouble`; `tracker/db.py` — `writing`; `tracker/overnight.py` — `Night.main` (`TRACKER_NIGHT_ENDS_AT`) |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |
 | Not asking twice | `tracker/attempts.py` — `exhausted`, `published_since`, `record`, `evidence_count` |
 | Parties and the megawatt basis | inherited: the harvesters run the crawl reader, so a citation from this command carries both. The agent pass builds its own citation and derives the basis, whether a figure is one building's, and how precisely a date was stated, itself (`gapfill._fact_axes`, `normalize.precision_in_quote`) — but unlike the crawl reader it does not move a month, quarter or half written as 1 January to its first day (`normalize.period_named_in_quote`); such a date reads as its year until `backfill precision` moves it; its parties come from `parties._inferred_parties`, which reads any citation's own claims |

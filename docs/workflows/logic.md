@@ -596,7 +596,9 @@ that finding rather than ending the batch — an `IntegrityError` on `phase` onc
 the logic phase of three overnight rounds out of five after a single bad finding.
 Before each finding starts it asks whether the night's money is spent
 (`spend.ceiling_reached`, `TRACKER_SPEND_CEILING_CNY`); once it is, it starts nothing
-more, keeps what is done and prints `spend ceiling reached`.
+more, keeps what is done and prints `spend ceiling reached`. When the model provider
+stops answering, the findings in flight wait for it rather than fail
+([ingesting](../ingesting.md#when-the-provider-stops-answering)).
 
 **The runs overlap.** With `TRACKER_LLM_CONCURRENCY` workers (1 for a local model),
 each worker takes the next finding the moment it is free, never one about a row a

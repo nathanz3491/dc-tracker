@@ -188,6 +188,40 @@ deliberating at the end of one reply deliberates to the end of the next. The que
 that still has no answer is said to have been cut off, which is not the same as an
 answer of "nothing found", and is asked again another night.
 
+## When the provider stops answering
+
+A call that fails is tried three times, a few seconds apart: a connection that will not
+open or breaks, a reply that goes silent for three minutes, "too many requests", and
+every answer that says the provider or the gateway in front of it is in trouble (408,
+425, 429, 500, 502-504, and the gateway's own 520-530). So is a 404 that says the
+*model* is missing, which is what a gateway that has lost its way to the model says; any
+other 404 is a wrong address and fails at once, like every refusal that is about the
+request.
+
+**Then a command waits, and loses none of its work** (`llm._Outage`). The first call to
+fail all three tries asks the provider for one word. If that is not answered either, the
+provider is gone, and every call of the command stops where it is, an agent part-way
+through a row included. One small question goes out at a time, after 10, 20 and 40
+seconds and then every minute, and when one is answered everything carries on. If the
+word is answered at once, it was only that call: it is tried once more and then reported.
+
+A command waits twenty minutes in all, and not past the end of the night
+(`TRACKER_NIGHT_ENDS_AT`, which the nightly loop sets). After that its calls fail as they
+come, one tried every five minutes, and the log says so. Nothing waits while it holds
+the database: a dry run, which keeps its writes open to the end, fails its call instead,
+because the console could not sign anybody in meanwhile. Ctrl-C ends a wait at once.
+
+Why it waits: on 2026-12-01 the provider was gone for some eighteen minutes, and one step
+after another put its whole queue through in under a minute. 156 pages, 116 rule pages,
+46 obstacles and 36 findings failed, in a night that then finished seven hours early. On 12-19 the gateway answered "model not found" for twelve minutes, which
+was not even tried again: 88 pages, and 72 of the 75 rows an agent was to look into
+after their pages had been read and paid for.
+
+The console does not wait, because somebody is looking at it. After six calls in a row
+have failed it stops asking for five minutes, and the panel says the provider is not
+answering. `tracker ingest crawl --check` does not wait either: an outage is what it is
+there to report.
+
 ## What a call costs, and when it costs double
 
 DeepSeek bills three things at three prices: prompt tokens it served from its

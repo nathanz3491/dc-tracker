@@ -355,6 +355,10 @@ report published after it says the figure changed. The same step rules out a lat
 article that merely repeats a capacity or investment figure already ruled a misreading
 on that campus.
 
+If the model provider stops answering, the step running waits for it, up to twenty
+minutes and never past the night's end, instead of failing its queue call by call
+([when the provider stops answering](docs/ingesting.md#when-the-provider-stops-answering)).
+
 What a night costs, measured on the six nights to 2026-09-29, before these changes:
 ¥9–34, ¥23 on average, 86% of it enrich re-reading unchanged articles for rows it
 could not improve. `python -m tracker.spend report <ledger>` prices any night's

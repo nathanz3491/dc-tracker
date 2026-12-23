@@ -216,7 +216,9 @@ whole run, which held SQLite's write lock across every agent call — minutes at
 while a console sign-in waited five seconds and failed. A pair whose write raises is
 rolled back and the run goes on, and the night's money is asked about before each pair
 starts (`spend.ceiling_reached`, `TRACKER_SPEND_CEILING_CNY`): once spent, nothing new
-starts, everything done is kept, and the command prints `spend ceiling reached`.
+starts, everything done is kept, and the command prints `spend ceiling reached`. When the
+model provider stops answering, the pairs in flight wait for it rather than fail
+([ingesting](../ingesting.md#when-the-provider-stops-answering)).
 
 **The agent runs overlap** — up to `TRACKER_LLM_CONCURRENCY` at once, one for a local
 model — each worker taking the next pair the moment it is free, never a pair naming a
