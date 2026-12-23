@@ -413,6 +413,9 @@ def apply_rule_out(
     # Both leave the merge and both survive a re-crawl; only a reader can tell them
     # apart, and now can.
     marked = sum(1 for source in claiming if supersede(source, name, by="agent", reason=MISREAD))
+    if not marked:
+        # `supersede` refused every one: an agent cannot strike a verified value.
+        return False, "", f"a verified answer says {name} {fmt_value(was)} is right"
     # Blanked before the recompute, not assigned after: `upsert.resolve` returns
     # the existing value when no claim participates, so a field whose every claim
     # is ruled out stays empty without this code choosing a value.

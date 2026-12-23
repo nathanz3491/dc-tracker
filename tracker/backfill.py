@@ -644,11 +644,11 @@ def _regate_announced(
         reasons = json.loads(source.unconfirmed_reasons or "{}")
         value = json.loads(source.claims or "{}").get("first_announced")
         quotes = json.loads(source.quotes or "{}")
+        meta = json.loads(source.claim_meta or "{}")
     except (AttributeError, TypeError, ValueError):
         return
     if (
-        not isinstance(reasons, dict)
-        or not isinstance(quotes, dict)
+        not all(isinstance(x, dict) for x in (reasons, quotes, meta))
         or reasons.get("first_announced") not in dateline.ANSWERABLE
         or not dateline.own_day(value, source.published_at)
     ):
@@ -670,6 +670,8 @@ def _regate_announced(
     if apply:
         reasons.pop("first_announced")
         quotes["first_announced"] = backing
+        meta["first_announced"] = {"dated_by": "article"}
+        source.claim_meta = json.dumps(meta, sort_keys=True, ensure_ascii=False)
         flagged = {f.strip() for f in (source.unconfirmed_fields or "").split(",") if f.strip()}
         stated = {f.strip() for f in (source.fields or "").split(",") if f.strip()}
         source.unconfirmed_reasons = (

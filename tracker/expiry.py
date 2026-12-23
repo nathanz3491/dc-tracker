@@ -20,7 +20,13 @@ billion to $18 billion", "raised the investment to more than $50 billion", "dela
   stage on the build path). The answer is then not scored or applied
   (`AnswerKey.reopened_on`), and its own citation is set aside as `superseded` — true
   when it was verified, restated since — so the ordinary merge decides between what
-  is left. `answers load --replace` records it again.
+  is left. `answers load --replace` records it again. An answer that nobody had
+  published a figure reopens on the first such claim that states one, if the row did not
+  know that figure already (`_first_published`): 49 of the 220 answers say so, and until
+  2026-12-24 none of them could ever stop holding.
+* **A reopening closes again** when the claim behind it falls (`close_reopenings`): it
+  has been ruled out, its page no longer says it, or its site turned out to be a
+  directory. True of 3 of the 9 answers standing reopened on 2026-12-23.
 * **A `superseded` ruling lifts** when such a claim, dated after the ruling, reports a
   change *to the ruled figure*: the campus went back to it, so "restated since" is no
   longer true of it. The field is decided again by the merge and the nightly checks.
@@ -47,10 +53,23 @@ fetch date, so until 2026-12-23 a re-read put a misread figure straight back and
 rule looked past it. On that night's database the answer key can judge 31 such claims, and
 calls 30 of them wrong.
 
+**A repeat is the same figure, and the ruling must reach it.** Any figure within 5% used
+to count, and a misreading of $9.7 billion of economic output would have struck a $10
+billion investment: a figure stated outright must be the same number (`_repeats`), and
+only one its sentence rounds ("roughly 700 megawatts" for 672) may be 5% off. And an
+agent's ruling on a directory's line, or on one no sentence backs, says that line is not
+to be believed, not that the figure is false: it reaches other listings, never a report
+with a sentence of its own (`_reaches`). Until 2026-12-24 it did, and struck first-hand
+figures on four campuses one article after another; those are let back in
+(`unreached_repeats`).
+
 A ruling made before rulings were dated counts as made on `conflicts.DATED_FROM`, the
 latest it can have been made — except for a repeat, where nothing says the page came
 first, and the figure is taken to be the misread one. First-announced dates never reopen:
 they are history.
+
+**Last, the answers that still stand are put back** (`answer_apply.hold`): what was
+already published when an answer was recorded does not argue with it again.
 
 Free (no model, no network). `tracker logic expire` previews; the night runs it with
 `--apply` in its free step, before re-deriving.
@@ -69,6 +88,7 @@ from sqlalchemy.orm import Session
 from tracker.models import AnswerKey, IngestUrl, Project, Source
 
 if TYPE_CHECKING:
+    from tracker.answer_apply import Outcome
     from tracker.conflicts import Ruling
 
 #: Fields whose change a sentence can report (`crawl.reports_change`).
@@ -146,9 +166,15 @@ class Reopened:
 @dataclass
 class ExpiryReport:
     answers: list[Reopened] = field(default_factory=list)
+    #: Reopened answers back in force, the claim that reopened them having fallen.
+    closed: list[Reopened] = field(default_factory=list)
+    #: Verified values put back on their rows (`answer_apply.hold`).
+    held: list[Outcome] = field(default_factory=list)
     rulings: list[Reopened] = field(default_factory=list)
     #: Repeats of a misread figure, ruled out with it (`carry_misreads`).
     echoes: list[Reopened] = field(default_factory=list)
+    #: Repeats struck by a ruling that does not reach them, let back in (`unreached_repeats`).
+    released: list[Reopened] = field(default_factory=list)
     #: Answer-key claims given the day their answer was recorded (`date_answer_claims`).
     dated: int = 0
     #: Rows whose values moved once applied: (id, field, before, after).
@@ -157,8 +183,22 @@ class ExpiryReport:
     def as_json(self) -> dict[str, Any]:
         return {
             "answers_reopened": [r.as_json() for r in self.answers],
+            "answers_closed": [r.as_json() for r in self.closed],
+            "answers_held": [
+                {
+                    "project_id": o.fix.project_id,
+                    "field": o.fix.field,
+                    "answer": o.fix.answer,
+                    "ruled_out": len(o.fix.refuted),
+                    "lifted": len(o.fix.lifted),
+                    "cited": o.fix.cite,
+                    "outcome": o.verdict,
+                }
+                for o in self.held
+            ],
             "rulings_lifted": [r.as_json() for r in self.rulings],
             "misreads_carried": [r.as_json() for r in self.echoes],
+            "misreads_released": [r.as_json() for r in self.released],
             "answer_claims_dated": self.dated,
             "moved": [
                 {"project_id": p, "field": f, "before": b, "after": a} for p, f, b, a in self.moved
@@ -249,6 +289,87 @@ def _answer_citations(project: Project, answer: AnswerKey) -> list[Source]:
     return out
 
 
+def _first_published(project: Project, answer: AnswerKey) -> Report | None:
+    """The first report of a figure the answer says nobody had published, or None.
+
+    A live, first-hand, whole-campus claim published after the answer was recorded, of a
+    figure no page known by then had given: an old programme total printed again is what
+    the answer was weighed against, and is no news.
+    """
+    from tracker.upsert import _published_day, claims_by_field
+
+    recorded = answer.recorded_at.date()
+    known = []
+    for source in project.sources:
+        value = _claims(source).get(answer.field)
+        when = source.published_at or source.fetched_at
+        if value is not None and when is not None and when.date() <= recorded:
+            known.append(value)
+    by_url = {s.url: s for s in project.sources}
+    found = []
+    for claim in claims_by_field(list(project.sources)).get(answer.field, []):
+        if claim.decided_against or not claim.confirmed or claim.part or claim.tertiary:
+            continue
+        day, source = _published_day(claim), by_url.get(claim.url)
+        if day is None or day <= recorded or source is None or not claim.quote:
+            continue
+        if any(_same_value(answer.field, claim.value, v, claim.precision) for v in known):
+            continue
+        found.append(
+            Report(source.id, claim.url, answer.field, claim.value, day, claim.precision,
+                   claim.quote)
+        )  # fmt: skip
+    return min(found, key=lambda r: (r.day, r.source_id), default=None)
+
+
+def close_reopenings(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
+    """Every reopened answer whose reopening report no longer stands on its row.
+
+    The report was a claim, and claims fall: a judge rules it a misreading, a second
+    reading of the page does not repeat it, its site joins the directory list. The answer
+    is then as true as the day it was recorded. Any other report of a change reopens it
+    in the same run (`reopen_answers` comes next).
+    """
+    from tracker import answer_key, confidence
+    from tracker.conflicts import ruling_of
+
+    out = []
+    for answer in answer_key.answers(session, reopened=True):
+        if answer.reopened_on is None or answer.reopened_by is None:
+            continue
+        if project_ids and answer.project_id not in project_ids:
+            continue
+        project = session.get(Project, answer.project_id)
+        source = session.get(Source, answer.reopened_by)
+        if project is None or source is None or source.project_id != project.id:
+            continue
+        value = _claims(source).get(answer.field)
+        if (
+            value is not None
+            and ruling_of(source, answer.field) is None
+            and not confidence.is_tertiary(source)
+        ):
+            continue
+        out.append(
+            Reopened(
+                "answer",
+                project.id,
+                project.name,
+                answer.field,
+                answer.value,
+                answer.reopened_on,
+                Report(source.id, source.url, answer.field, value, answer.reopened_on, None, ""),
+                answer_id=answer.id,
+                set_aside=[
+                    s.id
+                    for s in _answer_citations(project, answer)
+                    if (ruling := ruling_of(s, answer.field)) is not None and ruling.by == BY
+                ],
+            )
+        )
+    return out
+
+
 def reopen_answers(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
     """Every verified answer a report published after it says has changed."""
     from tracker import answer_key
@@ -257,12 +378,25 @@ def reopen_answers(session: Session, project_ids: list[int] | None = None) -> li
     out = []
     reports_of: dict[int, dict[str, list[Report]]] = {}
     for answer in answer_key.answers(session):
-        if answer.field not in ANSWER_FIELDS or answer.value is None:
+        if answer.field not in ANSWER_FIELDS:
             continue
         if project_ids and answer.project_id not in project_ids:
             continue
         project = session.get(Project, answer.project_id)
         if project is None:
+            continue
+        if answer.value is None:
+            # "Nobody has published one" ends when somebody does. A range has no value to
+            # compare a change with, and stays until it is recorded again.
+            first = None
+            if answer.low is None and answer.high is None:
+                first = _first_published(project, answer)
+            if first is not None:
+                recorded = answer.recorded_at.date()
+                out.append(
+                    Reopened("answer", project.id, project.name, answer.field, None, recorded,
+                             first, answer_id=answer.id)
+                )  # fmt: skip
             continue
         if project.id not in reports_of:
             reports_of[project.id] = change_reports(project)
@@ -373,17 +507,112 @@ def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
     return out
 
 
+def _reaches(ruling: Ruling, ruled: Source, name: str, *, listing: bool) -> bool:
+    """Whether a misreading ruled on one citation can be carried to a repeat of its figure.
+
+    `listing` says the repeat is itself a directory's. An agent that struck a directory's
+    line, or one no sentence backs, judged the line: the same figure in a report with its
+    own sentence is evidence the agent never saw.
+    """
+    from tracker import confidence
+
+    if ruling.by != "agent" or listing:
+        return True
+    quoted = name in {f.strip() for f in (ruled.fields or "").split(",")}
+    return quoted and not confidence.is_tertiary(ruled)
+
+
+def _ruled_misread(sources: list[Source], *, carried: bool) -> dict[str, list]:
+    """Per figure, `(value, ruling, citation)` for each claim ruled `misread` on a row.
+
+    `carried` includes the repeats this rule ruled out itself.
+    """
+    from tracker.conflicts import MISREAD, ruling_of
+
+    out: dict[str, list[tuple[Any, Ruling, Source]]] = {}
+    for source in sources:
+        for name in ECHO_FIELDS:
+            ruling = ruling_of(source, name)
+            value = _claims(source).get(name)
+            if ruling is None or ruling.reason != MISREAD or value is None:
+                continue
+            if carried or ruling.by != BY_ECHO:
+                out.setdefault(name, []).append((value, ruling, source))
+    return out
+
+
+def _repeats(name: str, value: Any, quote: str | None, ruled: Any) -> bool:
+    """Whether a claim says again the figure ruled a misreading.
+
+    The same number, or one within 5% of it that its own sentence says is rounded.
+    """
+    from tracker.ingest.crawl import stated_roughly
+    from tracker.upsert import _same_claim
+
+    if _same_claim(value, ruled):
+        return True
+    return _same_value(name, value, ruled, None) and stated_roughly(quote, value, name)
+
+
+def unreached_repeats(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
+    """Repeats ruled out with a ruling that does not reach them (`_reaches`).
+
+    Only where that ruling still stands on the row and no other does. Where it is gone —
+    its page was read again and says something else — nothing here says the repeat was
+    wrongly struck, and it stays out.
+    """
+    from tracker import confidence
+
+    query = select(Source.project_id).where(Source.rulings.like(f"%{BY_ECHO}%"))
+    if project_ids:
+        query = query.where(Source.project_id.in_(project_ids))
+    out = []
+    for project_id in sorted(set(session.scalars(query))):
+        project = session.get(Project, project_id)
+        if project is None:
+            continue
+        sources = list(project.sources)
+        origins = _ruled_misread(sources, carried=False)
+        for name, struck in _ruled_misread(sources, carried=True).items():
+            for value, ruling, source in struck:
+                if ruling.by != BY_ECHO:
+                    continue
+                near = [
+                    (o_ruling, other)
+                    for o_value, o_ruling, other in origins.get(name, [])
+                    if other.id != source.id and _same_value(name, value, o_value, None)
+                ]
+                listing = confidence.is_tertiary(source)
+                if not near or any(_reaches(r, o, name, listing=listing) for r, o in near):
+                    continue
+                quotes = json.loads(source.quotes or "{}")
+                out.append(
+                    Reopened(
+                        "echo",
+                        project.id,
+                        project.name,
+                        name,
+                        value,
+                        ruling.made,
+                        Report(source.id, source.url, name, value, ruling.made, None,
+                               str(quotes.get(name) or "")),
+                        source_id=near[0][1].id,
+                    )
+                )  # fmt: skip
+    return out
+
+
 def carry_misreads(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
     """Every live claim repeating a figure already ruled `misread` on its row.
 
     The repeat must have been read after the ruling (one already there was in front of
     whoever ruled, and left standing), state the figure without reporting a change to it
-    (`crawl.reports_change`), and not be a figure a verified answer calls right. A ruling
-    with no date cannot say which came first and reaches every repeat. One item per
-    repeat, naming the earliest such ruling.
+    (`crawl.reports_change`), be within the ruling's reach (`_reaches`), and not be a figure
+    a verified answer calls right. A ruling with no date cannot say which came first and
+    counts as the earlier. One item per repeat, naming the earliest such ruling.
     """
     from tracker import answer_key
-    from tracker.conflicts import MISREAD, ruling_of
+    from tracker.conflicts import MISREAD
     from tracker.ingest.crawl import reports_change
     from tracker.upsert import _published_day, claims_by_field
 
@@ -396,13 +625,7 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
         if project is None:
             continue
         sources = list(project.sources)
-        ruled: dict[str, list[tuple[Any, Ruling, Source]]] = {}
-        for source in sources:
-            for name in ECHO_FIELDS:
-                ruling = ruling_of(source, name)
-                value = _claims(source).get(name)
-                if ruling is not None and ruling.reason == MISREAD and value is not None:
-                    ruled.setdefault(name, []).append((value, ruling, source))
+        ruled = _ruled_misread(sources, carried=False)
         if not ruled:
             continue
         by_url = {s.url: s for s in sources}
@@ -423,7 +646,8 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
                         for value, ruling, other in ruled[name]
                         if other.url != source.url
                         and (ruling.on is None or ruling.on < read)
-                        and _same_value(name, claim.value, value, claim.precision)
+                        and _repeats(name, claim.value, claim.quote, value)
+                        and _reaches(ruling, other, name, listing=claim.tertiary)
                     ),
                     key=lambda m: (m[0], m[1].id),
                 )
@@ -492,9 +716,11 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
     """Find, and with `apply` write, every decision a later report has reopened.
 
     Answers first, so a ruling the answer's own citation now carries is not lifted in
-    the same pass. Each reopening goes into the row's notes as the rule's decision,
-    naming the report. The caller commits.
+    the same pass; the answers that still stand are put back on their rows last, once
+    nothing published since argues with them (`answer_apply.hold`). Each reopening goes
+    into the row's notes as the rule's decision, naming the report. The caller commits.
     """
+    from tracker import answer_apply
     from tracker import logic as logic_mod
     from tracker.audit import fmt_value
     from tracker.conflicts import MISREAD, lift_ruling, supersede
@@ -503,6 +729,24 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
 
     report = ExpiryReport()
     report.dated = date_answer_claims(session, apply=apply)
+    report.closed = close_reopenings(session, project_ids)
+    if apply:
+        for item in report.closed:
+            answer = session.get(AnswerKey, item.answer_id)
+            answer.reopened_on = answer.reopened_by = None
+            for source_id in item.set_aside:
+                source = session.get(Source, source_id)
+                if source is not None:
+                    lift_ruling(source, item.field)
+            logic_mod.record_decision(
+                session.get(Project, item.project_id),
+                "answer_closed",
+                f"{item.field} answer {fmt_value(item.was)} back in force: the report that "
+                f"reopened it on {item.since} (s{item.report.source_id}) no longer stands",
+                by="rule",
+                detail=item.report.url,
+            )
+        session.flush()
     report.answers = reopen_answers(session, project_ids)
     if apply:
         today = utcnow().date()
@@ -540,6 +784,22 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
                 detail=item.report.url,
             )
         session.flush()
+    # What a ruling should not have reached goes back before tonight's repeats are judged.
+    report.released = unreached_repeats(session, project_ids)
+    if apply:
+        for item in report.released:
+            source = session.get(Source, item.report.source_id)
+            if source is None or not lift_ruling(source, item.field):
+                continue
+            logic_mod.record_decision(
+                session.get(Project, item.project_id),
+                "misread_released",
+                f"{item.field} {fmt_value(item.was)} on s{item.report.source_id} back in: the "
+                f"ruling on s{item.source_id} it was carried from does not reach it",
+                by="rule",
+                detail=item.report.url,
+            )
+        session.flush()
     # After the lifts: a misread never lifts, and a repeat is judged against what stands.
     report.echoes = carry_misreads(session, project_ids)
     if apply:
@@ -557,7 +817,7 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
                 detail=item.report.url,
             )
         session.flush()
-        touched = report.answers + report.rulings + report.echoes
+        touched = report.closed + report.answers + report.rulings + report.released + report.echoes
         for project_id in sorted({i.project_id for i in touched}):
             project = session.get(Project, project_id)
             before = {f: getattr(project, f) for f in ANSWER_FIELDS}
@@ -565,6 +825,14 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
             for name, was in before.items():
                 if getattr(project, name) != was:
                     report.moved.append((project_id, name, was, getattr(project, name)))
+        session.flush()
+    report.held = answer_apply.hold(session, project_ids, apply_=apply)
+    if apply:
+        report.moved += [
+            (o.fix.project_id, o.fix.field, o.before, o.after)
+            for o in report.held
+            if o.before != o.after
+        ]
         session.flush()
     return report
 
@@ -581,9 +849,11 @@ __all__ = [
     "Report",
     "carry_misreads",
     "change_reports",
+    "close_reopenings",
     "date_answer_claims",
     "expire",
     "last_reads",
     "reopen_answers",
     "reopen_rulings",
+    "unreached_repeats",
 ]

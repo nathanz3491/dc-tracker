@@ -182,6 +182,37 @@ def test_ruling_out_every_claim_leaves_the_field_empty_without_inventing_one(ses
 # --- the refusals ------------------------------------------------------------
 
 
+def test_an_agent_cannot_rule_out_a_verified_value(session, row):
+    """Refused, and said so: reported as done with nothing struck, the finding would have
+    been taken for settled while the row kept its value."""
+    from tracker.models import AnswerKey
+
+    project, campus, _building = row
+    # `mw_built` has no answers in the key, so the promise is made on the field it has.
+    import json
+
+    claims = json.loads(campus.claims)
+    claims["mw_planned"] = 300.0
+    campus.claims = json.dumps(claims)
+    campus.fields = ",".join(sorted({*(campus.fields or "").split(","), "mw_planned"} - {""}))
+    project.mw_planned = 300.0
+    session.add(AnswerKey(project_id=project.id, field="mw_planned", value="300",
+                          status="verified", method="test"))  # fmt: skip
+    session.commit()
+
+    acted, _sentence, refusal = triage.apply_rule_out(
+        session,
+        project,
+        {"field": "mw_planned", "source_ids": [campus.id], "reason": "no", "confidence": 0.95},
+        articles={},
+        require_quote=False,
+    )
+
+    assert not acted
+    assert "verified answer" in refusal
+    assert project.mw_planned == 300.0
+
+
 def test_a_field_no_citation_claims_is_refused_rather_than_reported_as_repaired(session, row):
     """Superseding a claim that does not exist reports a repair that changed
     nothing — the exact failure this module was written to stop."""

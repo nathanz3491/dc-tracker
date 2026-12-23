@@ -83,9 +83,12 @@ MISREAD = "misread"
 #: What each contested field means, so the prompt does not have to guess. Only the
 #: ones a disagreement actually arises on; anything else falls back to its name.
 FIELD_NOTES: dict[str, str] = {
-    "mw_planned": "the data center's own planned IT load in megawatts, never a "
-    "utility's generating capacity and never a company-wide programme total",
-    "mw_built": "the IT load actually energised and serving today",
+    # The facility's power, decided 2026-10-31. Until 2026-12-24 this said IT load, and on
+    # one campus (#13) nine claims of its power were struck for not being that.
+    "mw_planned": "the power planned for this whole campus in megawatts: the site's own "
+    "utility power where a source gives both that and its IT load, never a utility's "
+    "generating capacity and never a company-wide programme total",
+    "mw_built": "the power actually energised and serving this campus today",
     "investment_usd": "total announced capital for THIS campus, in US dollars",
     "customer": "the company that will occupy or lease the capacity, which is "
     "often not the company building it",
@@ -246,6 +249,10 @@ def disputes(project: Project) -> list[Dispute]:
       against a claim would not even move the value — `resolve` keeps what the row
       already holds — so it is spend with no possible effect. Measured on the live
       database: 174 of 666 contested fields are `name` or `company`.
+    * **Not one a verified answer settles.** When the answer key calls one of the options
+      right there is nothing to ask, and a decision against it would be refused
+      (`supersede`) and asked again every night. 53 of the 60 contested fields with an
+      answer on 2026-12-23.
     """
     from tracker.confidence import values_conflict
     from tracker.upsert import DERIVED_FIELDS, FIELD_POLICY, Policy, claims_by_field, contenders
@@ -296,6 +303,8 @@ def disputes(project: Project) -> list[Dispute]:
         ]
         if len(options) < 2:
             continue
+        if any(_settled_by_answer(project, name, group[0]) for group, quote in quoted if quote):
+            continue
         out.append(
             Dispute(
                 project_id=project.id,
@@ -306,6 +315,18 @@ def disputes(project: Project) -> list[Dispute]:
             )
         )
     return out
+
+
+def _settled_by_answer(project: Project, name: str, claim: Any) -> bool:
+    """Whether a standing verified answer calls this claim's value right."""
+    from sqlalchemy.orm import object_session
+
+    from tracker import answer_key
+
+    session = object_session(project)
+    return session is not None and answer_key.calls_right(
+        session, project.id, name, claim.value, claim.precision
+    )
 
 
 def _quote_for(project: Project, url: str, field: str) -> str | None:

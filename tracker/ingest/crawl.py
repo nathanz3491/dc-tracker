@@ -1631,9 +1631,9 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def is_it_load(quote: str | None, value: Any) -> bool:
-    """Whether a capacity's sentence gives it as computing (IT) load, not the site's power."""
-    return basis_from_quote(quote, value, _BASIS_MARKERS) == "it_load"
+def capacity_basis(quote: str | None, value: Any) -> str:
+    """What a capacity's sentence says it is: `it_load`, `facility`, `nameplate`, or neither."""
+    return basis_from_quote(quote, value, _BASIS_MARKERS)
 
 
 #: The most a site's power can exceed its computing load and still be the same plan told
@@ -1653,7 +1653,9 @@ def facility_figure(quote: str | None, value: Any) -> float | None:
     facility's power (decided 2026-10-31), which is in the same sentence. None unless
     `value` is the IT load and a bigger figure is named as the facility's.
     """
-    if not quote or not isinstance(value, (int, float)) or not is_it_load(quote, value):
+    if not quote or not isinstance(value, (int, float)):
+        return None
+    if capacity_basis(quote, value) != "it_load":
         return None
     found = []
     for match in _MW_EXPR.finditer(quote):
@@ -1665,7 +1667,7 @@ def facility_figure(quote: str | None, value: Any) -> float | None:
             continue
         if _ON_TOP.search(quote[: match.start()]):
             continue
-        if basis_from_quote(quote, power, _BASIS_MARKERS) == "facility":
+        if capacity_basis(quote, power) == "facility":
             found.append(float(power))
     return max(found, default=None)
 
@@ -3667,6 +3669,7 @@ def build_records(
 
         # "Announced today", in an article dated today: the day is the article's own, so
         # no sentence states it and the gate refused it.
+        by_article = False
         if dropped.get("first_announced") in dateline.ANSWERABLE:
             backing = dateline.evidence(
                 values.get("first_announced"),
@@ -3682,6 +3685,7 @@ def build_records(
                 quotes["first_announced"] = backing
                 dropped.pop("first_announced")
                 precisions.pop("first_announced", None)
+                by_article = True
 
         # One sentence with both figures: the row's planned megawatts are the site's
         # power, and the model filed its computing load.
@@ -3789,6 +3793,12 @@ def build_records(
         # actually is.
         blocks, block_notes = _blocks(raw, result.markdown, result.url)
 
+        meta = _claim_axes(evidence, quotes, kept, blocks, precisions)
+        if by_article:
+            # Said on the claim: the merge lets such a date fill a gap and never argue
+            # (`upsert._only_where_undated`).
+            meta["first_announced"] = {"dated_by": "article"}
+
         # A source that reported an obstacle supports `blocker`, even though the
         # column is derived rather than claimed. Recording it keeps the "every
         # non-null tracked field appears in some source's `fields`" invariant true
@@ -3859,7 +3869,7 @@ def build_records(
                     # axis describes a value the article was verified to state, so
                     # attaching one to a 待确认 figure would qualify a claim
                     # nothing supports.
-                    claim_meta=_claim_axes(evidence, quotes, kept, blocks, precisions),
+                    claim_meta=meta,
                     blocks=blocks,
                     # Given the resolved `company` rather than the raw reply, so
                     # the one party every article has is exempted from the

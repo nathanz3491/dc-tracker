@@ -456,6 +456,81 @@ def test_a_repeat_keeps_its_claim_when_the_ruling_does_not_reach_it(
     assert expiry.expire(session, apply=False).echoes == []
 
 
+@pytest.mark.parametrize(
+    ("ruled", "repeat", "quote", "carried"),
+    [
+        (672.0, 672.0, "a 672 MW campus", True),
+        # Rounded by its own sentence: Microsoft's Abilene lease, 672 MW.
+        (672.0, 700.0, "agreed to lease a roughly 700-megawatt data center project", True),
+        # Within 5%, stated outright, and another figure.
+        (672.0, 700.0, "a 700 MW campus", False),
+    ],
+)
+def test_a_repeat_is_the_same_figure_and_not_one_near_it(session, ruled, repeat, quote, carried):
+    project = _row(
+        session,
+        "Campus Near",
+        ("https://a.example/1", "mw_planned", ruled, "672 MW", dt.datetime(2026, 3, 1)),
+        ("https://a.example/2", "mw_planned", repeat, quote, dt.datetime(2026, 4, 1)),
+    )  # fmt: skip
+    _ruled(_source(project, "https://a.example/1"), "mw_planned", "misread", "2026-11-01")
+    session.commit()
+
+    assert bool(expiry.expire(session, apply=False).echoes) is carried
+
+
+def _listed(session, *, by="agent", fields="investment_usd"):
+    """Project Spring's shape: the agent struck a directory's $3 billion, and two articles
+    citing the city's filings were struck after it, one by one."""
+    project = _row(
+        session,
+        "Campus Spring",
+        ("https://www.datacentermap.com/spring", "investment_usd", 3e9, "$3B", None),
+        ("https://news.example/filings", "investment_usd", 3e9,
+         "The campus is estimated at $3 billion, according to city filings.",
+         dt.datetime(2026, 11, 20)),
+    )  # fmt: skip
+    listing = _source(project, "https://www.datacentermap.com/spring")
+    _ruled(listing, "investment_usd", "misread", "2026-11-01")
+    listing.rulings = json.dumps({"investment_usd": {"on": "2026-11-01", "by": by}})
+    listing.fields = fields
+    session.commit()
+    return project, listing, _source(project, "https://news.example/filings")
+
+
+def test_an_agents_ruling_on_a_listing_does_not_reach_a_report(session):
+    project, listing, report = _listed(session)
+    assert expiry.expire(session, apply=False).echoes == []
+
+    # Struck before the rule knew better: let back in, once.
+    supersede(report, "investment_usd", by=expiry.BY_ECHO, reason="misread")
+    recompute_from_sources(session, project)
+    session.commit()
+    assert project.investment_usd is None
+
+    (item,) = expiry.expire(session, apply=True).released
+    assert (item.source_id, item.report.source_id) == (listing.id, report.id)
+    assert project.investment_usd == 3e9
+    assert expiry.expire(session, apply=False).released == []
+
+
+@pytest.mark.parametrize("by", ["operator", "answer key", "model"])
+def test_anybody_elses_ruling_still_reaches_it(session, by):
+    _project, _listing, report = _listed(session, by=by)
+    (item,) = expiry.expire(session, apply=False).echoes
+    assert item.report.source_id == report.id
+
+
+def test_a_released_repeat_needs_the_ruling_it_came_from_on_the_row(session):
+    """The page behind the ruling was read again and says something else: nothing here
+    says the repeat was wrongly struck."""
+    _project, listing, report = _listed(session)
+    supersede(report, "investment_usd", by=expiry.BY_ECHO, reason="misread")
+    lift_ruling(listing, "investment_usd")
+    session.commit()
+    assert expiry.expire(session, apply=False).released == []
+
+
 def test_a_date_is_never_carried(session):
     project = _row(
         session,
@@ -469,6 +544,66 @@ def test_a_date_is_never_carried(session):
     session.commit()
 
     assert expiry.expire(session, apply=False).echoes == []
+
+
+# --- "nobody has published one" ends when somebody does ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "url", "published", "reopens", "left"),
+    [
+        (662e6, "https://news.example/new", dt.datetime(2026, 11, 30), True, {662e6, 20e9}),
+        # The programme's old total, printed again: weighed when the answer was recorded.
+        (20e9, "https://news.example/again", dt.datetime(2026, 11, 30), False, {None}),
+        # Published before the answer, and read after it.
+        (662e6, "https://news.example/old", dt.datetime(2026, 9, 1), False, {None}),
+        # A directory reports nothing of its own; its line still fills the gap.
+        (662e6, "https://www.datacentermap.com/x", dt.datetime(2026, 11, 30), False, {662e6}),
+    ],
+)
+def test_an_empty_answer_reopens_on_the_first_new_figure(
+    session, value, url, published, reopens, left
+):
+    project = _row(
+        session,
+        "Campus Empty",
+        ("https://news.example/programme", "investment_usd", 20e9,
+         "a $20 billion program across the state", dt.datetime(2026, 6, 1)),
+        (url, "investment_usd", value, "a facility costing that much here", published),
+    )  # fmt: skip
+    answer = _answer(session, project, "investment_usd", None, dt.datetime(2026, 11, 1))
+
+    found = expiry.expire(session, apply=True)
+
+    assert bool(found.answers) is reopens
+    assert (answer.reopened_on is not None) is reopens
+    # Unless it reopened, what the answer was weighed against is out, reprints included.
+    assert project.investment_usd in left
+
+
+def test_a_reopening_closes_when_its_report_is_struck(session):
+    project = _row(
+        session,
+        "Campus Close",
+        ("https://a.example/old", "investment_usd", 3e9, "a $3 billion campus",
+         dt.datetime(2026, 3, 1)),
+        ("https://a.example/new", "investment_usd", 5e9,
+         "the developer raised its investment to $5 billion", dt.datetime(2026, 12, 2)),
+    )  # fmt: skip
+    answer = _answer(session, project, "investment_usd", "3000000000", dt.datetime(2026, 11, 1),
+                     source_url="https://a.example/old", quote="a $3 billion campus")  # fmt: skip
+    expiry.expire(session, apply=True)
+    assert project.investment_usd == 5e9 and answer.reopened_on is not None
+    assert expiry.expire(session, apply=True).closed == [], "the report stands"
+
+    supersede(_source(project, "https://a.example/new"), "investment_usd", by="agent",
+              reason="misread")  # fmt: skip
+    (item,) = expiry.expire(session, apply=True).closed
+
+    assert item.answer_id == answer.id
+    assert answer.reopened_on is None and answer.reopened_by is None
+    assert project.investment_usd == 3e9, "and its own citation is back in the merge"
+    assert "answer_closed" in (project.notes or "")
 
 
 # --- a judge cannot rule out a verified value ----------------------------------------------

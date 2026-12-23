@@ -869,12 +869,12 @@ def logic() -> Canvas:
     c.section(48, 1168, "logic expire", "how long a decision holds. Free, nightly, before the re-derive")
     c.box(
         48, 1202, 440, 172, "A report that the figure changed reopens it",
-        ["A live, first-hand sentence for the whole campus,", "dated after the decision, saying the figure moved:", "'from $12 billion to $18 billion', 'raised to $50", "billion', 'delayed to 2028', or a later stage.", "", "Every ruling now carries when and by whom; one made", "before 2026-11-14 counts as made that day."],
+        ["A live, first-hand sentence for the whole campus,", "dated after the decision, saying the figure moved:", "'from $12 billion to $18 billion', 'raised to $50", "billion', 'delayed to 2028', or a later stage; for an", "answer of 'none published', the first new figure.", "", "It closes again if that report is itself ruled out."],
         role="teal", title_size=13, align="left", sub_size=10.2,
     )
     c.box(
         512, 1202, 440, 172, "What reopening does",
-        ["An answer: no longer scored or applied, and its own", "citation set aside as superseded, so the merge decides", "between what is left. answers load --replace re-checks it.", "", "A superseded ruling the report goes back to: lifted.", "", "An answer's claim is dated the day it was recorded,", "so it grows stale beside a source a year newer."],
+        ["An answer: no longer scored or applied, and its own", "citation set aside as superseded, so the merge decides", "between what is left. answers load --replace re-checks it.", "A superseded ruling the report goes back to: lifted.", "", "Every other answer is put back on its row, nightly,", "against the evidence it was weighed on: pages published", "by then, never one published since."],
         role="orange", title_size=13, align="left", sub_size=10.2,
     )
     c.box(

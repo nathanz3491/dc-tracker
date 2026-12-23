@@ -189,3 +189,59 @@ def test_a_refusal_with_no_saved_page_or_no_announcement_stands(session, tmp_pat
     cache_path(source.url, tmp_path).write_text(page, encoding="utf-8")
     assert backfill.regate_scope(session, apply=True, articles=tmp_path).announced == 0
     assert source.unconfirmed_fields == "first_announced"
+
+
+# --- it fills a gap and never argues -------------------------------------------------------
+
+
+def _also(session, project, url, published, first_announced=None, quote=None, precision=None):
+    meta = {"first_announced": {"date_precision": precision}} if precision else {}
+    source = Source(
+        project_id=project.id,
+        url=url,
+        source_type="trade_press",
+        fetched_at=dt.datetime(2026, 9, 1),
+        published_at=published,
+        claims=json.dumps({"company": "Yondr Group"}
+                          | ({"first_announced": first_announced} if first_announced else {})),
+        fields="company" + (",first_announced" if first_announced else ""),
+        quotes=json.dumps({"first_announced": quote} if quote else {}),
+        claim_meta=json.dumps(meta) if meta else None,
+    )  # fmt: skip
+    session.add(source)
+    session.commit()
+    session.refresh(project)
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        # Nothing else on the row: the article's day stands.
+        (None, dt.date(2021, 6, 3)),
+        # The same news on another page, a day before.
+        ((dt.datetime(2021, 6, 2), None, None, None), dt.date(2021, 6, 3)),
+        # Somebody had already reported the campus: this article announced something later.
+        ((dt.datetime(2020, 1, 15), None, None, None), None),
+        # A sentence states a year that contains the day: the day is the finer telling.
+        ((dt.datetime(2026, 8, 1), "2021-01-01", "announced in 2021", "year"),
+         dt.date(2021, 6, 3)),
+        # A sentence states another day.
+        ((dt.datetime(2026, 8, 1), "2021-03-09", "announced on March 9, 2021", None),
+         dt.date(2021, 3, 9)),
+        # A year that does not contain it: a third building, or a contractor's repost.
+        ((dt.datetime(2026, 8, 1), "2018-01-01", "announced in 2018", "year"),
+         dt.date(2018, 1, 1)),
+    ],
+)  # fmt: skip
+def test_the_articles_day_fills_a_gap_or_narrows_a_year_and_nothing_else(
+    session, tmp_path, other, expected
+):
+    project, source = _refused(session, company="Yondr Group")
+    cache_path(source.url, tmp_path).write_text(PAGE, encoding="utf-8")
+    backfill.regate_scope(session, apply=True, articles=tmp_path)
+    if other:
+        _also(session, project, "https://other.example/x", *other)
+
+    recompute_from_sources(session, project)
+
+    assert project.first_announced == expected

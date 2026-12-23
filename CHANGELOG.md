@@ -48,27 +48,50 @@ initial build of the v1 PRD.
   already on the row, read again by a newer prompt, writes its claim afresh and keeps its old
   fetch date, so the December re-reads put such figures straight back: Amazon's Louisa County
   "$11 billion" returned that way. The rule now goes by the day a page was last read, and a
-  ruling too old to carry a date reaches every repeat. On the 12-23 copy it rules out 46
-  repeats on 27 campuses and moves 13 values; the answer key goes from 166 to 176 right of
-  220 and loses none. The same date is used by the "repeats a ruled-out figure" check a
-  person can try. (`tracker/expiry.py` — `carry_misreads`, `last_reads`;
+  ruling too old to carry a date reaches every repeat. It was also too loose: any figure within
+  5% counted, and an agent's ruling on a directory's bare line went on to strike reports with
+  sentences of their own ("$3 billion ... according to city filings"). A repeat is now the same
+  number, or one its sentence rounds, and such a ruling reaches other listings only; the 7
+  figures it had wrongly struck on 4 campuses come back. On the 12-23 copy: 40 repeats ruled
+  out on 24 campuses, the answer key 166 to 176 right of 220, none lost.
+  (`tracker/expiry.py` — `carry_misreads`, `last_reads`, `unreached_repeats`;
   `tracker/check_registry.py`; `docs/workflows/logic.md`)
-- **Planned capacity is the site's power, not its computing load, when both are known.** That
-  was decided on 10-31 and nothing in the merge knew it, so whichever article was read last
-  set the figure. A computing (IT) load now gives way to a figure at least as large that is
-  not one, and a sentence giving both sets the power. 16 campuses move on the 12-23 copy.
+- **A verified answer stays on its row until somebody reports a change.** Corrections made from
+  the answer key wore off at about one a night: pages were read again, judges struck the right
+  claim, old figures were printed again. The nightly free step now puts each answer back, only
+  against evidence that existed when it was recorded, so a report published since is never
+  struck. With it: an answer that no figure was published reopens on the first new one (49 of
+  the 220, which until now could never stop holding), and a reopening closes when the claim
+  behind it is itself ruled out (3 of 9). With the repeat rule above, the key goes from 166 of
+  220 right to 193 of 218 on the 12-23 copy, none lost. Stored investment falls from $3.94
+  trillion to $3.77 trillion, because most of what leaves are programme totals and other
+  figures the key says are not that campus's. (`tracker/answer_apply.py` — `hold`;
+  `tracker/expiry.py` — `close_reopenings`; `tracker logic expire`)
+- **The answer key's score no longer hides behind its own corrections.** `tracker answers
+  --own` scores the rows as they would be had the key corrected nothing: 135 of 220 on 12-23
+  against 141 on 12-01, so the slide from 189 to 166 was corrections wearing off and not the
+  loop reading worse. The morning analyst is shown both. (`tracker/unaided.py`,
+  `tracker/db.py` — `memory_copy`)
+- **Planned capacity is the site's power, not its computing load, when a source gives both.**
+  That was decided on 10-31 and nothing in the merge knew it, so whichever article was read
+  last set the figure, and the dispute solver was still told the opposite. A computing (IT)
+  load now gives way to a figure at least as large that its sentence calls the site's power,
+  and a sentence giving both sets the power. 9 campuses move on the 12-23 copy.
   (`tracker/upsert.py` — `it_load_beside_power`; `tracker/ingest/crawl.py` —
-  `facility_figure`, `is_it_load`; `tracker/backfill.py` — `regate_scope`)
-- **"Announced today" counts as an announcement date.** The evidence check wants the date in
-  the sentence, and a newspaper prints it above the story, so 481 dates stood refused. One
-  now stands when it is the article's own day or the day before, the page is no directory,
-  and a sentence of it announces the project. 417 are answered from pages already saved and
-  88 campuses get an earlier or a first date; of the 30 read by hand before the last
-  condition was added, 27 were better and none worse. (`tracker/ingest/dateline.py`)
+  `facility_figure`; `tracker/backfill.py` — `regate_scope`; `tracker/conflicts.py`)
+- **"Announced today" counts as an announcement date, where the row has none.** The evidence
+  check wants the date in the sentence, and a newspaper prints it above the story, so 481
+  dates stood refused. One now stands when it is the article's own day or the day before, the
+  page is no directory, a sentence of it announces the project, nothing first-hand on the row
+  is more than two days older, and no sentence gives another date. 50 campuses get a first or
+  a finer date on the 12-23 copy. (`tracker/ingest/dateline.py`; `tracker/upsert.py` —
+  `_only_where_undated`)
 - **The model that settles disputes can no longer rule out a verified value.** Nor can the
   agent or the automatic rules: the claim stands and the attempt is recorded. The model had
-  struck 66 right claims on 9 verified answers since 11-14. (`tracker/conflicts.py` —
-  `JUDGES`; `tracker/answer_key.py` — `calls_right`)
+  struck 66 right claims on 9 verified answers since 11-14. A contested field a verified
+  answer settles is no longer put to the model at all (53 of 60 such fields).
+  (`tracker/conflicts.py` — `JUDGES`, `disputes`; `tracker/answer_key.py` — `calls_right`;
+  `tracker/triage.py`)
 - **Enrich stops asking again about pages that held no campus.** The free check that a page
   has not changed since its last read covered only pages that gave a campus, so one that gave
   none was read again for every row a search turned it up for: 89 a night in the week to

@@ -211,6 +211,9 @@ help with:
 * **never an identity field.** "Hyperion" against "Richland Parish Data Center" is
   two names for one campus, and ruling against a claim would not even move the
   value. Measured: 174 of 666 contested fields were `name` or `company`.
+- **Not a field a verified answer settles.** When the answer key calls one of the options
+  right there is nothing to ask, and a decision against it would be refused and asked
+  again every night: 53 of the 60 contested fields with an answer on 2026-12-23.
 
 44 claims on one investment figure group down to 5 distinct values, which is what
 the model sees — each with its stored quote, publisher and date. **It cannot type a
@@ -700,7 +703,12 @@ more than $50 billion", "delayed to 2028", or for a stage, a later stage. Then:
   (`answer_key.reopened_on`), its own citation is set aside as `superseded` — true when
   verified, restated since — and the merge decides between what is left.
   `answers load --replace` records it again, which is the re-check;
-  `answers show` lists it as reopened.
+  `answers show` lists it as reopened. An answer that nobody had published a figure
+  reopens on the first claim that states one, if the row did not know that figure
+  already (`_first_published`).
+- **a reopening closes again** when the claim behind it falls: it was ruled out, its page
+  no longer says it, or its site turned out to be a directory (`close_reopenings`). Three
+  of the nine answers standing reopened on 2026-12-23.
 - **a `superseded` ruling lifts** when the report goes back to its figure: "restated
   since" is no longer true of it.
 - **a `misread` never lifts.** It is a fact about a sentence; it ends only when a
@@ -719,7 +727,12 @@ Amazon's Louisa County campus took "$11 billion" — two campuses' figure — fr
 article after twelve citations of it had been ruled out. Now a live claim of a planned
 MW or investment figure already ruled `misread` on another citation of the row is ruled
 `misread` too, when its page was read after the ruling, its sentence reports no
-change to the figure, and no verified answer calls the figure right. Not a `superseded`
+change to the figure, and no verified answer calls the figure right. The figure must be
+the same number; one within 5% counts only when its own sentence rounds it ("roughly 700
+megawatts" for 672). And an agent's ruling on a directory's line, or on one no sentence
+backs, reaches other listings and never a report with its own sentence (`_reaches`):
+until 2026-12-24 it did, and struck city filings' "$3 billion" because a directory had
+said the same. Repeats struck that way are let back in (`unreached_repeats`). Not a `superseded`
 figure (a campus can go back to an earlier plan: such repeats were right seven times in
 nine on the answer key) and not a date (compared by year, too loose). On the
 2026-11-30 database it ruled out 33 repeats on 14 campuses and moved 10 values; the
@@ -731,8 +744,25 @@ already on the row, read again by a newer prompt, writes a new claim and keeps i
 fetch date, so until 2026-12-23 every re-read could put a misread figure back and this rule
 looked past it. A ruling with no date reaches every repeat: nothing says the page came
 first. Of the 31 claims this adds that the answer key can judge, it calls 30 wrong. On the
-2026-12-23 database it rules out 46 repeats on 27 campuses and moves 13 values; the answer
+2026-12-23 database it rules out 40 repeats on 24 campuses and lets 7 back in; the answer
 key goes from 166 to 176 right and loses none.
+
+**The answers that still stand are put back, every night** (`answer_apply.hold`, the last
+step). A correction wears off: applied on 11-01 and 11-13, the key read 204 of 220 right
+on 11-13 and 166 on 12-23. Now each night
+
+- a judge's ruling on a claim the answer calls right is lifted (never a person's);
+- claims the answer refutes are ruled out **if they were there to be weighed when it was
+  recorded**: their page was published by then, or first read by then when it carries no
+  date, or it only prints one of those megawatt or dollar figures again;
+- the answer's own sentence is cited again if nothing right stands on the row, in place of
+  that one field on a page the row already cites.
+
+A figure, date or stage nobody had given then is not touched, so a real change can never be
+struck by it; that was the objection to running `answers apply` nightly since 11-13. After
+a year an answer is one more claim among the others. On the 2026-12-23 copy the whole of
+`logic expire` takes the key from 166 of 220 right to 193 of 218, loses none, and moves
+five values off the key's own fields.
 
 Every answer's claim is also dated with the day the answer was recorded (`as_of`), so
 it grows stale like any other source.
@@ -789,7 +819,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Settled-finding bookkeeping | `tracker/audit.py` — `settled_codes`, `_no_change`, `left_as_it_was`, `free_answer`, `fmt_value`; `tracker/cli/quality.py` — `_print_resolution_summary`; `tracker/changes.py` — `render` |
 | Suspects: the values the score ranks, as findings | `tracker/suspect.py` — `suspects`, `_still_open`, `_carriers`, `ranked`, `score`, `signals`, `SCORED`, `RANDOM_SHARE`, `record_outcomes`; `tracker/declines.py` — `value_evidence`, `field_citations`; `tracker/triage.py` — `finding_evidence`; `tracker/cli/logic.py` — `logic_resolve` (`--suspects`, `--project`), `_suspicion_by_field`, `_suspicion_of`; `tracker/agent.py` — `_director_note`; `tracker/overnight.py` — `Options.suspects` |
 | Survival: re-reading what the searches found | `tracker/night/outcomes.py` — `sample`, `finds`, `previous_night`, `reread_finding`, `verdict`, `REREADABLE`, `CODE_PREFIX`, `HELD`, `RULED_OUT`; `tracker/cli/logic.py` — `logic_resolve` (`--survival`, `--values`), `_rereads`, `_file_rereads`, `_parse_values`, `_triage_by_agent` (the run it returns); `tracker/night/steps.py` — `KINDS` (`survival`), `fixed_round`, `commands`; `tracker/night/referee.py` — `Rules.floor`; `tracker/overnight.py` — `Options.survival` |
-| How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `last_reads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
+| How long a decision holds | `tracker/expiry.py` — `expire`, `change_reports`, `reopen_answers`, `reopen_rulings`, `carry_misreads`, `last_reads`, `ECHO_FIELDS`, `date_answer_claims`, `_later_stage`, `_first_published`, `close_reopenings`, `unreached_repeats`, `_repeats`, `_reaches`; `tracker/ingest/crawl.py` — `reports_change`, `_MOVED_TO`, `_FROM_TO`, `_NOW`, `_CHANGED_FROM`, `_NOT_YET`, `_DATE_MOVED`; `tracker/conflicts.py` — `ruling_of`, `note_ruling`, `Ruling`, `DATED_FROM`; `tracker/answer_key.py` — `answers` (`reopened`), `load`; `tracker/answer_apply.py` — `hold`, `plan` (`nightly`), `_known`, `_echo`, `_cite` (`as_of`); `tracker/audit.py` — `apply_action` (`by`), `_ACTING`; `tracker/night/steps.py` — `commands` (free step) |
 | CLI | `tracker/cli/logic.py` — `logic_check`, `logic_conflicts`, `logic_resolve`, `logic_rule_out`, `_rule_out_blocks`, `logic_expire`; `tracker/blocks.py` — `RULED_OUT`, `rule_out`, `ruled_out`, `blocks_by_key`; `tracker/upsert.py` — `_carried_reasons`, `_same_claim` |
 
 See also: [enrich](enrich.md), whose settle stage is `logic conflicts` with

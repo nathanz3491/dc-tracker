@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from tracker import answer_apply
 from tracker.ingest.records import IngestRecord, SourceRecord
 from tracker.models import AnswerKey, Project
@@ -206,3 +208,165 @@ def test_the_keys_labels_are_frozen_before_it_corrects_the_rows(session, db_path
     frozen = suspect.with_frozen(live, db_path)
     kept = next(e for e in frozen if e["field"] == "investment_usd")
     assert kept["answer"]["verdict"] == "wrong" and kept["held"] == 11e9
+
+
+# --- every night, on what was already published (`hold`) ----------------------------------
+
+RECORDED = dt.datetime(2026, 11, 1)
+
+
+def _dated(project, url, day):
+    source = next(s for s in project.sources if s.url == url)
+    source.published_at = day
+    return source
+
+
+def test_the_nightly_hold_strikes_only_what_the_answer_was_weighed_against(session):
+    """The objection that kept `apply` from running nightly: a report published since may
+    be a real change, and must never be ruled out as a misreading."""
+    from tracker.conflicts import ruling_of
+
+    project = _cited(
+        session,
+        "Campus H",
+        **{
+            "https://a.example/old": {"mw_planned": 900.0},
+            "https://a.example/undated": {"mw_planned": 850.0},
+            "https://a.example/since": {"mw_planned": 1200.0},
+        },
+    )
+    old = _dated(project, "https://a.example/old", dt.datetime(2026, 5, 1))
+    undated = next(s for s in project.sources if s.url.endswith("/undated"))  # read 2026-01-01
+    since = _dated(project, "https://a.example/since", dt.datetime(2026, 12, 1))
+    _answer(session, project, "mw_planned", "300", recorded_at=RECORDED,
+            source_url="https://b.example/plan", quote="a 300 MW campus")  # fmt: skip
+
+    (outcome,) = answer_apply.hold(session, apply_=True)
+
+    assert sorted(outcome.fix.refuted) == sorted([old.id, undated.id])
+    assert ruling_of(since, "mw_planned") is None, "the later report stays in the merge"
+    assert any(s.url == "https://b.example/plan" for s in project.sources), "beside the answer"
+    assert answer_apply.plan(session, nightly=True) == [], "and there is nothing left to do"
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "later", "quote", "answer", "struck"),
+    [
+        ("mw_planned", 900.0, 900.0, "the 900 MW campus", "300", True),
+        ("investment_usd", 20e9, 20e9, "part of a $20 billion program", None, True),
+        # A figure nobody had given then may be news.
+        ("mw_planned", 900.0, 1200.0, "a 1,200 MW campus", "300", False),
+        # It says the figure changed.
+        ("mw_planned", 900.0, 900.0, "expanded the campus from 300 MW to 900 MW", "300", False),
+        # A stage said again may have come true.
+        ("phase", "construction", "construction", "is under construction", "permitting", False),
+    ],
+)
+def test_a_later_page_printing_an_old_figure_again_is_struck_with_it(
+    session, field, old, later, quote, answer, struck
+):
+    import json
+
+    from tracker.conflicts import ruling_of
+
+    project = _cited(
+        session,
+        "Campus E",
+        **{"https://a.example/old": {field: old}, "https://a.example/later": {field: later}},
+    )
+    _dated(project, "https://a.example/old", dt.datetime(2026, 5, 1))
+    again = _dated(project, "https://a.example/later", dt.datetime(2026, 12, 1))
+    again.quotes = json.dumps({field: quote})
+    _answer(session, project, field, answer, recorded_at=RECORDED,
+            source_url="https://b.example/answer" if answer else None,
+            quote="the answer's sentence" if answer else None)  # fmt: skip
+
+    answer_apply.hold(session, apply_=True)
+
+    assert (ruling_of(again, field) is not None) is struck
+
+
+def test_the_nightly_hold_leaves_a_persons_ruling_alone(session):
+    from tracker.conflicts import ruling_of, supersede
+
+    project = _cited(session, "Campus P", **{"https://a.example/right": {"mw_planned": 300.0}})
+    source = _dated(project, "https://a.example/right", dt.datetime(2026, 5, 1))
+    supersede(source, "mw_planned", by="operator", reason="misread")
+    recompute_from_sources(session, project)
+    _answer(session, project, "mw_planned", "300", recorded_at=RECORDED)
+    assert answer_apply.plan(session, nightly=True) == []
+    assert ruling_of(source, "mw_planned").by == "operator"
+
+
+def test_the_nightly_hold_leaves_an_answer_over_a_year_old_to_the_merge(session):
+    other = _cited(session, "Campus Q", **{"https://a.example/q": {"mw_planned": 900.0}})
+    _answer(session, other, "mw_planned", "300", recorded_at=dt.datetime(2025, 1, 1),
+            source_url="https://b.example/q", quote="a 300 MW campus")  # fmt: skip
+    assert answer_apply.plan(session, [other.id], nightly=True) == [], "over a year old"
+    assert answer_apply.plan(session, [other.id]) != [], "by hand it still can"
+
+
+def test_an_answer_takes_its_field_back_on_a_page_the_row_already_cites(session):
+    """A re-read of the answer's own page read another figure out of it. Only that field
+    is written, and what the page was read to say is kept beside it."""
+    import json
+
+    project = _cited(
+        session,
+        "Campus W",
+        **{"https://a.example/page": {"mw_planned": 900.0, "investment_usd": 5e9}},
+    )
+    source = _dated(project, "https://a.example/page", dt.datetime(2026, 5, 1))
+    _answer(session, project, "mw_planned", "300", recorded_at=RECORDED,
+            source_url="https://a.example/page", quote="a 300 MW campus")  # fmt: skip
+
+    (outcome,) = answer_apply.hold(session, apply_=True)
+
+    assert outcome.verdict == "right" and project.mw_planned == 300.0
+    assert project.investment_usd == 5e9
+    assert json.loads(source.quotes)["mw_planned"] == "a 300 MW campus"
+    entry = json.loads(source.rulings)["mw_planned"]
+    assert entry["wrote"] and entry["was"]["claim"] == 900.0
+
+
+# --- the loop's own readings (`tracker.unaided`) ------------------------------------------
+
+
+def test_the_own_score_takes_the_keys_corrections_back(session, db_path):
+    """Three corrections, one of each kind, all taken back in a copy; the file is untouched."""
+    from tracker import answer_key, unaided
+    from tracker.conflicts import supersede
+
+    project = _cited(
+        session,
+        "Campus O",
+        **{
+            "https://a.example/page": {"mw_planned": 900.0, "investment_usd": 4e9},
+            "https://a.example/right": {"investment_usd": 3e9},
+        },
+    )
+    page = _dated(project, "https://a.example/page", dt.datetime(2026, 6, 1))
+    right = _dated(project, "https://a.example/right", dt.datetime(2026, 5, 1))
+    supersede(right, "investment_usd", by="operator", reason="superseded")
+    recompute_from_sources(session, project)
+    assert (project.mw_planned, project.investment_usd) == (900.0, 4e9)
+    # It wrote its sentence over a reading, ruled a claim out, and stopped a judge.
+    from tracker.conflicts import lift_ruling
+
+    _answer(session, project, "mw_planned", "300", recorded_at=RECORDED,
+            source_url="https://a.example/page", quote="a 300 MW campus")  # fmt: skip
+    _answer(session, project, "investment_usd", "3000000000", recorded_at=RECORDED)
+    lift_ruling(right, "investment_usd")
+    assert not supersede(right, "investment_usd", by="model")
+    answer_apply.hold(session, apply_=True)
+    session.commit()
+    assert (project.mw_planned, project.investment_usd) == (300.0, 3e9)
+    assert answer_key.score(session).total.outcomes["right"] == 2
+
+    own = unaided.rows(db_path, answer_key.answers(session))
+
+    assert own[project.id]["mw_planned"][0] == 900.0
+    assert own[project.id]["investment_usd"][0] == 4e9
+    assert unaided.score(session, db_path).total.outcomes["right"] == 0
+    session.refresh(page)
+    assert project.mw_planned == 300.0, "the database itself is as it was"

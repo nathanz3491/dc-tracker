@@ -1475,6 +1475,13 @@ def logic_expire(
     console.print(
         f"{found.dated} answer claim(s) {verb}dated with the day their answer was recorded"
     )
+    if found.closed:
+        console.print(
+            f"{len(found.closed)} reopened answer(s) {verb}back in force: the report that "
+            "reopened them no longer stands"
+        )
+        for item in found.closed:
+            console.print(f"  #{item.project_id} {escape(item.name)} | {item.field}: {item.was}")
     console.print(f"{len(found.answers)} answer(s) {verb}reopened by a later report")
     for item in found.answers:
         _print_reopened(item)
@@ -1489,6 +1496,28 @@ def logic_expire(
             f"repeats s{item.source_id} (misread {item.since})"
         )
         console.print(f"    [dim]{escape(item.report.quote[:200])}[/dim]")
+    if found.released:
+        console.print(
+            f"{len(found.released)} repeat(s) {verb}let back in: the ruling they were struck "
+            "with does not reach them"
+        )
+        for item in found.released:
+            console.print(
+                f"  #{item.project_id} {escape(item.name)} | {item.field}: "
+                f"{escape(str(item.was))} on s{item.report.source_id}"
+            )
+    console.print(f"{len(found.held)} verified value(s) {verb}put back on their rows")
+    for held in found.held:
+        fix = held.fix
+        did = [
+            f"{len(fix.refuted)} older claim(s) ruled out" if fix.refuted else "",
+            f"{len(fix.lifted)} ruling(s) lifted" if fix.lifted else "",
+            "its sentence cited" if fix.cite else "",
+        ]
+        console.print(
+            f"  #{fix.project_id} {fix.field}: answer {escape(fix.answer)}; "
+            + ", ".join(d for d in did if d)
+        )
     for project_id, name, before, after in found.moved:
         console.print(f"  [green]#{project_id} {name}: {before} -> {after}[/green]")
     if not apply:

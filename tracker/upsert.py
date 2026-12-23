@@ -561,6 +561,10 @@ class _Claim:
     #: bigger figure for the site's power stands (`it_load_beside_power`, set by
     #: `rank_claims`). Planned megawatts are the facility's power, so it gives way.
     yields: bool = False
+    #: True for an announcement date no sentence prints, taken from its article's own date
+    #: (`claim_meta` axis `dated_by`, `ingest.dateline`). It fills a gap and never
+    #: argues; see :func:`_only_where_undated`.
+    by_article: bool = False
 
     def recency(self, *, by_publication: bool) -> Any:
         """The timestamp this claim is ranked by.
@@ -687,6 +691,7 @@ def _claims_by_field(sources: list[Source], *, settings: Any = None) -> dict[str
                     ),
                     as_of=_axis_in(meta, name, "as_of"),
                     quote=quotes.get(name),
+                    by_article=_axis_in(meta, name, "dated_by") == "article",
                 )
             )
     _fallbacks_of_refused(out, refused)
@@ -788,6 +793,7 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
             reverse=True,
         )
 
+    _only_where_undated(out)
     for name, claims_list in out.items():
         rank(name, claims_list)
         if name == "mw_planned" and (yielding := it_load_beside_power(claims_list)):
@@ -798,30 +804,80 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
     return out
 
 
+#: How much earlier than an article-dated announcement another report may be and still be
+#: of the same news: a story breaks on one page and is reprinted for a day or two.
+SAME_NEWS: _dt.timedelta = _dt.timedelta(days=2)
+
+
+def _only_where_undated(out: dict[str, list[_Claim]]) -> None:
+    """Set aside an announcement dated by its article where the row knows better. In place.
+
+    "Announced today" gives a real date, of whatever was announced that day — which on a
+    campus with a history is an expansion, a third building or a contractor's repost. Read
+    by hand on 2026-12-23, 15 of the 97 dates such claims moved were wrong, and 8 of those
+    replaced a better one. So one stands only when
+
+    * nothing first-hand on the row was published more than :data:`SAME_NEWS` before it:
+      a campus somebody had already reported was not announced that day;
+    * no sentence on the row states an announcement date, or the one that does is coarser
+      and contains it ("announced in 2021", and the article is of 2021-06-28).
+
+    What is left out leaves the merge as a refused claim does (`_fallbacks_of_refused`)
+    and stays on its citation. Of the 97, 51 still move and 2 of the 15 are left.
+    """
+    claims = out.get("first_announced")
+    if not claims or not any(c.by_article and not c.decided_against for c in claims):
+        return
+    published = [
+        c.published_at.date() if isinstance(c.published_at, _dt.datetime) else c.published_at
+        for named in out.values()
+        for c in named
+        if c.published_at is not None and not c.tertiary
+    ]
+    first_seen = min(published, default=None)
+    stated = [
+        span
+        for c in claims
+        if not c.by_article and c.confirmed and not c.decided_against and not c.tertiary
+        if (span := _date_span(c)) is not None
+    ]
+
+    def stands(claim: _Claim) -> bool:
+        span = _date_span(claim)
+        if span is None or (first_seen is not None and first_seen < span[0] - SAME_NEWS):
+            return False
+        return all(low <= span[0] and span[1] <= high and low < high for low, high in stated)
+
+    out["first_announced"] = [
+        _dataclass_replace(c, decided_against=True)
+        if c.by_article and not c.decided_against and not stands(c)
+        else c
+        for c in claims
+    ]
+
+
 def it_load_beside_power(claims: list[_Claim]) -> set[int]:
-    """`id()`s of the contenders giving computing (IT) load, where the site's power is known.
+    """`id()`s of the contenders giving computing (IT) load, where the site's power is stated.
 
     Planned megawatts are the whole facility's power, decided on 2026-10-31: "430 MW of
     total utility power ... up to 300 MW of critical IT load" is one campus, of 430.
     Nothing in the merge knew it, so whichever article was read last set the figure, and
     a campus went from its power to its computing load and back.
 
-    Every such claim gives way when the best claim left is at least the best of them.
-    A smaller figure cannot be the power of a site whose computers draw more — it is one
-    building's, or an old plan's — so then the computing load stays, as the floor it is.
-    `claims` in ranked order. On the 2026-12-23 copy 17 rows moved.
+    Such a claim gives way only to a figure whose own sentence calls it the site's power,
+    and that is at least as large. A plain "50 MW data center" beside "165 MW of critical
+    IT load" is one building's or an old plan's, and "30 kW per rack" was once read as a
+    campus's 30 MW: neither says what the whole site draws. `claims` in ranked order.
     """
-    from tracker.ingest.crawl import is_it_load
+    from tracker.ingest.crawl import capacity_basis
 
     live = [c for c in contenders(claims) if _mw(c.value) is not None]
-    it_load = [c for c in live if is_it_load(c.quote, c.value)]
-    if not it_load:
+    kinds = {id(c): capacity_basis(c.quote, c.value) for c in live}
+    it_load = [c for c in live if kinds[id(c)] == "it_load"]
+    power = [_mw(c.value) for c in live if kinds[id(c)] == "facility"]
+    if not it_load or not power or max(power) < _mw(it_load[0].value):
         return set()
-    marked = {id(c) for c in it_load}
-    power = [c for c in live if id(c) not in marked]
-    if not power or _mw(power[0].value) < _mw(it_load[0].value):
-        return set()
-    return marked
+    return {id(c) for c in it_load}
 
 
 def rough_claims(name: str, claims: list[_Claim]) -> set[int]:

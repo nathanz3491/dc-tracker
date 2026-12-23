@@ -839,6 +839,7 @@ class Statements:
                         ),
                         as_of=_axis(entry, "as_of"),
                         quote=row.quote,
+                        by_article=_axis(entry, "dated_by") == "article",
                     )
                 )
         return rank_claims(out, settings=settings)

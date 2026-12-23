@@ -119,6 +119,24 @@ def test_an_identity_field_is_never_a_dispute(session):
     assert [d.field for d in conflicts.disputes(project)] == []
 
 
+def test_a_field_a_verified_answer_settles_is_not_a_dispute(session):
+    """Nothing to ask: a decision against the right option would be refused, and the
+    question asked again every night."""
+    from tracker.models import AnswerKey
+
+    project = _contested(session)
+    (dispute,) = conflicts.disputes(project)
+    answer = AnswerKey(project_id=project.id, field=dispute.field, status="verified",
+                       method="test", value=str(dispute.options[0].value))  # fmt: skip
+    session.add(answer)
+    session.commit()
+    assert conflicts.disputes(project) == []
+
+    answer.value = "123"  # an answer none of the options is
+    session.commit()
+    assert len(conflicts.disputes(project)) == 1
+
+
 def test_an_unquoted_rival_is_not_a_dispute(session):
     """A 待确认 claim already loses to a confirmed one by rule, under every policy."""
     project = _hyperion(

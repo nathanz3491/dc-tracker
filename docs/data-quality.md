@@ -589,7 +589,17 @@ reports a change ("raised to $50 billion", "delayed to 2028", a later stage), th
 nightly `tracker logic expire` reopens it: it is no longer scored, applied or trained
 on, and its own citation is set aside, until `answers load --replace` records it
 again. A figure merely printed again is not a change — the news repeats old figures
-for years. See `docs/workflows/logic.md`.
+for years. Until then the same step puts it back on its row every night, against the
+evidence it was researched on and nothing published since. See
+`docs/workflows/logic.md`.
+
+**So the key has two scores.** `tracker answers` says how many answers the rows hold,
+which the nightly step keeps high. `tracker answers --own` says how well the loop reads:
+the same answers, scored on the rows as they would be had the key corrected nothing
+(`tracker/unaided.py`, on a copy in memory). On 2026-12-23 the first read 166 of 220 and
+the second 135; three weeks earlier, 189 and 141. The fall in the first was the key's own
+corrections wearing off, not the loop reading worse. Weigh a rule on both, and read the
+second over weeks: on 220 answers about one changes a night either way.
 
 Reading those 27 rows gave the rules that followed: a construction sentence about a
 power plant, or about construction not yet started, no longer sets a campus's stage;
@@ -979,13 +989,14 @@ tracker backfill basis            # preview: what the quotes already say
 tracker backfill basis --apply
 ```
 
-`mw_planned` is defined as the data center's own IT load. What arrives in it is
-three different quantities:
+`mw_planned` is the power planned for the whole campus: the facility's own, where a
+source gives both that and the IT load (decided 2026-10-31). What arrives in it is three
+different quantities:
 
 | basis | what it measures | how far off `it_load` |
 |---|---|---|
-| `it_load` | the computing load — what the column is for | — |
-| `facility` | the whole site's draw, IT load times PUE plus everything behind the meter | 10-30% higher at modern hyperscale PUE |
+| `it_load` | the computing load alone; it stands only where nothing states the site's power | — |
+| `facility` | the whole site's draw, IT load times PUE plus everything behind the meter — what the column is for | 10-30% higher at modern hyperscale PUE |
 | `nameplate` | a generator's rated output, not a data center quantity at all | routinely several times higher |
 
 The pipeline has known this for as long as it has had a prompt — `_industry.txt`
@@ -1077,14 +1088,20 @@ The same free step answers two more questions from what is already stored (2026-
 - **A computing load beside the site's power.** Planned megawatts are the facility's power.
   A sentence giving both ("430 MW of total utility power … up to 300 MW of critical IT
   load") sets the power (`crawl.facility_figure`), and in the merge a computing load gives
-  way to a figure at least as large that is not one (`upsert.it_load_beside_power`).
+  way to a figure at least as large whose own sentence calls it the site's power
+  (`upsert.it_load_beside_power`). A bigger figure that says nothing of the kind does not
+  count: "30 kW per rack" had once been read as a campus's 30 MW.
 - **An announcement dated by its article.** "Yondr has announced plans…" states no date, so
   the date was refused although the article's own says it. It stands when it is the day the
   article was published or the day before, the page is no directory, and a sentence of it
   announces the project without calling the announcement an earlier one
-  (`tracker/ingest/dateline.py`).
+  (`tracker/ingest/dateline.py`). It fills a gap and never argues
+  (`upsert._only_where_undated`): it gives way where something first-hand on the row was
+  published more than two days earlier, or a sentence states another date, and it may
+  narrow a year that contains it. Of 97 dates such claims moved without those two
+  conditions, 15 were wrong when read by hand; with them 50 move and 3 of the 15 are left.
 
-On the 12-23 copy the two move 16 planned capacities and 88 announcement dates; the answer
+On the 12-23 copy the two move 9 planned capacities and 50 announcement dates; the answer
 key goes from 166 to 169 right and loses none.
 
 ## Crawl order is not publication order

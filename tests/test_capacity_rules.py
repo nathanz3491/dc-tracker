@@ -15,7 +15,7 @@ import json
 import pytest
 
 from tracker.backfill import regate_scope
-from tracker.ingest.crawl import facility_figure, is_it_load
+from tracker.ingest.crawl import capacity_basis, facility_figure
 from tracker.ingest.records import IngestRecord, SourceRecord
 from tracker.logic import check_collisions
 from tracker.models import Project, Source
@@ -337,15 +337,25 @@ def _planned(*claims):
 def test_the_sites_power_beats_a_later_report_of_its_computing_load():
     """Whichever page was read last used to win, so a campus went from one to the other."""
     load = _stated(300.0, "300 MW of critical IT load", dt.datetime(2026, 12, 1))
-    power = _stated(430.0, "a 430 MW campus", dt.datetime(2026, 5, 1))
-    assert is_it_load(load.quote, load.value)
+    power = _stated(430.0, "430 MW of total utility power", dt.datetime(2026, 5, 1))
+    assert capacity_basis(load.quote, load.value) == "it_load"
+    assert capacity_basis(power.quote, power.value) == "facility"
     assert _planned(load, power) == [430.0]
 
 
-def test_a_smaller_figure_is_not_the_power_of_a_site_that_computes_more():
+@pytest.mark.parametrize(
+    ("value", "quote"),
+    [
+        # A smaller figure is not the power of a site that computes more.
+        (50.0, "50 MW of total utility power"),
+        # Bigger, and nothing says it is the site's: eBay's "30 kW per rack" read as MW.
+        (200.0, "a 200 MW data center"),
+    ],
+)
+def test_only_a_figure_called_the_sites_power_beats_its_computing_load(value, quote):
     load = _stated(165.0, "165 MW of critical IT load", dt.datetime(2026, 5, 1))
-    building = _stated(50.0, "a 50 MW data center", dt.datetime(2026, 12, 1))
-    assert _planned(load, building) == [50.0, 165.0], "left to the ordinary order"
+    later = _stated(value, quote, dt.datetime(2026, 12, 1))
+    assert _planned(load, later) == [value, 165.0], "left to the ordinary order"
     assert _planned(load) == [165.0], "the only figure stands"
 
 
