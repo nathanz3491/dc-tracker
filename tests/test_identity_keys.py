@@ -260,6 +260,8 @@ def test_town_centres_widen_how_far_apart_one_campus_may_read(session):
     _cite(session, b, "https://census.test/b", extractor=EXTRACTOR, claims={"lat": 35.1})
     session.refresh(a)
     session.refresh(b)
+    assert distance_limit(a, b) == float("inf"), "two towns of one county: no limit at all"
+    b.county = "Potter County"
     assert distance_limit(a, b) == FAR_APART_KM + 2 * TOWN_CENTRE_KM
 
 
