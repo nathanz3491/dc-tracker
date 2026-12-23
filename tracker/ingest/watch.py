@@ -1002,7 +1002,9 @@ T = TypeVar("T")
 #: One search, ready to be sent from any thread.
 Ask = Callable[[], list[Any]]
 
-#: Searches that fail one after another before a run stops: an outage, not bad luck.
+#: Searches that fail one after another before a run stops, for each that may be out at
+#: once: an outage, not bad luck. The six out together fail together when the line drops
+#: for a moment, which one at a time cost one search and not the rest of the night's.
 GIVE_UP_AFTER: Final = 5
 
 
@@ -1043,6 +1045,7 @@ class Searches:
     def __init__(self, report: Any, max_queries: int | None) -> None:
         self.report = report
         self.max_queries = max_queries
+        self.at_once = get_settings().search_concurrency
         #: Why no more is sent: the allowance, the night's cap, the credit, an outage.
         self.stopped: str | None = None
         self._lock = threading.Lock()
@@ -1070,7 +1073,7 @@ class Searches:
         for (look, _), got in map_ordered(
             looks,
             lambda item: self._send(item[1], paged=paged),
-            limit=get_settings().search_concurrency,
+            limit=self.at_once,
             label=name,
         ):
             self.report.queries += got.sent
@@ -1135,11 +1138,11 @@ class Searches:
         with self._lock:
             self._out -= 1
             self._failing += 1
-            failing = self._failing
-        if failing < GIVE_UP_AFTER:
-            return False
-        self._stop(f"five searches failed in a row; the last: {exc}")
-        return True
+            if self._failing < GIVE_UP_AFTER * self.at_once:
+                return False
+            why = f"{self._failing} searches failed in a row; the last: {exc}"
+            self.stopped = self.stopped or why
+            return True
 
     def _stop(self, reason: str) -> None:
         with self._lock:

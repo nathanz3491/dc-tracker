@@ -248,7 +248,9 @@ thread in the plan's order, and a search is counted against `--max-queries` and 
 night's cap before it is sent, so neither can be passed. Tried on a copy of the 12-23
 database with a search made to take 0.8 seconds: 100 searches took 17 seconds instead of
 84, and a whole night's plan left the same 2,248 queued pages in the same order, and the
-same clocks, as one search at a time.
+same clocks, as one search at a time. A run stops for an outage once five searches have
+failed in a row for each that may be out, thirty at six (`GIVE_UP_AFTER`): the six fail
+together when the line drops for a moment, and that costs those six and not the night.
 
 **Searches have their own cap.** They are prepaid credit, not the model bill, so
 the spend ledger records each one (model `serper`) and `TRACKER_SEARCH_CAP` — 1,700
@@ -267,7 +269,9 @@ with "Serper's search credit is used up", and every command believes it for an h
 **Any other 429 is Serper asking to slow down, and a 5xx is Serper failing**: both are
 waited out — 2, 4 and 8 seconds, or what `Retry-After` says — and after the fourth try
 only that search has failed (`SerperProvider._post`, `TRIES`). Until 2026-12-24 every 429
-was read as spent credit, so one would have ended the night's searching.
+was read as spent credit, so one would have ended the night's searching. A search still
+put off after the last wait was never made (`RateLimited`), so an agent that found nothing
+without it records no attempt, as when the cap refused it.
 
 `tracker news report` prints, in the morning, what each source showed,
 kept, read, failed to read, set aside unread and changed, how late the news arrived,
@@ -1219,7 +1223,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Archives every night | `tracker/ingest/discover.py` — `watch_newsrooms`, `NEWSROOM_SURGE`, `LATE_LISTING_DAYS`, `NEWSROOM_NEW`, `_month_from_path`, `_absolute`, `run(sitemaps=)`, `RememberingFetcher`, `RecentWalkFetcher`, `walk_cache`, `WALK_FRESH`; `tracker/ingest/enrich.py` — `sweep_archives`; `tracker/ingest/fetch.py` — `date_from_url`; `tracker/normalize.py` — `url_variants`; `tracker/cli/sync.py` — `discover --archives` |
 | The news watch | `tracker/ingest/watch.py` — `run`, `golive_query`, `relist`, `LISTING_STALE`, `GOLIVE_PER_RUN`, `GOLIVE_LEAD`, `GOLIVE_WORDS`, `due`, `cadence`, `recently_cited`, `is_quiet`, `QUIET_AFTER`, `QUIET_CADENCE`, `EARLY`, `plan_queries`, `anchor`, `_company_term`, `_places`, `_names`, `_VAGUE`, `window_for`, `_screened`, `judge`, `split_followups`, `group_queries`, `judge_group`, `PLACE`, `GROUP_WORDS`, `GROUP_PAGES`, `GROUP_MAX_GAP`, `CADENCE`, `NEXT_WORDS`, `BASELINE_PER_RUN`; how its searches are sent — `Searches` (`each`), `Answers`, `GIVE_UP_AFTER`, `tracker/parallel.py` — `map_ordered`, `tracker/config.py` — `search_concurrency`; the company watch — `run_companies`, `companies_due`, `tonights_companies`, `company_query`, `judge_company`, `COMPANY_MIN_CAMPUSES`, `COMPANY_CADENCE`; migrations `0039_news_watch` (`news_watch`), `0040_company_watch`, `0047_golive_check`; `tracker/delays.py` — `awaiting_search`, `GOLIVE_RECHECK`, `searched_since_due`; `tracker/cli/sync.py` — `news`; `tracker/ingest/crawl.py` — `record_url` (a watch row's date gives way to the page's) |
 | A find's Google link becomes its page | `tracker/ingest/links.py` — `resolve_queue`, `Resolver` (`pages`, `_ask`, `_ask_for_fewer`), `is_redirect`, `redirect_rows`, `waiting`, `_by_headline`, `_unwanted`, `_settle`, `_become`, `RECENT`, `PER_CALL`, `WAIT_S`, `LIMIT_S`, `GIVE_UP_AFTER`, `UNRESOLVED`, `RETIRED`, `UNUSABLE`; `tracker/cli/ingest.py` — `ingest_queue`, `_print_links`; `tracker/ingest/discover.py` — `unreadable_test`, `discard_unreadable`, `refusing_publishers`, `probe_refusing`, `drop_same_story`, `_worth_retrying`; `tracker/ingest/desk.py` — `UNOPENED_SHARE`, `Desk.unopened`; `scripts/resolve_goto_links.py` |
-| A search the cap refused | `tracker/agent.py` — `SEARCH_REFUSED`, `_search_web`; `tracker/gapfill.py` — `fill` |
+| A search the cap refused, or a rate limit | `tracker/agent.py` — `SEARCH_REFUSED`, `_search_web`; `tracker/gapfill.py` — `fill`, `conclude`; `tracker/ingest/search.py` — `QuotaExhausted`, `RateLimited` |
 | Rules for a place, read nightly after the news | `tracker/night/steps.py` — `KINDS` (`conditions`), `commands` (`conditions`, `free`), `fixed_round`, `defaults_per_night`; `tracker/night/referee.py` — `frame`; `tracker/overnight.py` — `Options.conditions`, `Night.directed_round`, `Night.match_rules`, `Night.report_rules`, `RULES_LINE`, `frame_words`; `tracker/night/record.py` — `Metrics` (`rules`, `exposed`), `probe`, `RulesTonight`, `rules_tonight`; `tracker/night/briefing.py` — `placed_text`; `tracker/loopstatus.py` — `Night.rules`; `tracker/conditions.py` — `pages`, `worth_reading`, `read`, `fold`, `rebuild`; `tracker/cli/conditions.py` — `conditions read`, `conditions match`; the rule follow-up searches — `tracker/ingest/watch.py` `run_conditions`, `conditions_due`, `condition_query`, `CONDITION_CADENCE`, migration `0053_condition_checked` |
 | Searches counted and capped; the morning report | `tracker/ingest/search.py` — `SerperProvider._spend_one`, `_post`, `TRIES`, `_out_of_credit`, `SERPER_CREDIT_GONE`; `tracker/llm.py` — `record_search`; `tracker/spend.py` — `searches`, `SEARCH_MODEL`, `SEARCH_CNY`, `FETCH_CNY`, `report`, `summary`; `tracker/config.py` — `search_cap`; `tracker/ingest/desk.py` — `build`, `Desk.lines`, `FAILED`, `SET_ASIDE`, `serper_credit`; `tracker/cli/sync.py` — `news report`; `tracker/night/steps.py` — `commands` (`news`), `fixed_round`, `SEARCHES_KEPT`; `tracker/night/referee.py` — `news_step`, `NEWS_SEARCH_FLOOR`; `tracker/overnight.py` — `Night.run_step` |
 | Closed feeds, and naming a challenge | `tracker/seed/feeds.toml` — `closed`; `tracker/ingest/discover.py` — `FeedSpec.closed`, `SitemapSpec.closed`, `_closed_reason`, `DiscoverReport.closed`, `_RawFetcher`, `CHALLENGE_NOTE`; `tracker/ingest/probe.py` — `configured_hosts` |

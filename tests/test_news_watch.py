@@ -1139,13 +1139,30 @@ def test_a_first_look_is_not_begun_when_only_half_of_it_can_be_sent(session, six
 def test_an_outage_stops_the_run_after_a_handful_of_searches(session, six_at_once):
     from tracker.ingest.search import SearchError
 
-    for n in range(20):
+    for n in range(60):
         _rule(session, n)
     provider = SlowNews(fails=lambda n: SearchError("proxy 502"))
-    report = watch.run_conditions(session, provider=provider, now=NOW, feeds_path=_feeds(session))
-    assert report.stopped.startswith("five searches failed in a row")
-    assert report.failures == len(provider.calls) <= 10, "five, and those already on their way"
+    report = watch.run_conditions(
+        session, provider=provider, limit=None, now=NOW, feeds_path=_feeds(session)
+    )
+    assert report.stopped == "30 searches failed in a row; the last: proxy 502"
+    assert report.failures == len(provider.calls) <= 35, "five by six, and those on their way"
     assert report.looks == [] and session.scalars(select(Condition)).first().checked_at is None
+
+
+def test_one_bad_moment_does_not_end_the_night(session, six_at_once):
+    """The six out together fail together when the line drops for a moment. One at a time
+    that cost one search; read as five in a row, it stopped the night's searching."""
+    from tracker.ingest.search import SearchError
+
+    for n in range(20):
+        _rule(session, n)
+    provider = SlowNews(fails=lambda n: SearchError("connection refused") if n <= 6 else None)
+    report = watch.run_conditions(session, provider=provider, now=NOW, feeds_path=_feeds(session))
+    assert report.stopped is None
+    assert (report.failures, len(report.looks)) == (6, 14)
+    unsearched = [c for c in session.scalars(select(Condition)) if c.checked_at is None]
+    assert len(unsearched) == 6, "first in line the next night"
 
 
 def test_the_nights_cap_met_by_one_search_stops_them_all_and_loses_nothing(session, six_at_once):

@@ -553,6 +553,23 @@ def test_search_can_be_withheld(session):
     assert "search_web" in {t.name for t in agent.evidence_toolkit(session, allow_search=True)}
 
 
+def test_a_search_put_off_through_every_wait_was_never_made(monkeypatch):
+    """`gapfill` records no look for a run whose searches were refused. A rate limit that
+    outlasts its waits is one: read as a search that failed, "nothing found" after it
+    counted as a look, and two of those give a field up as unpublished."""
+    import httpx
+
+    from tracker.config import Settings
+    from tracker.ingest import search
+
+    provider = search.SerperProvider(Settings(_env_file=None, serper_api_key="k"))
+    monkeypatch.setattr(search, "build_provider", lambda *a, **k: provider)
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    for status, said in ((429, agent.SEARCH_REFUSED), (503, "search failed:")):
+        monkeypatch.setattr(provider, "_send", lambda *a, s=status: httpx.Response(s))
+        assert agent._search_web(f"campus {status}").startswith(said)
+
+
 # --- the cost property -------------------------------------------------------
 
 

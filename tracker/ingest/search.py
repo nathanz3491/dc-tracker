@@ -241,6 +241,11 @@ class SearchError(RuntimeError):
     """Search is unconfigured or the provider refused the request."""
 
 
+class RateLimited(SearchError):
+    """The provider was still asking to slow down after the last wait, so this search was
+    never made. Only this one: the others still go out."""
+
+
 @dataclass(frozen=True)
 class SearchHit:
     """One result. `url` is stored in its `normalize.canonical_url` spelling.
@@ -766,7 +771,8 @@ class SerperProvider:
                 f"TRACKER_SERPER_API_KEY is wrong.\n\nResponse: {response.text[:400]}"
             )
         if response.status_code >= 400:
-            raise SearchError(f"search returned HTTP {response.status_code}: {response.text[:400]}")
+            failure = RateLimited if response.status_code == 429 else SearchError
+            raise failure(f"search returned HTTP {response.status_code}: {response.text[:400]}")
         record_search(self.settings, "news" if endpoint == self.NEWS_ENDPOINT else "search")
         return response
 
@@ -1581,6 +1587,7 @@ __all__ = [
     "Place",
     "PlannedQuery",
     "QuotaExhausted",
+    "RateLimited",
     "SearchError",
     "SearchHit",
     "SearchProvider",

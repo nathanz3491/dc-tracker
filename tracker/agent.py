@@ -848,14 +848,20 @@ def _find_projects(session: Any, query: str, limit: int = 10) -> str:
     )
 
 
-#: How a search the night's cap refused begins. `gapfill.fill` looks for it: a run
-#: whose searches were refused never looked, so its "nothing found" must not retire
-#: a field as unpublished.
+#: How a search begins that the night's cap refused, or that the provider put off through
+#: every wait. `gapfill.fill` looks for it: a run whose searches were refused never
+#: looked, so its "nothing found" must not retire a field as unpublished.
 SEARCH_REFUSED: Final = "search refused:"
 
 
 def _search_web(query: str, limit: int = 5) -> str:
-    from tracker.ingest.search import QuotaExhausted, SearchError, build_provider, cached
+    from tracker.ingest.search import (
+        QuotaExhausted,
+        RateLimited,
+        SearchError,
+        build_provider,
+        cached,
+    )
 
     try:
         # Behind the result cache: the same row's questions come back night after
@@ -867,7 +873,7 @@ def _search_web(query: str, limit: int = 5) -> str:
         return "web search unavailable: no search provider is configured"
     try:
         hits = provider.search(query, limit=max(1, min(limit, 10)))
-    except QuotaExhausted as exc:
+    except (QuotaExhausted, RateLimited) as exc:
         return f"{SEARCH_REFUSED} {exc}"
     except SearchError as exc:
         return f"search failed: {exc}"
