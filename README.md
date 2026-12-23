@@ -317,7 +317,7 @@ the crawl's identity check (`ingest queue --new-first`). A model reads
 their headlines first and sets aside the pages about a place abroad (`--no-screen` to
 skip it): measured on past reads, the one kind that loses next to no campus. Pages on a
 publisher that has refused every read lately — its last four pages tried, on two days or
-more, after every rung of the fetch ladder, with none read since — are set aside unread
+more, once the fetch ladder had its turn, with none read since — are set aside unread
 too, about one read in seven on the nights to 10-28; once a week one of its pages is read
 first, so a publisher that relents, or that DeepSeek's fetch can read once its account
 has a balance, comes back with its pages ([how](docs/workflows/sync.md#a-publisher-that-refuses-every-read-is-learned-not-listed)). Everything
@@ -376,7 +376,8 @@ fields nobody has published are the same idea, kept in the row's notes by
 `tracker/attempts.py`.
 
 Every paid judgement pass — `duplicates resolve`, `audit resolve`, `risks confirm`,
-`logic resolve`, `tranches review` and enrich's settle and agent steps — runs through
+`logic resolve`, `tranches review`, `conditions read` and the comparison of rules after
+it, and enrich's settle and agent steps — runs through
 one loop, `tracker/judged.py`: each answer is committed as it lands, one item's
 failure is rolled back while the rest go on, the money ceiling is asked before each
 wave, and the model calls overlap — `TRACKER_LLM_CONCURRENCY` at once (one for a local
@@ -518,12 +519,11 @@ Four optional extras, none required:
 
 - `.[iso]` adds `openpyxl`, for the ISO queue exports that ship as XLSX rather
   than CSV. The loader reads CSV and JSON without it.
-- `.[impersonate]` adds `curl_cffi`, which presents a browser's TLS fingerprint.
-  **This is the one worth installing.** A growing share of hosts answer 403 to
-  `httpx` and 200 to `curl` for the same URL and the same User-Agent — the block
-  is on the TLS handshake, not on who we say we are — and one live `enrich` run
-  lost six of about thirty-one fetches that way. It costs one ordinary request, so
-  it is used automatically once installed, with no flag.
+- `.[impersonate]` adds `curl_cffi`, which presents a browser's TLS fingerprint. It is
+  asked, with no flag, for a page that answered 503 or came back nearly empty. It was
+  added in August 2026 for hosts that answered 403 to `httpx` and 200 to `curl` for the
+  same URL, and read 338 pages that month; by December those hosts refused it too, 24
+  pages in two months, so it is no longer asked about a 403 (below).
 - `.[browser]` adds Playwright, the last escalation rung: a real headless Chrome
   for pages that assemble themselves with JavaScript (an Applied Digital campus
   update is 74 characters of prose over HTTP and 4,090 in the browser). Download
@@ -531,7 +531,8 @@ Four optional extras, none required:
   `PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright python -m playwright install
   --only-shell chromium`. Used automatically once installed, only for pages both
   cheaper rungs fell short on, and only where the site's `robots.txt` permits this
-  crawler. `.[crawl]` (Crawl4AI) still works where it is the one installed.
+  crawler; for a page answered 403 only when asked for with `--browser`. `.[crawl]`
+  (Crawl4AI) still works where it is the one installed.
 - `.[reader]` adds `readability-lxml`, which is what the console's sources page
   uses to show a cited article. Ten of the fifteen most-cited publishers refuse to
   be framed, so the modal extracts the article from their HTML and renders it
@@ -540,18 +541,18 @@ Four optional extras, none required:
   the stored text.
 
 **Escalation is a ladder, cheapest rung first**, the same ordering `enrich` uses
-for its harvesters. Measured on three hosts whose `robots.txt` permits us and
-whose WAF refuses `httpx` anyway:
+for its harvesters: plain HTTP, `curl_cffi`, the browser, then DeepSeek's Fetch tool. A
+page climbs it when it answers 503 or comes back as a shell.
 
-| URL | httpx | `curl_cffi` | Chromium |
-|---|---|---|---|
-| `entergy.com` news release | 403 | **10,266 chars of prose** | not needed |
-| `lailluminator.com` brief | 403 | **2,844** | not needed |
-| Meta/Blue Owl IR release | 403 | 200, but 106 chars | **8,638** |
+**A 403 goes straight to the last rung.** In August 2026 the two middle ones got past
+firewalls that refused `httpx` on hosts whose `robots.txt` permits us (`entergy.com`,
+Meta's investor site). Of 6,032 pages answered 403 from November to 2026-12-23 they read
+39, at seconds a page and two more requests to a site that had said no, while the last
+rung read 1,872 — so they are passed over (`fetch.REFUSED_STATUS`), and where there is no
+last rung the page stays refused.
 
 **The last rung is DeepSeek's Fetch tool**, whenever a DeepSeek key is set
-(`TRACKER_DEEPSEEK_FETCH=0` turns it off). After the browser, for a page our own
-clients were refused or got only a shell of, DeepSeek requests it from its own
+(`TRACKER_DEEPSEEK_FETCH=0` turns it off). DeepSeek requests the page from its own
 servers and returns its text. It is never asked about a page `robots.txt` refuses
 us, and a site marked closed never reaches it. On 2026-10-19 it read one of four
 local-news pages Cloudflare, CloudFront and Varnish refused every client of ours.
@@ -561,11 +562,12 @@ Go (`TRACKER_RESERVE_WHEN=always`). With no balance, the first refusal stands th
 down for the run. A page is sent to it once, ever — the answer is remembered, so a
 page it could not read is not paid for again each night it is retried — and never a
 subscriber's page (bizjournals, Bloomberg, the NYT, the FT, …), whose text would be
-the teaser our own clients already got. Each page is a line in the night's
+the teaser our own clients already got. Nor for a page's publication date, which its text
+never carries (`backfill dates`). Each page is a line in the night's
 spend ledger, apart from the model's money, and the morning report prices the pages
-beside it. A publisher every rung has refused lately is learned and its pages set aside
-(`tracker queue unreadable` lists them); one of its pages is read once a week through
-the whole ladder, so within about a week of the account being topped up, every such
+beside it. A publisher that has refused every read lately is learned and its pages set
+aside (`tracker queue unreadable` lists them); one of its pages is read once a week through
+the ladder, so within about a week of the account being topped up, every such
 publisher the fetch can read is back with its queued pages.
 
 Nothing here defeats an access control, and the distinction is the whole

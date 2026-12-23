@@ -2024,6 +2024,236 @@ def test_a_round_reads_the_pages_it_can_before_a_closed_publishers(session, monk
     assert batches == [["https://open.test/3", "https://refused.test/1"]]
 
 
+def _offered(monkeypatch, *harvests: list[str]) -> list[list[str]]:
+    """Each row in turn is offered the next of `harvests`; returns the batches it reads."""
+    from tracker.ingest import crawl
+    from tracker.ingest.records import IngestReport
+
+    offers = iter(harvests)
+    monkeypatch.setattr(
+        enrich, "harvest_queue", lambda s, pid: enrich.Harvest("queue", next(offers))
+    )
+    monkeypatch.setattr(enrich, "harvest_retry", lambda s, pid: enrich.Harvest("retry", []))
+    monkeypatch.setattr(enrich, "harvest_refresh", lambda s, pid: enrich.Harvest("refresh", []))
+    batches: list[list[str]] = []
+
+    def fake_crawl(session, urls, **_kw):
+        """Every page of `wall.test` is refused, as the real crawl would record it."""
+        batches.append(list(urls))
+        for url in urls:
+            refused = "wall.test" in url
+            row = add_queued(session, url, "t", status="fetch_error" if refused else "ok")
+            row.via, row.last_tried_at = "httpx", NOW
+            row.error, row.http_status = ("HTTP 403", 403) if refused else (None, 200)
+        session.flush()
+        return IngestReport()
+
+    monkeypatch.setattr(crawl, "run", fake_crawl)
+    return batches
+
+
+def test_a_file_takes_no_place_among_the_pages_a_round_reads(session, monkeypatch):
+    """24 to 48 PDFs a night were fetched by research for nothing: no text is taken from
+    one, and none of the 1,175 on record was ever read well. Only the queue's rule about
+    files is applied: 46 of the 52 ZIP-code listings research asked for are cited, and so
+    is the one attachment page."""
+    pages = [
+        "https://alliance.test/page/9/?attachment_id=emqnfbmugfa",
+        "https://morethanjustparks.com/data-center-tracker/near/84052",
+        "https://open.test/3",
+    ]
+    files = ["https://county.test/findings.pdf?rev=2", "https://county.test/tax.XLSX"]
+    batches = _offered(monkeypatch, [*files, *pages])
+    run(session, add_project(session).id, max_articles=3, max_rounds=1, skip_settle=True)
+    assert [sorted(batch) for batch in batches] == [sorted(pages)]
+
+
+def test_a_pass_learns_the_refusing_publishers_once_and_from_its_own_reads(session, monkeypatch):
+    """1.1 seconds over the whole table for each of a night's 200 or so rows. Only the
+    pass's own reads change the answer, so only the publishers it asked are looked at
+    again: here the first row's read is `wall.test`'s fourth refusal, and the second row
+    reads the page it can before it."""
+    from tracker.ingest import discover
+
+    for n in range(3):
+        row = add_queued(session, f"https://wall.test/{n}", "t", status="fetch_error")
+        row.via, row.error, row.http_status = "httpx", "HTTP 403", 403
+        row.last_tried_at = NOW - dt.timedelta(days=1)
+    session.flush()
+    whole, narrow = [], []
+    learn = discover.refusing_publishers
+
+    def counted(session, *, hosts=None, **kw):
+        (whole if hosts is None else narrow).append(hosts)
+        return learn(session, hosts=hosts, **kw)
+
+    monkeypatch.setattr(discover, "refusing_publishers", counted)
+    batches = _offered(
+        monkeypatch,
+        ["https://wall.test/a", "https://open.test/a"],
+        ["https://wall.test/b", "https://open.test/b"],
+        ["https://wall.test/c", "https://open.test/c"],
+    )
+    ids = [add_project(session, city=c, company=f"Op {c}").id for c in ("Reno", "Mesa", "Waco")]
+    enrich.run_many(session, ids, max_articles=6, max_rounds=1, target_fields=None,
+                    skip_archive=True, skip_search=True, skip_settle=True)  # fmt: skip
+
+    assert batches == [
+        ["https://wall.test/a", "https://open.test/a"],
+        ["https://open.test/b", "https://wall.test/b"],
+        ["https://open.test/c", "https://wall.test/c"],
+    ]
+    assert len(whole) == 1, "worked out once for the pass"
+    assert narrow == [{"wall.test", "open.test"}] * 3
+
+
+def test_a_pass_turns_each_page_into_words_once(session, monkeypatch):
+    """Some 23,000 pages, queued, failed and archived, were turned into words again for
+    every row: most of the 1.5 seconds a row spent looking for its pages."""
+    from tracker.ingest import discover
+
+    discover._page_words.cache_clear()
+    turned: list[str] = []
+    words = discover.normalize_haystack
+    monkeypatch.setattr(
+        discover, "normalize_haystack", lambda text: turned.append(text) or words(text)
+    )
+    for n in range(20):
+        status = "discovered" if n % 2 else "fetch_error"
+        add_queued(session, f"https://x.test/story-{n}", "A campus", status=status)
+    ids = [add_project(session, city=c).id for c in ("Reno", "Mesa", "Waco")]
+    for project_id in ids:
+        assert enrich.harvest_queue(session, project_id).note == "10 candidate(s) in the queue"
+        assert enrich.harvest_retry(session, project_id).note == "10 previously-failed URL(s)"
+    assert len(turned) == 20
+
+
+# --- the date a search gives ------------------------------------------------------
+
+
+class DatedSearch(FakeSearch):
+    """A search that gives each result a date, as Serper's does."""
+
+    def __init__(self, dates: dict[str, str]) -> None:
+        super().__init__(list(dates))
+        self.dates = dates
+
+    def search(self, query: str, *, limit: int = 10):
+        from dataclasses import replace
+
+        return [replace(h, date=self.dates[h.url]) for h in super().search(query, limit=limit)]
+
+
+class DatedFetcher(FakeFetcher):
+    """A page that states when it was published."""
+
+    def __init__(self, published_at: dt.datetime | None) -> None:
+        super().__init__()
+        self.published_at = published_at
+
+    async def fetch(self, url: str) -> FetchResult:
+        from dataclasses import replace
+
+        return replace(await super().fetch(url), published_at=self.published_at)
+
+
+class ReadingLLM(FakeLLM):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+
+    def complete(self, *, system: str, user: str, max_tokens: int | None = None) -> LLMReply:
+        self.asked.append(user)
+        return super().complete(system=system, user=user, max_tokens=max_tokens)
+
+
+STORY = "https://trade.example/stack-hillsboro"
+GIVEN = dt.datetime(2026, 2, 20)
+OWN = dt.datetime(2026, 2, 3)
+
+
+@pytest.mark.parametrize(
+    ("stated", "kept"), [(None, GIVEN), (OWN, OWN)], ids=["no date of its own", "its own"]
+)
+def test_the_day_a_search_gives_stands_in_for_a_date_the_page_does_not_state(session, stated, kept):
+    """1,759 of the 4,174 pages research found by search and read in December had no date,
+    so nothing they say could ever be out of date."""
+    project = add_project(session)
+    llm = ReadingLLM()
+    run(session, project.id, skip_search=False, search_provider=DatedSearch({STORY: "2026-02-20"}),
+        fetcher=DatedFetcher(stated), extractor=llm, max_rounds=1, skip_settle=True)  # fmt: skip
+
+    row = session.scalars(select(IngestUrl).where(IngestUrl.url == STORY)).one()
+    assert (row.feed, row.published_at) == ("enrich:search", kept)
+    assert session.scalars(select(Source.published_at).where(Source.url == STORY)).one() == kept
+    assert f"ARTICLE_DATE: {kept:%Y-%m-%d}" in llm.asked[0]
+
+
+def test_a_date_counted_in_weeks_dates_nothing(session):
+    project = add_project(session)
+    run(session, project.id, skip_search=False, search_provider=DatedSearch({STORY: "3 weeks ago"}),
+        max_rounds=1, skip_settle=True)  # fmt: skip
+    row = session.scalars(select(IngestUrl).where(IngestUrl.url == STORY)).one()
+    assert row.published_at is None
+
+
+def test_a_page_read_from_the_cache_is_still_asked_for_its_own_date(session, tmp_path):
+    """The cache holds a page's text and not its date, and the search agent caches what it
+    reads: by 2026-12-23 the nightly date step had found 269 of research's finds their own
+    date, 261 of them pages last read that way. It asks only about an undated row, so a
+    day from Google there would have stood in for good."""
+    from tracker import dates
+    from tracker.ingest.fetch import cache_path
+
+    cache_path(STORY, tmp_path).write_text(ARTICLE, encoding="utf-8")
+    project = add_project(session)
+    llm = ReadingLLM()
+    run(session, project.id, skip_search=False, search_provider=DatedSearch({STORY: "2026-02-20"}),
+        extractor=llm, cache_dir=tmp_path, max_rounds=1, skip_settle=True)  # fmt: skip
+    cited = select(Source.published_at).where(Source.url == STORY)
+    assert "ARTICLE_DATE: 2026-02-20" in llm.asked[0]
+    assert session.scalars(cited).one() == GIVEN, "it stands in until the page is asked"
+
+    dates.run(session, refetch=True, apply=True, fetcher=DatedFetcher(OWN))
+
+    row = session.scalars(select(IngestUrl).where(IngestUrl.url == STORY)).one()
+    assert (row.feed, row.published_at) == ("enrich:search", OWN)
+    assert session.scalars(cited).one() == OWN
+
+
+def test_a_dated_address_comes_before_the_day_a_search_gives(session, tmp_path):
+    """`/2026/02/03/` is the publisher's own date, and all that is left of it in a page read
+    from the cache or by DeepSeek: 58 of December's finds were such."""
+    from tracker.ingest.fetch import cache_path
+
+    dated = f"https://trade.example/{OWN:%Y/%m/%d}/stack-hillsboro"
+    cache_path(dated, tmp_path).write_text(ARTICLE, encoding="utf-8")
+    llm = ReadingLLM()
+    run(session, add_project(session).id, skip_search=False, extractor=llm, cache_dir=tmp_path,
+        search_provider=DatedSearch({dated: "2026-02-20"}), max_rounds=1, skip_settle=True)  # fmt: skip
+    assert f"ARTICLE_DATE: {OWN:%Y-%m-%d}" in llm.asked[0]
+    assert session.scalars(select(Source.published_at).where(Source.url == dated)).one() == OWN
+
+
+def test_a_page_refused_at_first_is_read_under_its_own_date_later(session):
+    """A failed read says nothing of when the page was published, so the day the search
+    gave must not be waiting on the queue row ahead of the page's own."""
+
+    class Refusing(FakeFetcher):
+        async def fetch(self, url: str) -> FetchResult:
+            return FetchResult(url, False, status=403, error="HTTP 403", fetched_at=NOW)
+
+    project = add_project(session)
+    llm = ReadingLLM()
+    found = {"search_provider": DatedSearch({STORY: "2026-02-20"}), "skip_search": False}
+    for fetcher in (Refusing(), DatedFetcher(OWN)):
+        run(session, project.id, fetcher=fetcher, extractor=llm, max_rounds=1,
+            skip_settle=True, **found)  # fmt: skip
+
+    assert len(llm.asked) == 1 and f"ARTICLE_DATE: {OWN:%Y-%m-%d}" in llm.asked[0]
+    assert session.scalars(select(Source.published_at).where(Source.url == STORY)).one() == OWN
+
+
 # --- the batch table counts what the agent pass found -----------------------------
 
 

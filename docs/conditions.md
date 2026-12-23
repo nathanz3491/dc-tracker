@@ -44,6 +44,13 @@ should reach every project in that place and stage, the day it is reported.
    (`conditions fold`, also a command of its own; `--dry-run` lists the merges and
    writes nothing).
 
+   The places are put to the model several at once (`TRACKER_LLM_CONCURRENCY`, 6; one for
+   a local model), each a list of its own that no other place's answer can change. One at
+   a time they were 9 to 33 minutes of every night from 2026-12-16 to 12-23; replayed at
+   six, the same questions take about 4 minutes instead of 15. The night's money is asked
+   about before each one starts, and the answers are applied and committed one by one in
+   the order of the places, so a run merges the same rules whichever answer comes first.
+
    The groups are by place, not place and need. Articles disagree on the need: one
    county moratorium is a permit problem in one and local opposition in the next, and
    on 2026-12-09 about 150 rules were a second copy filed under the other label,

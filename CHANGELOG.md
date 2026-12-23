@@ -12,6 +12,64 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The nightly news watch sends its searches six at a time.** Each is two or three seconds
+  of waiting on Google, and they went out one after another: 656 in 27.7 minutes on 12-22.
+  Only the waiting overlaps. A company's next page is still asked for only when its last came
+  back full, and what comes back is judged, queued and saved in the old order. A search is
+  counted against the run's allowance and the night's cap before it is sent, so neither can
+  be passed. On a copy of the 12-23 database 877 made-up searches left the same 5,114 queued
+  pages in the same order as the old code, and 100 searches of 0.8 seconds took 17 seconds
+  instead of 84. A run stops for an outage after 30 failures in a row, five for each search
+  that may be out, so one bad moment costs six searches and not the night.
+  `TRACKER_SEARCH_CONCURRENCY` sets how many. (`tracker/ingest/watch.py` — `Searches`,
+  `GIVE_UP_AFTER`; `tracker/config.py` — `search_concurrency`)
+- **"Slow down" from the search provider no longer reads as "out of credit".** Any HTTP 429
+  stopped the searching of the step that met it, which for the news watch is the night's
+  news. A 429 or a server error is now waited out, 2, 4 and 8 seconds or what `Retry-After`
+  says, and after the fourth try only that search has failed. Only an answer that says the
+  credit is spent still stops the rest. A search counts once against the cap however often it
+  is asked. One still put off after the last wait was never made, so a research agent that
+  found nothing without it records no look. (`tracker/ingest/search.py` —
+  `SerperProvider._post`, `_out_of_credit`, `RateLimited`; `tracker/agent.py`;
+  `tracker/gapfill.py`)
+- **The nightly comparison of a place's rules asks about six places at once.** One at a time
+  it was 50 to 92 questions and 9 to 33 minutes on each night from 12-16 to 12-23; replaying
+  those questions, 15.3 minutes a night become 4.4. The answers are applied and saved in the
+  order of the places, so the same rules merge whichever comes back first, and the night's
+  money is asked before each place starts. (`tracker/conditions.py` — `fold`;
+  `tracker/cli/conditions.py`)
+- **A page that refuses us goes straight to the last reader.** A page answered 403 was tried
+  by the browser-like client and the browser before DeepSeek's fetch. Of 6,032 such pages
+  from November to 12-23 the first two read 39 and the last 1,872, and the two cost an
+  estimated four seconds on each of some 160 climbs a night, besides two more requests to a
+  site that had said no. Without a last reader the page stays refused. A 503 and a page that
+  comes back as a shell climb as before, and `--browser` still sends a 403 to the browser.
+  The step that looks for publication dates no longer asks DeepSeek's fetch at all: its text
+  carries no date, and it takes a page once, ever. (`tracker/ingest/fetch.py` —
+  `REFUSED_STATUS`, `escalation_ladder`; `tracker/cli/quality.py`)
+- **Research no longer spends reading places on files.** Nothing here takes text from a PDF
+  or a spreadsheet, and 24 to 48 a night took a place among the pages research reads. They
+  are left out by the address's ending, as in the queue. Of 1,193 such addresses on record
+  none was ever read well, county documents included. The queue's other rules are not applied:
+  46 of the 52 ZIP-code listings research asked for are cited. (`tracker/ingest/enrich.py` —
+  `Round.urls`; `tracker/ingest/screen.py` — `file_kind`, `attachment`)
+- **A research pass works out once what is the same for every row.** Which publishers refuse
+  every read, and the words of some 23,000 queued, failed and archived pages, were worked out
+  again for each row. On a copy of the 12-23 database a pass of 45 rows spent 86 seconds on
+  that and now spends 12, and reads the same pages in the same order. The list of publishers
+  is brought up to date after each round for the ones just asked. (`tracker/ingest/enrich.py`
+  — `run_many`; `tracker/ingest/discover.py` — `relearn`, `refusing_publishers`,
+  `_page_words`)
+- **A page research finds is dated by Google until its own date is known.** The web search
+  dropped the day Google gives, and 1,759 of the 4,174 pages research found by search and read
+  in December had no other, so nothing they say could ever be out of date. It is the last
+  resort for the prompt and the citation, after the page's own date, the one in its address
+  and SEC's. It reaches the queue row only once the page itself has been asked, because the
+  nightly date step asks only about undated rows and had found 269 such pages their own. A
+  date counted in weeks, in the future or before 2000 is not kept. A page the queue has no
+  date for is now dated in the write that cites it. (`tracker/ingest/search.py` —
+  `SerperProvider.search`; `tracker/ingest/discover.py` — `result_date`;
+  `tracker/ingest/crawl.py` — `run`, `record_url`, `_asked_its_date`)
 - **An edit to the reading prompt sends back only the pages it is about.** A page counts as
   read under the version of the prompt that read it, and the version is a hash of the whole
   file, so eight lines about one new stage, "denied" (12-05), put about 12,200 pages back in

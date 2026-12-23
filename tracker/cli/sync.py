@@ -493,9 +493,7 @@ def sync(
         except MissingDependency as exc:
             _fail(str(exc))
             return
-    # A ladder, cheapest rung first. curl_cffi needs no flag: it costs one
-    # ordinary request and clears the WAFs that fingerprint TLS rather than
-    # reading the User-Agent. Chromium stays behind --browser.
+    # Cheapest rung first. See fetch.escalation_ladder.
     escalate = escalation_ladder(settings, browser=browser)
 
     engine, _ = init_db(_db_path())

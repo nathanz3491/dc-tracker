@@ -674,6 +674,54 @@ def test_a_closed_publisher_is_left_to_its_own_rule(session, tmp_path: Path):
     }
 
 
+def test_what_a_run_just_read_is_all_that_is_learned_again(session):
+    """Working the list out takes a second over the whole table, and each of a night's 200
+    or so researched rows used to pay it. Brought up to date for the publishers just
+    asked, it has to be the list worked out afresh."""
+    _refused(session, "relents.test", days=2)
+    _refused(session, "www.nearly.test", days=1, per_day=3)
+    _refused(session, "nearly.test.example", days=2)
+    _refused(session, "untouched.test", days=2)
+    refusing = discover.refusing_publishers(session)
+    assert set(refusing) == {"relents.test", "nearly.test.example", "untouched.test"}
+
+    later = T0 + 5 * DAY
+    asked = [
+        "https://relents.test/read/",
+        "https://nearly.test/fourth/",
+        "https://google.com/goto?url=x",
+    ]
+    _answered(session, asked[0], at=later, status="ok", http_status=200, via="deepseek-fetch")
+    _answered(session, asked[1], at=later)
+    _answered(session, asked[2], at=later)
+
+    discover.relearn(session, refusing, asked)
+
+    assert set(refusing) == {"nearly.test", "nearly.test.example", "untouched.test"}
+    assert refusing == discover.refusing_publishers(session)
+    assert set(discover.refusing_publishers(session, hosts={"nearly.test"})) == {"nearly.test"}
+
+
+def test_a_round_that_asked_hundreds_of_publishers_is_learned_from_as_well(session):
+    """`--max-articles` has no top. Asked for by address, 250 publishers are a condition
+    deeper than SQLite takes, and the pass died with every page it had just read."""
+    _refused(session, "refuses.test", days=2)
+    asked = [f"https://paper{n}.test/story/" for n in range(400)] + ["https://refuses.test/x/"]
+    refusing: dict = {}
+    discover.relearn(session, refusing, asked)
+    assert set(refusing) == {"refuses.test"}
+
+
+def test_one_rows_identity_is_the_one_the_whole_list_gives(session):
+    from tracker.ingest.discover import project_identities
+
+    for city in ("Boydton", "Kuna", "Ashburn"):
+        tracked(session, "Microsoft", f"Microsoft {city} Fairwater", city)
+    for identity in project_identities(session):
+        assert project_identities(session, project_id=identity.project_id) == [identity]
+    assert project_identities(session, project_id=10**6) == []
+
+
 def test_a_publisher_is_its_host_not_its_registrable_domain(session):
     """investors.ironmountain.com reads while ironmountain.com answers 429."""
     _refused(session, "ironmountain.test", days=2)

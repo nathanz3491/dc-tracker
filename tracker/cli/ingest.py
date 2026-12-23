@@ -195,9 +195,7 @@ def _read(
         except MissingDependency as exc:
             _fail(str(exc))
             return
-    # A ladder, cheapest rung first. curl_cffi needs no flag: it costs one
-    # ordinary request and clears the WAFs that fingerprint TLS rather than
-    # reading the User-Agent. Chromium stays behind --browser.
+    # Cheapest rung first. See fetch.escalation_ladder.
     escalate = escalation_ladder(settings, browser=how.browser)
 
     cache_dir = None if how.no_cache else article_cache("articles")

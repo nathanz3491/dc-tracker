@@ -240,6 +240,18 @@ searched a seventh of all of them, most overdue first, and goes a night or two
 later; its search still reaches back to its last, so nothing is lost. A watched
 company is never held. About 20 searches a night.
 
+**Six searches are out at a time** (`watch.Searches`, `TRACKER_SEARCH_CONCURRENCY`). Each
+is two or three seconds of waiting on Google, and one after another the 656 of 12-22 took
+27.7 minutes. Only the waiting overlaps. A company's next page is still asked for only
+when its last came back full, what comes back is judged, queued and committed on one
+thread in the plan's order, and a search is counted against `--max-queries` and the
+night's cap before it is sent, so neither can be passed. Tried on a copy of the 12-23
+database with a search made to take 0.8 seconds: 100 searches took 17 seconds instead of
+84, and a whole night's plan left the same 2,248 queued pages in the same order, and the
+same clocks, as one search at a time. A run stops for an outage once five searches have
+failed in a row for each that may be out, thirty at six (`GIVE_UP_AFTER`): the six fail
+together when the line drops for a moment, and that costs those six and not the night.
+
 **Searches have their own cap.** They are prepaid credit, not the model bill, so
 the spend ledger records each one (model `serper`) and `TRACKER_SEARCH_CAP` — 1,700
 a night from the loop since 2026-11-04 (2,000 before, every one of them spent), of
@@ -251,9 +263,17 @@ because on 2026-10-19 the night closed on "¥9.89" while its 780 searches had sp
 about ¥5.54 more. A search the cap
 refuses is not a search that found nothing: the research records no attempt for it.
 Credit running out mid-night is read the same way as the cap (since 2026-11-23): Serper's
-"Not enough credits" — 402, or 400 or 403 naming credit — stops each step's searching
+"Not enough credits" — 402, or 400, 403 or 429 saying so — stops each step's searching
 with "Serper's search credit is used up", and every command believes it for an hour
-(`SerperProvider._out_of_credit`, `CREDIT_GONE_FOR_S`) rather than each asking again. `tracker news report` prints, in the morning, what each source showed,
+(`SerperProvider._out_of_credit`, `CREDIT_GONE_FOR_S`) rather than each asking again.
+**Any other 429 is Serper asking to slow down, and a 5xx is Serper failing**: both are
+waited out — 2, 4 and 8 seconds, or what `Retry-After` says — and after the fourth try
+only that search has failed (`SerperProvider._post`, `TRIES`). Until 2026-12-24 every 429
+was read as spent credit, so one would have ended the night's searching. A search still
+put off after the last wait was never made (`RateLimited`), so an agent that found nothing
+without it records no attempt, as when the cap refused it.
+
+`tracker news report` prints, in the morning, what each source showed,
 kept, read, failed to read, set aside unread and changed, how late the news arrived,
 and warns when no discovery ran, when a feed's newest entry is over 45 days old, when a
 fifth or more of what the news watch found is still behind Google's links, of whatever kind
@@ -402,8 +422,17 @@ was published. Every one was a read slot spent on a page that could not be read.
 
 So the crawl now learns those publishers from what it already records
 (`discover.refusing_publishers`). `ingest_url` holds the last answer each page gave,
-written once the ladder has had its turn: `fetch.fetch_all` climbs it for a 403 or a
-page too thin to be an article, and records a failure only when no rung read the page.
+written once the ladder has had its turn: `fetch.fetch_all` climbs it for a 403, a 503 or
+a page too thin to be an article, and records a failure only when no rung read the page.
+
+**A 403 passes over the browser-like client and the browser**, and goes straight to
+DeepSeek's fetch, or nowhere when that is not to be had (`fetch.REFUSED_STATUS`, since
+2026-12-24). A site that refuses the plain client refuses the other two as well: of the
+6,032 pages the nightly log shows answered 403 from November to 12-23 the first read 24
+and the second 15, DeepSeek's fetch 1,872, and the two cost an estimated four seconds on
+each of some 160 climbs a night. A 503 or a shell of a page still climbs every rung; of
+506 shells the browser read 198. `--browser` puts the browser back for a 403, for a
+person who asks for it.
 
 * **A publisher is refusing when the last four of its pages tried were all refused, on
   at least two days, with none of its pages read since** (`REFUSING_AFTER`,
@@ -429,8 +458,8 @@ page too thin to be an article, and records a failure only when no rung read the
 
 **Once a week each refusing publisher has one page read, first**
 (`discover.probe_refusing`): its most recently queued page with nothing cached, put
-back in the queue and read ahead of everything but a late campus's news, through
-every rung. It is due once none of its pages has been asked for in a week, counted in
+back in the queue and read ahead of everything but a late campus's news, through the
+fetch ladder. It is due once none of its pages has been asked for in a week, counted in
 calendar days so that a page refused at 10:48 is checked by the crawl that starts at
 10:30 a week on. A page read clears the publisher; a page refused moves its clock a
 week. So a refusing publisher costs one read a week, and comes back within a week of
@@ -440,7 +469,9 @@ these 403s (one of four local-news pages in a trial on 10-19), though in the nig
 loop every request it has made since 10-20 was answered 402, for an empty balance. Each
 publisher it can read comes back at its next check. The ladder climbs
 to DeepSeek only for a 403, a 503 or a shell of a page (`fetch.should_escalate`), so a
-publisher refusing with 402, 429, 451 or its robots.txt comes back only by relenting.
+publisher refusing with 402, 429, 451 or its robots.txt comes back only by relenting; and
+the step that only looks for publication dates never does (`escalation_ladder(paid=False)`,
+used by `backfill dates`): its text carries none, and a page is sent there once, ever.
 To check one now, read one of its
 pages: `tracker ingest crawl --url <page>`. A night's checks are capped at a tenth of
 `tracker ingest queue --limit`, longest unchecked first.
@@ -1001,7 +1032,11 @@ watch dates a URL by its search hit, and the page's own date, learned on reading
 replaces that on the queue row. A citation written in between kept the sighting —
 DCK's 2017 Digital Realty article read as 2026-10-12 and won a capacity field on
 recency. A citation now takes the earliest date known for its URL, never a later one,
-on every write and in `backfill dates`.
+on every write and in `backfill dates`. **A page the queue had no date for is dated in the
+write that cites it** (since 2026-12-24), by its own word or its address or, where neither
+says, by the day the search that found it did. The citation is written before the queue
+row, so it used to stand undated until the night's next `backfill dates`, and what an
+undated page says is never out of date.
 
 **A filing is dated by SEC, because its page states no date.** An EDGAR document has no
 publication metadata for the fetcher to read, so on 2026-10-26 172 of the 173 citations
@@ -1222,20 +1257,20 @@ Touching any of these means the poster is in scope. Re-render with
 | Discover, archives, search | `tracker/ingest/discover.py` — `run`, `load_config`, `load_sitemaps`, `sweep_sitemaps`, `walk_sitemap`, `index_children`, `_MEDIA_SITEMAP`, `parse_feed` (newest `lastmod` first), `queue_candidates`; `tracker/ingest/search.py`; `tracker/normalize.py` — `canonical_url`, `url_identity`, `url_variants`; `tracker/backfill.py` — `repair_urls` |
 | The keyword filter, and what it dropped | `tracker/seed/feeds.toml` — `[filter]`; `tests/fixtures/keyword_cases.json`; `tracker/ingest/discover.py` — `normalize_haystack`, `_SEPARATORS`, `_term_pattern`, `_term_regex`, `_tier`, `_TERM_START`, `term_in`, `first_term`, `_terms`, `FilterSpec.matches`, `judge_candidates`, `known_project_test`, `_GENERIC_NAME_TOKENS`, `_company_words`, `record_seen`, `rejudge`, `TOO_OLD`; `tracker/dedup.py` — `company_aliases`; `tracker/ingest/wiki.py` — `_keyword_pass`, `_substantive`; migration `0039_news_watch` (`seen_url`); `tracker/cli/sync.py` — `discover --rejudge` |
 | Archives every night | `tracker/ingest/discover.py` — `watch_newsrooms`, `NEWSROOM_SURGE`, `LATE_LISTING_DAYS`, `NEWSROOM_NEW`, `_month_from_path`, `_absolute`, `run(sitemaps=)`, `RememberingFetcher`, `RecentWalkFetcher`, `walk_cache`, `WALK_FRESH`; `tracker/ingest/enrich.py` — `sweep_archives`; `tracker/ingest/fetch.py` — `date_from_url`; `tracker/normalize.py` — `url_variants`; `tracker/cli/sync.py` — `discover --archives` |
-| The news watch | `tracker/ingest/watch.py` — `run`, `golive_query`, `relist`, `LISTING_STALE`, `GOLIVE_PER_RUN`, `GOLIVE_LEAD`, `GOLIVE_WORDS`, `due`, `cadence`, `recently_cited`, `is_quiet`, `QUIET_AFTER`, `QUIET_CADENCE`, `EARLY`, `plan_queries`, `anchor`, `_company_term`, `_places`, `_names`, `_VAGUE`, `window_for`, `_screened`, `judge`, `split_followups`, `group_queries`, `judge_group`, `PLACE`, `GROUP_WORDS`, `GROUP_PAGES`, `GROUP_MAX_GAP`, `CADENCE`, `NEXT_WORDS`, `BASELINE_PER_RUN`; the company watch — `run_companies`, `companies_due`, `tonights_companies`, `company_query`, `judge_company`, `COMPANY_MIN_CAMPUSES`, `COMPANY_CADENCE`; migrations `0039_news_watch` (`news_watch`), `0040_company_watch`, `0047_golive_check`; `tracker/delays.py` — `awaiting_search`, `GOLIVE_RECHECK`, `searched_since_due`; `tracker/cli/sync.py` — `news`; `tracker/ingest/crawl.py` — `record_url` (a watch row's date gives way to the page's) |
+| The news watch | `tracker/ingest/watch.py` — `run`, `golive_query`, `relist`, `LISTING_STALE`, `GOLIVE_PER_RUN`, `GOLIVE_LEAD`, `GOLIVE_WORDS`, `due`, `cadence`, `recently_cited`, `is_quiet`, `QUIET_AFTER`, `QUIET_CADENCE`, `EARLY`, `plan_queries`, `anchor`, `_company_term`, `_places`, `_names`, `_VAGUE`, `window_for`, `_screened`, `judge`, `split_followups`, `group_queries`, `judge_group`, `PLACE`, `GROUP_WORDS`, `GROUP_PAGES`, `GROUP_MAX_GAP`, `CADENCE`, `NEXT_WORDS`, `BASELINE_PER_RUN`; how its searches are sent — `Searches` (`each`), `Answers`, `GIVE_UP_AFTER`, `tracker/parallel.py` — `map_ordered`, `tracker/config.py` — `search_concurrency`; the company watch — `run_companies`, `companies_due`, `tonights_companies`, `company_query`, `judge_company`, `COMPANY_MIN_CAMPUSES`, `COMPANY_CADENCE`; migrations `0039_news_watch` (`news_watch`), `0040_company_watch`, `0047_golive_check`; `tracker/delays.py` — `awaiting_search`, `GOLIVE_RECHECK`, `searched_since_due`; `tracker/cli/sync.py` — `news`; `tracker/ingest/crawl.py` — `record_url` (a watch row's date gives way to the page's) |
 | A find's Google link becomes its page | `tracker/ingest/links.py` — `resolve_queue`, `Resolver` (`pages`, `_ask`), `is_redirect`, `redirect_rows`, `in_hand`, `waiting`, `_due`, `_by_headline`, `_unwanted`, `_held`, `_settle`, `_become`, `RECENT`, `PER_CALL`, `WAIT_S`, `LIMIT_S`, `GIVE_UP_AFTER`, `UNRESOLVED`, `RETIRED`, `UNUSABLE`; `tracker/cli/ingest.py` — `ingest_queue`, `_print_links`; `tracker/cli/sync.py` — `sync` (its summary); `tracker/ingest/discover.py` — `unreadable_test`, `unreadable_now`, `discard_unreadable`, `refusing_publishers`, `probe_refusing`, `drop_same_story`, `_worth_retrying`, `search_news`; `tracker/ingest/desk.py` — `UNOPENED_SHARE`, `Desk.unopened`, `_shut`, `_not_opened`; `scripts/resolve_goto_links.py` |
-| A search the cap refused | `tracker/agent.py` — `SEARCH_REFUSED`, `_search_web`; `tracker/gapfill.py` — `fill` |
-| Rules for a place, read nightly after the news | `tracker/night/steps.py` — `KINDS` (`conditions`), `commands` (`conditions`, `free`), `fixed_round`, `defaults_per_night`; `tracker/night/referee.py` — `frame`; `tracker/overnight.py` — `Options.conditions`, `Night.directed_round`, `Night.match_rules`, `Night.report_rules`, `RULES_LINE`, `frame_words`; `tracker/night/record.py` — `Metrics` (`rules`, `exposed`), `probe`, `RulesTonight`, `rules_tonight`; `tracker/night/briefing.py` — `placed_text`; `tracker/loopstatus.py` — `Night.rules`; `tracker/conditions.py` — `pages`, `worth_reading`, `read`, `rebuild`; `tracker/cli/conditions.py` — `conditions read`, `conditions match`; the rule follow-up searches — `tracker/ingest/watch.py` `run_conditions`, `conditions_due`, `condition_query`, `CONDITION_CADENCE`, migration `0053_condition_checked` |
-| Searches counted and capped; the morning report | `tracker/ingest/search.py` — `SerperProvider._spend_one`, `_post`, `_out_of_credit`, `SERPER_CREDIT_GONE`; `tracker/llm.py` — `record_search`; `tracker/spend.py` — `searches`, `SEARCH_MODEL`, `SEARCH_CNY`, `FETCH_CNY`, `report`, `summary`; `tracker/config.py` — `search_cap`; `tracker/ingest/desk.py` — `build`, `Desk.lines`, `FAILED`, `SET_ASIDE`, `serper_credit`; `tracker/cli/sync.py` — `news report`; `tracker/night/steps.py` — `commands` (`news`), `fixed_round`, `SEARCHES_KEPT`; `tracker/night/referee.py` — `news_step`, `NEWS_SEARCH_FLOOR`; `tracker/overnight.py` — `Night.run_step` |
+| A search the cap refused, or a rate limit | `tracker/agent.py` — `SEARCH_REFUSED`, `_search_web`; `tracker/gapfill.py` — `fill`, `conclude`; `tracker/ingest/search.py` — `QuotaExhausted`, `RateLimited` |
+| Rules for a place, read nightly after the news | `tracker/night/steps.py` — `KINDS` (`conditions`), `commands` (`conditions`, `free`), `fixed_round`, `defaults_per_night`; `tracker/night/referee.py` — `frame`; `tracker/overnight.py` — `Options.conditions`, `Night.directed_round`, `Night.match_rules`, `Night.report_rules`, `RULES_LINE`, `frame_words`; `tracker/night/record.py` — `Metrics` (`rules`, `exposed`), `probe`, `RulesTonight`, `rules_tonight`; `tracker/night/briefing.py` — `placed_text`; `tracker/loopstatus.py` — `Night.rules`; `tracker/conditions.py` — `pages`, `worth_reading`, `read`, `fold`, `rebuild`; `tracker/cli/conditions.py` — `conditions read`, `conditions match`; the rule follow-up searches — `tracker/ingest/watch.py` `run_conditions`, `conditions_due`, `condition_query`, `CONDITION_CADENCE`, migration `0053_condition_checked` |
+| Searches counted and capped; the morning report | `tracker/ingest/search.py` — `SerperProvider._spend_one`, `_post`, `TRIES`, `_out_of_credit`, `SERPER_CREDIT_GONE`; `tracker/llm.py` — `record_search`; `tracker/spend.py` — `searches`, `SEARCH_MODEL`, `SEARCH_CNY`, `FETCH_CNY`, `report`, `summary`; `tracker/config.py` — `search_cap`; `tracker/ingest/desk.py` — `build`, `Desk.lines`, `FAILED`, `SET_ASIDE`, `serper_credit`; `tracker/cli/sync.py` — `news report`; `tracker/night/steps.py` — `commands` (`news`), `fixed_round`, `SEARCHES_KEPT`; `tracker/night/referee.py` — `news_step`, `NEWS_SEARCH_FLOOR`; `tracker/overnight.py` — `Night.run_step` |
 | Closed feeds, and naming a challenge | `tracker/seed/feeds.toml` — `closed`; `tracker/ingest/discover.py` — `FeedSpec.closed`, `SitemapSpec.closed`, `_closed_reason`, `DiscoverReport.closed`, `_RawFetcher`, `CHALLENGE_NOTE`; `tracker/ingest/probe.py` — `configured_hosts` |
 | The weekly check of closed entries | `tracker/ingest/discover.py` — `probe_closed`, `record_probe`, `reopened_names`, `without_reopened`, `PROBE_EVERY`; migration `0034_feed_probe`; `tracker/cli/sync.py` — `discover --probe-closed`; for a refusing publisher, `probe_refusing` on the same clock |
 | Asking robots.txt before every request | `tracker/robots.py` — `allowed`, `allowed_async`, `interpret`, `crawl_delay`; `tracker/ingest/fetch.py` — `permitted`, `refused`, `PlaywrightFetcher.permitted`, `fetch_with_retry`, `should_escalate`, `fetch_all`; `tracker/ingest/discover.py` — `_RawFetcher`; `tracker/config.py` — `respect_robots` |
 | Headlines-only feeds | `tracker/seed/feeds.toml` — `headlines_of`, `news_search`, `news_pages`; `tracker/ingest/search.py` — `SerperProvider.news`; `tracker/ingest/links.py` — `Resolver`; `tracker/ingest/discover.py` — `news_headlines`, `search_news`, `_poll_news`, `_news_date`, `parse_headlines`, `follow_headlines`, `same_story`, `copies_headline`, `MAX_HEADLINE_LOOKUPS` |
-| A page no campus story can be in is set aside | `tracker/ingest/screen.py` — `not_news`, `file_kind`, `translation`, `site_kind`, `_NOT_NEWS_HOSTS`, `_QUOTE_PAGES`, `_LISTINGS`, `builder_aside`, `abroad`, `us_places`, `post_year`, `_CAMPUS_EVENT`, `off_topic`, `SET_ASIDE`, `summary`; `tracker/ingest/discover.py` — `set_aside_not_news`; `tracker/ingest/watch.py` — `_screened`, `judge`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue aside` |
+| A page no campus story can be in is set aside | `tracker/ingest/screen.py` — `not_news`, `file_kind` (research's finds too: `enrich.Round.urls`), `attachment`, `translation`, `site_kind`, `_NOT_NEWS_HOSTS`, `_QUOTE_PAGES`, `_LISTINGS`, `builder_aside`, `abroad`, `us_places`, `post_year`, `_CAMPUS_EVENT`, `off_topic`, `SET_ASIDE`, `summary`; `tracker/ingest/discover.py` — `set_aside_not_news`; `tracker/ingest/watch.py` — `_screened`, `judge`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue aside` |
 | A page set aside by its headline (`--screen`) | `tracker/ingest/headlines.py` — `KINDS`, `SYSTEM`, `STAMP`, `ASIDE`, `BATCH`, `judge`, `names_us_place`, `places_held`, `screen_queue`, `measure`; `tracker/ingest/screen.py` — `us_places`, `UsPlaces`; `tracker/cli/ingest.py` — `ingest_queue` (`--screen`), `_screen_headlines`; `tracker/cli/queue.py` — `queue screen`; `tracker/overnight.py` — `Options.screen` |
 | A story's second copy is set aside | `tracker/ingest/discover.py` — `drop_same_story`, `SAME_STORY`, `SAME_STORY_WORDS`, `SAME_STORY_WORDS_ACROSS_SITES`, `_headline`, `_page_key`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue duplicates` |
 | Pages nothing can read leave the queue, or go last | `tracker/ingest/discover.py` — `closed_domains`, `unreadable_test` (`refusing=`, `probing=`), `unreadable_now`, `prepare_queue`, `QueuePrep`, `discard_unreadable` (`refusing=`), `requeue_reopened`, `DISCARDED_UNREADABLE`, `DISCARDED_REFUSING`, `readable_first`, `pending(unreadable=)`, `retryable(unreadable=)`; `tracker/ingest/crawl.py` — `stale_sources(unreadable=)`; `tracker/cli/sync.py` — `sync` (extract, retry fill, refresh); `tracker/cli/ingest.py` — `ingest_queue`, `_print_prepared`; `tracker/cli/queue.py` — `queue unreadable`, `queue duplicates`; `tracker/ingest/enrich.py` — `run` |
-| Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |
+| Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `relearn`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate`, `REFUSED_STATUS`, `reads_refused`, `escalation_ladder` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |
 | What search looks for | `tracker/ingest/search.py` — `_PLACE_TEMPLATES`, `rank_places`, `plan_queries`, `PlannedQuery.label`, `templates`; `tracker/normalize.py` — `state_name` |
 | Judging a template | `tracker/funnel.py` — `feed_group`, `survey`, `verdicts`; `tracker/ingest/search.py` — `LabelStat` |
 | Queue ordering and counts | `tracker/ingest/discover.py` — `deciding` (a late campus's watch finds, ahead of every order), `pending` (`known_first`, `new_first`; news first by `feed.REPORT_WINDOW_DAYS`, read in turn across sources by `in_turn` and `_source_of`, then the watch's finds in turn with builders' posts, a future date as none), `pending_split`, `pending_risk_count`, `failed`, `retryable`, `given_up`, `MAX_SAME_FAILURES`, `failure_summary` |
@@ -1252,7 +1287,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Parties, and what fills them without a crawl | `tracker/parties.py` — `rebuild` (copies an ended role from `party_tenure`, migration 0044), `reconcile`, `parties_by_key`, `_inferred_parties`, `split_names`, `same_company_names`, `known_keys` |
 | Which kind of megawatt a figure is | `tracker/ingest/crawl.py` — `axis_gate`, `_BASIS_MARKERS`; `tracker/vocab.py` — `basis_from_quote`, `BASIS_WINDOW`; `tracker/backfill.py` — `derive_basis`; `tracker/gapfill.py` — `_fact_axes` |
 | Money that is not spending on the site, and figures for more than the campus | `tracker/ingest/crawl.py` — `money_kind`, `_dollar_signs`, `_WORD_FIGURE`, `_SPECULATIVE_MONEY`, `_CONTRACT_MONEY`, `_PURCHASE_MONEY`, `_FOR_PRICE`, `_NO_BUILDING`, `_FINANCING_MONEY`, `_OTHER_MONEY`, `wider_kind`, `_clause_figures`, `_INFRASTRUCTURE_FOR_IT`, `_OPERATIONS`, `_MW_IS_PLANT`, `_EXPANSION_CEILING`, `stated_roughly`, `_ROUGHLY`, `online_kind`, `_BUILD_OUT`, `_FIRST_PART`, `construction_not_of_the_campus`; `tracker/vocab.py` — `MONEY_REFUSALS`, `READING_REFUSALS` (`build_out`); `tracker/upsert.py` — `_not_this_figure`, `_fallbacks_of_refused`, `rank_claims`, `rough_claims`, `hold_out_early_stops`; `tracker/backfill.py` — `regate_scope`, `_regate_money`, `regate_phases`; `tracker/capex.py` — `_demoted_investment` |
-| A citation's date: the article's, never the watch's sighting | `tracker/upsert.py` — `upsert_record` (`_published_at`); `tracker/dates.py` — `_propagate`; `tracker/ingest/crawl.py` — `record_url` |
+| A citation's date: the article's, never the watch's sighting | `tracker/upsert.py` — `upsert_record` (`_published_at`); `tracker/dates.py` — `_propagate`; `tracker/ingest/crawl.py` — `run` (`dates=`), `record_url` (`found=`), `_FOUND_BY_SEARCH`, `_asked_its_date`; `tracker/ingest/discover.py` — `result_date` |
 | A filing's date: SEC's record, never its page | `tracker/ingest/edgar.py` — `parse_filing_url`, `FilingDates`, `dates_of`; `tracker/ingest/crawl.py` — `run` (`filing_dates=`), `_filing_dates`, `_dated`; `tracker/upsert.py` — `upsert_record` (`read_dates=`); `tracker/dates.py` — `_ask_sec`, `_undated_filings`; `tracker/cli/quality.py` — `_backfill_dates` |
 | A month, quarter or half written as 1 January; a season or hedge read as its year | `tracker/normalize.py` — `period_named_in_quote`, `_named_before`, `_MONTH_THEN_YEAR`, `_QUARTER_THEN_YEAR`, `_HALF_THEN_YEAR`, `_HEDGE_THEN_YEAR`, `precision_in_quote`; `tracker/delays.py` — `period_end`; `tracker/gapfill.py` — `_fact_axes`; `tracker/ingest/crawl.py` — `build_records`, after `evidence_gate`; `tracker/backfill.py` — `derive_date_precision` |
 | Whether a figure is one building's | `tracker/ingest/crawl.py` — `axis_gate`; `tracker/vocab.py` — `part_from_quote`, `PART_FIELDS`, `PART_WINDOW`, `INITIAL_WINDOW`; `tracker/backfill.py` — `regate_scope`; `tracker/upsert.py` — `contenders`; `tracker/gapfill.py` — `_fact_axes` |

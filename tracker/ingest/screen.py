@@ -93,15 +93,27 @@ def _extension(path: str) -> str:
 
 
 def file_kind(url: str) -> str | None:
-    """Why the address is a file rather than a page, or None."""
-    parts = urlsplit(url)
-    ext = _extension(parts.path)
+    """Why the address is a file rather than a page, by its ending, or None.
+
+    Asked of research's finds as well as of the queue (`enrich.Round.urls`), alone of
+    the rules here. Of the 1,193 such addresses on record on 2026-12-23 not one was ever
+    read well: 1,175 PDFs, 14 spreadsheets, a handful of the rest. The other rules would
+    cost research pages it uses: it had asked for 52 ZIP-code listings and 46 are cited,
+    and so is the one attachment page it asked for.
+    """
+    ext = _extension(urlsplit(url).path)
     if ext == "pdf":
         return "a PDF, which the reader takes no text from"
     if ext in _DOCUMENTS:
         return f"a .{ext} document, which the reader takes no text from"
     if ext in _MEDIA:
         return f"a .{ext} file, not an article"
+    return None
+
+
+def attachment(url: str) -> str | None:
+    """Whether the address is a page WordPress makes for an uploaded picture."""
+    parts = urlsplit(url)
     if "attachment_id=" in parts.query or "/attachment/" in parts.path.lower():
         return "a WordPress attachment page"
     return None
@@ -260,8 +272,9 @@ def site_kind(url: str) -> str | None:
 
 def not_news(url: str) -> str | None:
     """Why the page at this address cannot be news of a US campus, or None when it
-    might be: a file, a translated copy, or a site or section that is not news."""
-    return file_kind(url) or translation(url) or site_kind(url)
+    might be: a file, a picture's page, a translated copy, or a site or section that is
+    not news."""
+    return file_kind(url) or attachment(url) or translation(url) or site_kind(url)
 
 
 #: Local news about something else whatever town it names: a game, an obituary, a
@@ -536,6 +549,7 @@ __all__ = [
     "SET_ASIDE",
     "UsPlaces",
     "abroad",
+    "attachment",
     "builder_aside",
     "file_kind",
     "kind",

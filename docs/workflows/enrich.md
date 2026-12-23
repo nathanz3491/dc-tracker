@@ -239,6 +239,20 @@ A search result is also kept on disk for `TRACKER_SEARCH_CACHE_DAYS` (default 7)
 each overnight round is a new process, so the per-run memo forgot every query, and
 one night sent 487 of them, most the same queries round after round.
 
+**The day Google gives a result dates its page when nothing else does** (since
+2026-12-24). A claim from an undated page can never be out of date, and 1,759 of the
+4,174 pages research found by search and read in December had no date, while the search
+client was dropping the one Google sends. It is kept as the day itself, not as "3 days
+ago", because the result may be served from disk a week later, and a date counted in weeks
+or months is not kept at all (`discover.result_date`). It goes to the prompt and the
+citation (`crawl.run(dates=)`), and only ever stands in: the page's own date, the one in its
+address and SEC's come first. One learned later replaces it on the queue row, and on the
+citation when it is the earlier, as for any citation. **It reaches the queue row only once
+the page itself has been asked** (`crawl._asked_its_date`): an undated row is what the
+nightly `backfill dates` asks the publisher about, and text from the cache or from
+DeepSeek's fetch carries no date. That step had found 269 of research's finds their own date
+by 2026-12-23, 261 of them pages last read from the cache.
+
 **Every URL a harvester offers is labelled with its name** when the queue did not
 already hold it (`ingest_url.feed` = `enrich:search`, `enrich:archive`, ...). Until
 2026-10-18 nothing was: 178 of about 205 URLs the phase touched on 10-17 carried no
@@ -254,7 +268,7 @@ look. See [sync](sync.md#keeping-up-what-discovery-looks-at-every-night).
 ## What a read costs, and what is not read again
 
 The reply is what the bill is made of, so the first three of these shorten or skip
-it; the last keeps the article budget for pages that can be read at all.
+it; the last two keep the article budget for pages that can be read at all.
 
 * **A page unchanged since its last read is not sent to the model.** `crawl.run`
   compares the page's hash with its last good read, and when that read was under the
@@ -296,6 +310,26 @@ it; the last keeps the article budget for pages that can be read at all.
   share of the night's. Each round moves those pages behind every other harvested
   page before it cuts the batch, so they are tried only when nothing readable is
   left. See [sync](sync.md#where-the-queued-rows-come-from), rule 4.
+* **A file is not read at all.** Nothing here takes text from a PDF, a spreadsheet or a
+  picture, and research spent 24 to 48 reading places a night on them in the week to
+  2026-12-22. Every harvester's finds are held to the queue's own test for files, by the
+  address's ending (`screen.file_kind`), before the round cuts its batch (`Round.urls`);
+  four in five give themselves away like that, and the rest are known only once fetched.
+  County reports go with the others, because they never could be read: of the 1,193 such
+  addresses on record not one ever was. The queue's other rules are not applied here,
+  since research uses pages they name: it had asked for 52 ZIP-code listings by 2026-12-23
+  and 46 are cited.
+
+**What is the same for every row is worked out once a pass.** Which publishers refuse
+every read takes a second to learn from the 44,000 pages tried, and matching a row to its
+pages means turning some 23,000 queued, failed and archived addresses into words. Each
+row used to do both again. On a copy of the 12-23 database a pass of 45 rows spent 86
+seconds on it and now spends 12, and reads the same pages in the same order. The words are
+remembered (`discover._page_words`); the list of publishers is made once by `run_many`
+and brought up to date after each round for the publishers just asked
+(`discover.relearn`), since the pass's own reads are all that changes it meanwhile. So a
+publisher that refuses its fourth page goes last for the rows that follow, and one that
+lets a page be read comes back, as before.
 
 A reply that runs out of room inside its own reasoning is retried with reasoning off
 (`llm.without_thinking`), not at a bigger budget: with reasoning on, a model told
@@ -490,8 +524,9 @@ of steps threw away everything the run had spent, and on 2026-09-29 this pass en
 "reached 12 steps without deciding" twelve times and found one fact all night. A
 "nothing found" answer is an attempt `tracker.attempts` records; running out is not.
 Nor is a run whose searches the night's search cap refused (`agent.SEARCH_REFUSED`,
-`TRACKER_SEARCH_CAP`): it never looked, so its "nothing" is an error, and a field it
-was refused is not retired as unpublished.
+`TRACKER_SEARCH_CAP`), or that Serper put off through every wait (`search.RateLimited`):
+it never looked, so its "nothing" is an error, and a field it was refused is not retired
+as unpublished.
 
 **Under `--t2` a row is asked only about the gaps that hold it below T2.** It was
 chosen for those, and asking about every empty field as well is how a self-built Meta
@@ -586,11 +621,12 @@ Touching any of these means the poster is in scope. Re-render with
 | --- | --- |
 | Options, defaults, target defaulting, lock | `tracker/cli/enrich.py` — `enrich` |
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
-| Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
+| Batch budget, one-time sweep and publisher list | `tracker/ingest/enrich.py` — `run_many`, `run(publishers=)`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `unreadable_now`, `relearn`, `refusing_publishers(hosts=)`, `_page_words`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
 | Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score`, `Table` (`chain`, `chance`), `trials`, `HoldRates`, `load`, `cost_per_row`, `show`, `explain`, `PRIOR`, `EXPLORE`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `Draw.ranked`, `RANK_AFTER_DAYS`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.ranked_groups`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
 | Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
-| Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
-| Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |
+| Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/discover.py` — `retry_line`, `project_identities(project_id=)`, `matches_known_project`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
+| Ignore-list filtering, and files | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py`; `tracker/ingest/screen.py` — `file_kind` |
+| The date of a page a search found | `tracker/ingest/search.py` — `SerperProvider.search`, `SearchHit.date`; `tracker/ingest/discover.py` — `result_date`; `tracker/ingest/enrich.py` — `Harvest.dates`; `tracker/ingest/crawl.py` — `run(dates=)`, `record_url(found=)`, `_asked_its_date`; `tracker/dates.py` — `undated_urls` |
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |

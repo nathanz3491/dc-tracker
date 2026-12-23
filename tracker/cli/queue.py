@@ -738,7 +738,7 @@ def queue_unreadable(
 
     A closed publisher refuses every client this project is willing to be. A refusing
     one has refused the last `discover.REFUSING_AFTER` pages asked of it, on at least
-    `discover.REFUSING_DAYS` days, after every rung of the fetch ladder, with none read
+    `discover.REFUSING_DAYS` days, once the fetch ladder had its turn, with none read
     since; they are listed with that record. `ingest queue` and `sync`
     discard such pages before reading the queue anyway; this does it on demand and
     shows what goes. Discarded is `skipped` with a reason that marks it, not deleted:

@@ -49,14 +49,19 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Final
+from functools import partial
+from typing import Any, Final, TypeVar
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tracker.config import get_settings
 from tracker.models import CompanyWatch, NewsWatch, Project, Watch, utcnow
+from tracker.parallel import map_ordered
 
 log = logging.getLogger(__name__)
 
@@ -214,7 +219,6 @@ _NOT_A_PLACE: Final = frozenset({"various", "multiple", "tbd", "unknown", "n/a",
 _DC_SUFFIX = re.compile(r"\s+(data\s*cent(er|re)s?|datacent(er|re)s?)$", re.I)
 _ADMIN = re.compile(r"\b(count(?:y|ies)|parish(?:es)?|boroughs?)\b", re.I)
 _CODENAME = re.compile(r"\bproject\s+[a-z0-9][\w-]*", re.I)
-_COARSE = re.compile(r"\b(week|month|year)s?\s+ago\b", re.I)
 _WORDS = re.compile(r"[^A-Za-z0-9\u00c0-\u024f]+")
 #: A builder's site code: "IAD3", "MP2", "AZ15", "VA-2" (split to "VA 2").
 _SITE_CODE = re.compile(r"[A-Za-z]{1,4} ?\d{1,3}[A-Za-z]?")
@@ -894,14 +898,6 @@ def due(
 # --- Judging results ----------------------------------------------------------------
 
 
-def _naive_utc(when: dt.datetime | None) -> dt.datetime | None:
-    if when is None:
-        return None
-    if when.tzinfo is not None:
-        when = when.astimezone(dt.UTC).replace(tzinfo=None)
-    return when
-
-
 def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
     """(result, its headline and snippet, the date to store) for each result worth
     judging: a page on a usable host, in English, dated inside the window.
@@ -925,7 +921,7 @@ def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
     next search starts where this one ended; one queued and set aside comes back when
     its publisher is read again."""
     from tracker.ingest import screen
-    from tracker.ingest.discover import _news_date
+    from tracker.ingest.discover import _news_date, result_date
     from tracker.ingest.search import is_useful_host
     from tracker.normalize import looks_english
 
@@ -936,15 +932,10 @@ def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
         if not looks_english(text):
             continue
         raw = getattr(hit, "date", "") or ""
-        when = _naive_utc(_news_date(raw, now))
+        when = _news_date(raw, now)
         if when is not None and when < query.since - SLACK:
             continue
-        if when is not None and when > now + dt.timedelta(days=1):
-            when = None  # a date in the future is a misread, not news from tomorrow
-        # "3 weeks ago" is good enough to judge the window and not to store: the
-        # model resolves "next month" against the stored date. The page's own date
-        # fills it when the article is read.
-        yield hit, text, (None if _COARSE.search(raw) else when)
+        yield hit, text, result_date(raw, now)
 
 
 def judge(
@@ -995,6 +986,167 @@ def judge(
                 )
             )
     return kept
+
+
+# --- Sending the searches ------------------------------------------------------------
+#
+# A search is two or three seconds of waiting on Google, and no look depends on another's:
+# sent one after another, the 656 of 2026-12-22 took 27.7 minutes. So they go out
+# `Settings.search_concurrency` at a time. Only the waiting is shared out. What comes back
+# is judged, queued and committed on the thread that holds the database, one look after
+# another in the plan's order, so the queue, each look's clock and the report read as they
+# did when every search waited for the one before.
+
+T = TypeVar("T")
+
+#: One search, ready to be sent from any thread.
+Ask = Callable[[], list[Any]]
+
+#: Searches that fail one after another before a run stops, for each that may be out at
+#: once: an outage, not bad luck. The six out together fail together when the line drops
+#: for a moment, which one at a time cost one search and not the rest of the night's.
+GIVE_UP_AFTER: Final = 5
+
+
+def _asking(provider: Any, query: Query) -> Ask:
+    ask = provider.recent if query.endpoint == "web" else provider.news
+    return partial(ask, query.text, window=query.window)
+
+
+@dataclass
+class Answers:
+    """What one look's searches brought back, from the thread that sent them."""
+
+    #: The results of each search in the order sent; None for one that failed.
+    found: list[list[Any] | None] = field(default_factory=list)
+    errors: list[Exception] = field(default_factory=list)
+    #: Every search the look needed went through, so its clock may move.
+    complete: bool = False
+    #: The run could send no more before this look had what it needed.
+    cut_short: bool = False
+
+    @property
+    def hits(self) -> list[Any]:
+        return [hit for found in self.found for hit in found or ()]
+
+    @property
+    def sent(self) -> int:
+        return sum(1 for found in self.found if found is not None)
+
+
+class Searches:
+    """One run's searches: sent side by side, counted together, stopped together.
+
+    `report` is the run's, whose `queries`, `failures` and `stopped` are kept here, and
+    `max_queries` its allowance, which is never passed: a search is counted before it is
+    sent, and given back only when it fails.
+    """
+
+    def __init__(self, report: Any, max_queries: int | None) -> None:
+        self.report = report
+        self.max_queries = max_queries
+        self.at_once = get_settings().search_concurrency
+        #: Why no more is sent: the allowance, the night's cap, the credit, an outage.
+        self.stopped: str | None = None
+        self._lock = threading.Lock()
+        self._out = 0
+        self._failing = 0
+
+    def each(
+        self,
+        plan: Iterable[T],
+        asks: Callable[[T], list[Ask]],
+        *,
+        name: str,
+        what: Callable[[T], str],
+        paged: bool = False,
+    ) -> Iterator[tuple[T, Answers]]:
+        """(look, what its searches brought back) for each look of `plan`, in its order.
+
+        A look's searches (`asks`) go out in turn, on one worker: all of them, or with
+        `paged` the next only while the last came back full. Nothing else runs there, so
+        the caller has its session to itself between looks. Once the run has to stop no
+        search is started, the looks already out are still handed over, and one that never
+        got a search away is left out, to be first in line the next night.
+        """
+        looks = [(look, asks(look)) for look in plan]
+        for (look, _), got in map_ordered(
+            looks,
+            lambda item: self._send(item[1], paged=paged),
+            limit=self.at_once,
+            label=name,
+        ):
+            self.report.queries += got.sent
+            self.report.failures += len(got.errors)
+            for error in got.errors:
+                log.warning("%s: a search failed for %s: %s", name, what(look), error)
+            if got.sent or not got.cut_short:
+                yield look, got
+        self.report.stopped = self.stopped
+
+    def _send(self, asks: list[Ask], *, paged: bool) -> Answers:
+        """One look's searches, on whichever thread this is. No database here."""
+        from tracker.ingest.search import QuotaExhausted, SearchError
+
+        got = Answers()
+        # Taken together, so that no look is begun that the allowance cannot finish. How
+        # many pages a company fills is not known beforehand: those are taken one by one.
+        if not paged and not self._take(len(asks)):
+            got.cut_short = True
+            return got
+        for ask in asks:
+            if paged and not self._take(1):
+                got.cut_short = True
+                return got
+            try:
+                found = ask()
+            except QuotaExhausted as exc:
+                self._stop(str(exc))
+                got.cut_short = True
+                return got
+            except SearchError as exc:
+                got.found.append(None)
+                got.errors.append(exc)
+                got.cut_short = self._failed(exc)
+                if paged or got.cut_short:
+                    return got
+                continue
+            self._answered()
+            got.found.append(found)
+            if paged and len(found) < PAGE:
+                break
+        got.complete = not got.errors
+        return got
+
+    def _take(self, n: int) -> bool:
+        """Count `n` searches about to be sent, or stop the run when they are too many."""
+        with self._lock:
+            if self.stopped is not None:
+                return False
+            if self.max_queries is not None and self._out + n > self.max_queries:
+                self.stopped = f"the run's search allowance is spent ({self._out} sent)"
+                return False
+            self._out += n
+            return True
+
+    def _answered(self) -> None:
+        with self._lock:
+            self._failing = 0
+
+    def _failed(self, exc: Exception) -> bool:
+        """Note a failed search. Whether it was the last the run puts up with."""
+        with self._lock:
+            self._out -= 1
+            self._failing += 1
+            if self._failing < GIVE_UP_AFTER * self.at_once:
+                return False
+            why = f"{self._failing} searches failed in a row; the last: {exc}"
+            self.stopped = self.stopped or why
+            return True
+
+    def _stop(self, reason: str) -> None:
+        with self._lock:
+            self.stopped = self.stopped or reason
 
 
 # --- Companies -------------------------------------------------------------------------
@@ -1169,7 +1321,7 @@ def run_companies(
 ) -> CompanyReport:
     """Search every company that is due, as a company. Commits after each."""
     from tracker.ingest.discover import DiscoverReport, load_config, queue_candidates
-    from tracker.ingest.search import QuotaExhausted, SearchError, SerperProvider
+    from tracker.ingest.search import SearchError, SerperProvider
 
     now = now or utcnow()
     report = CompanyReport()
@@ -1186,32 +1338,18 @@ def run_companies(
             return report
     _, spec = load_config(feeds_path)
     queue_report = DiscoverReport()
-    failures_running = 0
-    for key, label, look in plan:
-        query = company_query(label, look, now=now)
-        if query is None:
+    planned = [(*item, company_query(item[1], item[2], now=now)) for item in plan]
+    for (key, label, look, query), got in Searches(report, max_queries).each(
+        [item for item in planned if item[3] is not None],
+        lambda item: [_asking(provider, item[3])],
+        name="company watch",
+        what=lambda item: item[0],
+    ):
+        if not got.sent:
             continue
-        if max_queries is not None and report.queries + 1 > max_queries:
-            report.stopped = f"the run's search allowance is spent ({report.queries} sent)"
-            break
         result = CompanyLook(key, label, baseline=query.baseline)
-        try:
-            hits = provider.news(query.text, window=query.window)
-        except QuotaExhausted as exc:
-            report.stopped = str(exc)
-            break
-        except SearchError as exc:
-            report.failures += 1
-            failures_running += 1
-            log.warning("company watch search failed for %s: %s", key, exc)
-            if failures_running >= 5:
-                report.stopped = f"five searches failed in a row; the last: {exc}"
-                break
-            continue
-        failures_running = 0
-        report.queries += 1
-        result.queries, result.results = 1, len(hits)
-        candidates = judge_company(hits, query, key, spec=spec, now=now)
+        result.queries, result.results = got.sent, len(got.hits)
+        candidates = judge_company(got.hits, query, key, spec=spec, now=now)
         result.kept = len(candidates)
         result.queued = len(
             queue_candidates(session, candidates, run_id=run_id, report=queue_report)
@@ -1421,7 +1559,7 @@ def run_conditions(
     first in line the next night.
     """
     from tracker.ingest.discover import DiscoverReport, load_config, queue_candidates
-    from tracker.ingest.search import QuotaExhausted, SearchError, SerperProvider
+    from tracker.ingest.search import SearchError, SerperProvider
 
     now = now or utcnow()
     report = ConditionReport()
@@ -1439,30 +1577,17 @@ def run_conditions(
             return report
     _, spec = load_config(feeds_path)
     queue_report = DiscoverReport()
-    failures_running = 0
-    for condition in plan:
-        if max_queries is not None and report.queries + 1 > max_queries:
-            report.stopped = f"the run's search allowance is spent ({report.queries} sent)"
-            break
-        query = condition_query(condition, now=now)
-        result = ConditionLook(condition.id, f"#{condition.id} {condition.title}")
-        try:
-            hits = provider.news(query.text, window=query.window)
-        except QuotaExhausted as exc:
-            report.stopped = str(exc)
-            break
-        except SearchError as exc:
-            report.failures += 1
-            failures_running += 1
-            log.warning("rule search failed for #%s: %s", condition.id, exc)
-            if failures_running >= 5:
-                report.stopped = f"five searches failed in a row; the last: {exc}"
-                break
+    for (condition, query), got in Searches(report, max_queries).each(
+        [(condition, condition_query(condition, now=now)) for condition in plan],
+        lambda item: [_asking(provider, item[1])],
+        name="rule watch",
+        what=lambda item: f"#{item[0].id}",
+    ):
+        if not got.sent:
             continue
-        failures_running = 0
-        report.queries += 1
-        result.queries, result.results = 1, len(hits)
-        candidates = judge_condition(hits, query, condition, spec=spec, now=now)
+        result = ConditionLook(condition.id, f"#{condition.id} {condition.title}")
+        result.queries, result.results = got.sent, len(got.hits)
+        candidates = judge_condition(got.hits, query, condition, spec=spec, now=now)
         result.kept = len(candidates)
         result.queued = len(
             queue_candidates(session, candidates, run_id=run_id, report=queue_report)
@@ -1498,6 +1623,9 @@ def run(
     by one, then first
     looks. `golive`, `followups` and `baselines` cap how many campuses of each kind (None: all of them); `max_queries` caps the searches. Commits after
     every campus, so a run cut short keeps what it did and the next run carries on.
+
+    The searches of each kind go out several at a time (:class:`Searches`), and what they
+    bring back is judged and written here, in the order above.
     """
     from tracker import delays as delays_mod
     from tracker.ingest.discover import (
@@ -1507,7 +1635,7 @@ def run(
         project_identities,
         queue_candidates,
     )
-    from tracker.ingest.search import QuotaExhausted, SearchError, SerperProvider
+    from tracker.ingest.search import SearchError, SerperProvider
 
     now = now or utcnow()
     report = WatchReport()
@@ -1535,36 +1663,22 @@ def run(
     implied = newsroom_companies(feeds_path)
     identities = {i.project_id: i for i in project_identities(session)}
     queue_report = DiscoverReport()
-    failures_running = 0
+    searches = Searches(report, max_queries)
 
-    for pid, late in checks:
-        project = session.get(Project, pid)
-        if project is None:
-            continue
-        query = golive_query(project, late, now=now)
+    overdue = [(session.get(Project, pid), late) for pid, late in checks]
+    for (project, query), got in searches.each(
+        [(p, golive_query(p, late, now=now)) for p, late in overdue if p is not None],
+        lambda item: [_asking(provider, item[1])] if item[1] is not None else [],
+        name="go-live search",
+        what=lambda item: f"#{item[0].id}",
+    ):
         if query is not None:
-            if max_queries is not None and report.queries + 1 > max_queries:
-                report.stopped = f"the run's search allowance is spent ({report.queries} sent)"
-                return report
-            try:
-                hits = provider.recent(query.text, window=query.window)
-            except QuotaExhausted as exc:
-                report.stopped = str(exc)
-                return report
-            except SearchError as exc:
-                report.failures += 1
-                failures_running += 1
-                log.warning("go-live search failed for #%s: %s", project.id, exc)
-                if failures_running >= 5:
-                    report.stopped = f"five searches failed in a row; the last: {exc}"
-                    return report
+            if not got.sent:
                 continue
-            failures_running = 0
-            report.queries += 1
             identity = identities.get(project.id)
             candidates = (
                 judge(
-                    hits,
+                    got.hits,
                     query,
                     project,
                     spec=spec,
@@ -1586,140 +1700,101 @@ def run(
         project.golive_checked_at = now
         report.golive_checked += 1
         session.commit()
+    if report.stopped:
+        return report
 
     # The follow-ups of a company's campuses, one search for several of them.
-    for key, members in groups:
-        for gq in group_queries(key, members, now=now):
-            chunk = [(p, look) for p, look in members if p.id in gq.members]
-            hits: list[Any] = []
-            sent = 0
-            stop = None
-            complete = False
-            for page in range(1, GROUP_PAGES + 1):
-                if max_queries is not None and report.queries + 1 > max_queries:
-                    stop = f"the run's search allowance is spent ({report.queries} sent)"
-                    break
-                try:
-                    got = provider.news(gq.text, window=gq.window, page=page)
-                except QuotaExhausted as exc:
-                    stop = str(exc)
-                    break
-                except SearchError as exc:
-                    report.failures += 1
-                    failures_running += 1
-                    log.warning("watch search failed for %s: %s", key, exc)
-                    if failures_running >= 5:
-                        stop = f"five searches failed in a row; the last: {exc}"
-                    break
-                failures_running = 0
-                report.queries += 1
-                sent += 1
-                hits += got
-                if len(got) < PAGE:
-                    complete = True
-                    break
-            else:
-                # Fifty results in a window of a day or three: the oldest are lost,
-                # and the next look starts after them. Said, so it can be measured.
-                complete = True
-                log.info("company search for %s filled %d pages", key, GROUP_PAGES)
-            report.group_results += len(hits)
-            if not sent:
-                if stop:
-                    report.stopped = stop
-                    return report
-                continue
-            judged = judge_group(
-                hits,
-                gq,
-                [p for p, _ in chunk],
-                spec=spec,
-                identities=identities,
-                implied=implied,
-                now=now,
-            )
-            for owner, candidate in judged:
-                if owner is None:
-                    report.unplaced += 1
-                    report.unplaced_queued += len(
-                        queue_candidates(session, [candidate], run_id=run_id, report=queue_report)
-                    )
-            for project, look in chunk:
-                mine = [c for owner, c in judged if owner == project.id]
-                queued = queue_candidates(session, mine, run_id=run_id, report=queue_report)
-                result = CampusLook(
-                    project.id,
-                    f"{project.company or '?'} — {project.name}",
-                    baseline=False,
-                    queries=sent,
-                    results=len(mine),
-                    kept=len(mine),
-                    queued=len(queued),
-                    together=len(chunk),
+    shared = [
+        (company, query, [(p, look) for p, look in members if p.id in query.members])
+        for company, members in groups
+        for query in group_queries(company, members, now=now)
+    ]
+    for (key, gq, chunk), got in searches.each(
+        shared,
+        lambda item: [
+            partial(provider.news, item[1].text, window=item[1].window, page=page)
+            for page in range(1, GROUP_PAGES + 1)
+        ],
+        name="watch search",
+        what=lambda item: item[0],
+        paged=True,
+    ):
+        if not got.sent:
+            continue
+        report.group_results += len(got.hits)
+        if got.sent == GROUP_PAGES and len(got.found[-1]) >= PAGE:
+            # Fifty results in a window of a day or three: the oldest are lost, and the
+            # next look starts after them. Said, so it can be measured.
+            log.info("company search for %s filled %d pages", key, GROUP_PAGES)
+        judged = judge_group(
+            got.hits,
+            gq,
+            [p for p, _ in chunk],
+            spec=spec,
+            identities=identities,
+            implied=implied,
+            now=now,
+        )
+        for owner, candidate in judged:
+            if owner is None:
+                report.unplaced += 1
+                report.unplaced_queued += len(
+                    queue_candidates(session, [candidate], run_id=run_id, report=queue_report)
                 )
-                if complete:
-                    look.checked_at = now
-                look.queries = (look.queries or 0) + sent
-                look.results = (look.results or 0) + len(mine)
-                look.queued = (look.queued or 0) + len(queued)
-                if queued:
-                    look.last_queued_at = now
-                report.looks.append(result)
-            session.commit()
-            if stop:
-                report.stopped = stop
-                return report
+        for project, look in chunk:
+            mine = [c for owner, c in judged if owner == project.id]
+            queued = queue_candidates(session, mine, run_id=run_id, report=queue_report)
+            result = CampusLook(
+                project.id,
+                f"{project.company or '?'} — {project.name}",
+                baseline=False,
+                queries=got.sent,
+                results=len(mine),
+                kept=len(mine),
+                queued=len(queued),
+                together=len(chunk),
+            )
+            if got.complete:
+                look.checked_at = now
+            look.queries = (look.queries or 0) + got.sent
+            look.results = (look.results or 0) + len(mine)
+            look.queued = (look.queued or 0) + len(queued)
+            if queued:
+                look.last_queued_at = now
+            report.looks.append(result)
+        session.commit()
+    if report.stopped:
+        return report
 
-    for project, look in plan:
-        queries = plan_queries(project, look, now=now)
-        if max_queries is not None and report.queries + len(queries) > max_queries:
-            report.stopped = f"the run's search allowance is spent ({report.queries} sent)"
-            break
+    for (project, look, queries), got in searches.each(
+        [(project, look, plan_queries(project, look, now=now)) for project, look in plan],
+        lambda item: [_asking(provider, query) for query in item[2]],
+        name="watch search",
+        what=lambda item: f"#{item[0].id}",
+    ):
         result = CampusLook(
             project.id,
             f"{project.company or '?'} — {project.name}",
             baseline=bool(queries and queries[0].baseline),
+            queries=got.sent,
+            results=len(got.hits),
         )
         candidates = []
-        stop: str | None = None
-        for query in queries:
-            try:
-                if query.endpoint == "news":
-                    hits = provider.news(query.text, window=query.window)
-                else:
-                    hits = provider.recent(query.text, window=query.window)
-            except QuotaExhausted as exc:
-                stop = str(exc)
-                break
-            except SearchError as exc:
-                report.failures += 1
-                failures_running += 1
-                log.warning("watch search failed for #%s: %s", project.id, exc)
-                if failures_running >= 5:
-                    stop = f"five searches failed in a row; the last: {exc}"
-                    break
-                continue
-            failures_running = 0
-            report.queries += 1
-            result.queries += 1
-            result.results += len(hits)
-            identity = identities.get(project.id)
-            if identity is None:
-                continue
-            candidates.extend(
-                judge(
-                    hits,
-                    query,
-                    project,
-                    spec=spec,
-                    identity=identity,
-                    implied=implied,
-                    now=now,
+        identity = identities.get(project.id)
+        if identity is not None:
+            # One search per query, in order; fewer when the run had to stop.
+            for query, hits in zip(queries, got.found, strict=False):
+                candidates.extend(
+                    judge(
+                        hits or [],
+                        query,
+                        project,
+                        spec=spec,
+                        identity=identity,
+                        implied=implied,
+                        now=now,
+                    )
                 )
-            )
-        if stop and not result.queries:
-            report.stopped = stop
-            break
         result.kept = len(candidates)
         queued = queue_candidates(session, candidates, run_id=run_id, report=queue_report)
         result.queued = len(queued)
@@ -1728,10 +1803,9 @@ def run(
             session.add(look)
         # The clock moves only when every search of this look went through: the next
         # look reaches back to here, and a failed one must not close its window.
-        complete = result.queries == len(queries)
-        if result.baseline and complete:
+        if result.baseline and got.complete:
             look.baseline_at = now
-        if complete:
+        if got.complete:
             look.checked_at = now
         look.queries = (look.queries or 0) + result.queries
         look.results = (look.results or 0) + result.results
@@ -1740,10 +1814,6 @@ def run(
             look.last_queued_at = now
         session.commit()
         report.looks.append(result)
-        if stop:
-            report.stopped = stop
-            break
-
     return report
 
 

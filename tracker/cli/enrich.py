@@ -427,7 +427,7 @@ def enrich(
         except MissingDependency as exc:
             _fail(str(exc))
             return
-    # Cheapest rung first; curl_cffi needs no flag. See fetch.escalation_ladder.
+    # Cheapest rung first. See fetch.escalation_ladder.
     escalate = escalation_ladder(get_settings(), browser=browser)
 
     engine, _ = init_db(_db_path())
@@ -1279,7 +1279,7 @@ def _point_ladder() -> list:
     """The fetch ladder `point` reads with: the one every other reading command climbs.
 
     It read with the plain client alone, so a page answering 403 was recorded as failed
-    without the browser-like client, the browser or DeepSeek's fetch having tried it.
+    without DeepSeek's fetch having tried it.
     A refusal recorded counts against its publisher now
     (`discover.refusing_publishers`), so it has to be the ladder's last word.
     """

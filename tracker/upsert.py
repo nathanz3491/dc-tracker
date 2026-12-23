@@ -2225,8 +2225,8 @@ def upsert_record(
             `backfill dates`, and in between every rule that weighs evidence by its date
             would treat the citation as published the day it was read. It applies the
             way the queue's date does: fills a citation with none, and moves one only
-            earlier — see the date step below. `crawl.run` passes SEC's filing date for
-            a filing's pages, which state none themselves.
+            earlier — see the date step below. `crawl.run` passes the date of each page
+            the queue does not date: its own, SEC's for a filing, else a search's.
 
         reading: the citations this *reading* of an article has already written, as
             `(project id, url)`, shared by a caller upserting several records from

@@ -3673,6 +3673,56 @@ def test_a_news_watch_estimate_gives_way_to_the_date_sec_gives(session):
     assert session.scalar(select(Source.published_at)) == FILED
 
 
+@pytest.mark.parametrize(
+    ("label", "kept"),
+    [("enrich:search", dt.datetime(2026, 7, 13)), ("feeds", None)],
+    ids=["found by a search", "known already"],
+)
+def test_a_searchs_day_is_kept_only_where_the_pages_own_can_replace_it(session, label, kept):
+    """The label is all that tells Google's date from the page's, so a page the queue knew
+    from elsewhere keeps its empty date for the page to fill."""
+    from tracker.ingest.crawl import ExtractionOutcome, record_url
+
+    found = dt.datetime(2026, 7, 13)
+    session.add(IngestUrl(url=URL, run_id="q", status="discovered", feed=label))
+    session.flush()
+
+    def dated() -> dt.datetime | None:
+        return session.scalar(select(IngestUrl.published_at).where(IngestUrl.url == URL))
+
+    record_url(session, "a", ExtractionOutcome(URL, "ok"), found=found)
+    assert dated() == kept
+    own = dt.datetime(2026, 7, 20)
+    record_url(session, "b", ExtractionOutcome(URL, "ok", published_at=own), found=found)
+    assert dated() == own, "the page's own date, though it is the later one"
+    record_url(session, "c", ExtractionOutcome(URL, "ok"), found=found)
+    assert dated() == own
+
+
+@pytest.mark.parametrize(
+    ("status", "via"),
+    [("fetch_error", "httpx"), ("ok", "cache"), ("ok", "deepseek-fetch")],
+    ids=["a failed read", "from the cache", "from DeepSeek's fetch"],
+)
+def test_a_searchs_day_waits_until_the_page_has_been_asked_for_its_own(session, status, via):
+    """None of these says when the page was published, and the nightly date step asks only
+    about an undated row: a day from Google here would have kept it from ever asking."""
+    from tracker.ingest.crawl import ExtractionOutcome, record_url
+    from tracker.models import DateProbe
+
+    found = dt.datetime(2026, 7, 13)
+    session.add(IngestUrl(url=URL, run_id="q", status="discovered", feed="enrich:search"))
+    session.flush()
+    read = ExtractionOutcome(URL, status, via=via)
+    dated = select(IngestUrl.published_at).where(IngestUrl.url == URL)
+
+    record_url(session, "a", read, found=found)
+    assert session.scalar(dated) is None
+    session.add(DateProbe(url=URL, asked_at=NOW, outcome="none"))
+    record_url(session, "b", read, found=found)
+    assert session.scalar(dated) == found, "the page was asked, and states none"
+
+
 def test_a_date_the_queue_already_holds_is_not_overwritten_by_sec(session):
     """`record_url` fills and never overwrites, for a filing as for any page."""
     session.add(
@@ -3796,6 +3846,52 @@ async def test_a_rung_that_is_never_needed_is_never_entered():
     await fetch_all(["https://blocked.test/a"], fetcher=_Blocked(), escalate=[first, second])
     assert first.entered == 1
     assert second.entered == 0 and second.exited == 0
+
+
+class _OurClient(_CurlCffiOk):
+    """A stronger client of our own, as the browser-like one and the browser are."""
+
+    reads_refused = False
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_passes_over_our_other_clients_to_the_last_rung():
+    """Of 6,032 pages answered 403 in seven weeks, our two stronger clients read 39 and
+    DeepSeek's fetch 1,872."""
+    from tracker.ingest.fetch import fetch_all
+
+    ours, paid = [_OurClient(), _OurClient()], _CurlCffiOk()
+    (result,) = await fetch_all([URL], fetcher=_Blocked(), escalate=[*ours, paid])
+    assert [rung.fetched for rung in ours] == [[], []] and paid.fetched == [URL]
+    assert result.ok and result.attempts == 2, "one request of ours, and the last rung's"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_with_no_reader_left_stays_refused():
+    from tracker.ingest.fetch import fetch_all
+
+    ours = _OurClient()
+    (result,) = await fetch_all([URL], fetcher=_Blocked(), escalate=[ours])
+    assert ours.fetched == []
+    assert (result.status, result.attempts) == (403, 1), "the site is asked once"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        FetchResult(URL, False, status=503, error="HTTP 503", fetched_at=NOW),
+        FetchResult(URL, True, status=200, markdown="a shell", fetched_at=NOW),
+    ],
+    ids=["unavailable", "a shell"],
+)
+@pytest.mark.asyncio
+async def test_every_other_page_still_climbs_through_our_clients_first(answer):
+    from tracker.ingest.fetch import fetch_all
+
+    ours, paid = _OurClient(), _CurlCffiOk()
+    (result,) = await fetch_all([URL], fetcher=_Answers(answer), escalate=[ours, paid])
+    assert ours.fetched == [URL] and paid.fetched == [], "the first that reads it ends the climb"
+    assert result.ok
 
 
 def test_the_ladder_puts_the_cheap_rung_below_the_browser():

@@ -35,12 +35,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypeVar
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import Select, and_, false, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings, seed_path
 from tracker.ingest import links
 from tracker.ingest.fetch import (
+    _PLAUSIBLE_FROM,
     MIN_USEFUL_CHARS,
     Fetcher,
     FetchResult,
@@ -1473,14 +1474,18 @@ def _company_words(company: str | None) -> frozenset[str]:
     return frozenset(w for w in words if w)
 
 
-def project_identities(session: Session) -> list[ProjectIdentity]:
+def project_identities(session: Session, *, project_id: int | None = None) -> list[ProjectIdentity]:
+    """What a page has to mention to be about each project held, or about `project_id`."""
     from sqlalchemy import select
 
     from tracker.dedup import city_key, company_key, county_key
     from tracker.models import Project
 
+    stmt = select(Project)
+    if project_id is not None:
+        stmt = stmt.where(Project.id == project_id)
     out: list[ProjectIdentity] = []
-    for row in session.scalars(select(Project)):
+    for row in session.scalars(stmt):
         out.append(
             ProjectIdentity(
                 project_id=row.id,
@@ -1537,6 +1542,19 @@ def newsroom_companies(path: Path | None = None) -> dict[str, str]:
     return out
 
 
+@lru_cache(maxsize=65_536)
+def _page_words(url: str, title: str | None) -> tuple[str, str]:
+    """(a page's headline and address as words, its host), for :func:`matches_known_project`.
+
+    Remembered, because a pass of research puts the same pages to every one of its rows:
+    on 2026-12-23 some 6,000 queued, 11,500 failed and 5,700 archived ones, and turning
+    an address into words was most of what each row paid for it.
+    """
+    parts = urlsplit(url)
+    host = parts.netloc.lower().removeprefix("www.")
+    return normalize_haystack(f"{title or ''} {parts.path}"), host
+
+
 def matches_known_project(
     url: str,
     title: str | None,
@@ -1557,8 +1575,7 @@ def matches_known_project(
     "New Hillsboro campus announced" names the city and not the company. The
     locality-or-name-token requirement still stands, so precision is unchanged.
     """
-    haystack = normalize_haystack(f"{title or ''} {urlsplit(url).path}")
-    host = urlsplit(url).netloc.lower().removeprefix("www.")
+    haystack, host = _page_words(url, title)
     implied = (implied_companies or {}).get(host)
 
     for identity in identities:
@@ -1740,7 +1757,7 @@ def discard_unreadable(
 # pages is read, by any rung.
 #
 # Nothing has to notice that by hand. Once a week each refusing publisher has one page
-# put through the night's crawl, first, through every rung (:func:`probe_refusing`).
+# put through the night's crawl, first, and so the ladder (:func:`probe_refusing`).
 # One that relents, or that a rung can read again -- DeepSeek's fetch once its account
 # has a balance -- is read, which clears it, and :func:`requeue_reopened` puts its
 # pages back the next night.
@@ -1851,8 +1868,18 @@ class Refusing:
         return now.date() - self.last_tried.date() >= PROBE_EVERY
 
 
+#: Publishers :func:`refusing_publishers` looks up by address. Each is four ranges of one
+#: condition, and SQLite takes none more than a thousand deep; a round of the night's
+#: research reads 25 pages, one a person asks for has no top (`--max-articles`).
+_BY_ADDRESS: Final = 100
+
+
 def refusing_publishers(
-    session: Session, *, path: Path | None = None, reopened: frozenset[str] = frozenset()
+    session: Session,
+    *,
+    path: Path | None = None,
+    reopened: frozenset[str] = frozenset(),
+    hosts: Collection[str] | None = None,
 ) -> dict[str, Refusing]:
     """Every host whose last `REFUSING_AFTER` pages tried were refused, on at least
     `REFUSING_DAYS` days, with none of its pages read since. Keyed by host.
@@ -1868,13 +1895,16 @@ def refusing_publishers(
     redirect link says nothing here either way: what it answered is Google's word on the
     link or some other site's on the page behind it, and google.com's own pages are not to
     be held back for it.
+
+    `hosts` asks about those publishers alone, for a run that has just read a few pages
+    (:func:`relearn`): over the whole table this takes a second. Up to :data:`_BY_ADDRESS`
+    of them it asks through the index on the address; for more it reads the table.
     """
     from tracker.confidence import registrable_domain
 
-    closed = closed_domains(path, reopened=reopened)
     streak: dict[str, list[dt.datetime]] = {}
     tried: dict[str, dt.datetime] = {}
-    rows = session.execute(
+    stmt = (
         select(
             IngestUrl.url,
             IngestUrl.status,
@@ -1886,10 +1916,24 @@ def refusing_publishers(
         .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache", IngestUrl.status.in_(_TRIED))
         .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
     )
-    for url, status, http_status, via, error, when in rows:
+    if hosts is not None and len(hosts) <= _BY_ADDRESS:
+        starts = [
+            f"{scheme}://{www}{host}"
+            for host in sorted(hosts)
+            for scheme in ("https", "http")
+            for www in ("", "www.")
+        ]
+        # Everything that begins with the host, "news.test.example" with "news.test": told
+        # apart below, by the same test that names a publisher everywhere else. Asked for
+        # by id, or SQLite takes the index on the status and reads the whole table.
+        begins = or_(false(), *(IngestUrl.url.between(s, f"{s}\U0010ffff") for s in starts))
+        stmt = stmt.where(IngestUrl.id.in_(select(IngestUrl.id).where(begins)))
+    for url, status, http_status, via, error, when in session.execute(stmt):
         if links.is_redirect(url):
             continue
         host = publisher_of(url)
+        if hosts is not None and host not in hosts:
+            continue
         tried[host] = when
         answer = _what_it_said(status, http_status, via, error)
         if answer == "read":
@@ -1901,10 +1945,24 @@ def refusing_publishers(
         days = len({when.date() for when in refusals})
         if len(refusals) < REFUSING_AFTER or days < REFUSING_DAYS:
             continue
-        if closed and registrable_domain(host) in closed:
-            continue
         out[host] = Refusing(host, len(refusals), days, tried[host])
-    return out
+    closed = closed_domains(path, reopened=reopened) if out else frozenset()
+    return {host: r for host, r in out.items() if registrable_domain(host) not in closed}
+
+
+def relearn(session: Session, refusing: dict[str, Refusing], asked: Iterable[str]) -> None:
+    """Bring `refusing` up to date, in place, for the publishers of the pages just `asked`.
+
+    For a run that reads as it goes and orders what it reads next by this list. Its own
+    reads are all that changes the list meanwhile, and they change it only for the
+    publishers they asked: one that has now refused its fourth page goes on it, and one
+    that has let a page be read comes off.
+    """
+    hosts = {publisher_of(url) for url in asked if not links.is_redirect(url)}
+    again = refusing_publishers(session, reopened=reopened_names(session), hosts=hosts)
+    for host in hosts:
+        refusing.pop(host, None)
+    refusing.update(again)
 
 
 # --- One copy of a story ---------------------------------------------------------
@@ -2642,6 +2700,17 @@ def failed(session: Session, limit: int | None = None) -> list[IngestUrl]:
     return list(session.scalars(stmt))
 
 
+def retry_line(*what: Any) -> Select:
+    """`what` of each failed page an automatic retry may still spend a try on, longest
+    untried first: the statement behind :func:`retryable`, for a caller that wants two
+    columns of 11,500 rows and not the rows."""
+    return (
+        select(*what)
+        .where(_worth_retrying())
+        .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
+    )
+
+
 def retryable(
     session: Session,
     limit: int | None = None,
@@ -2654,11 +2723,7 @@ def retryable(
     times running, and less Google's redirect links. Longest-untried first, like
     `failed`, except that the pages `unreadable` flags go last — see :func:`pending`.
     """
-    stmt = (
-        select(IngestUrl)
-        .where(_worth_retrying())
-        .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
-    )
+    stmt = retry_line(IngestUrl)
     if limit and unreadable is None:
         stmt = stmt.limit(limit)
     rows = readable_first(list(session.scalars(stmt)), unreadable, url=lambda row: row.url)
@@ -3052,7 +3117,7 @@ def probe_refusing(
     The check for a publisher learned from its reads (:func:`refusing_publishers`), as
     :func:`probe_closed` is for one marked closed, and on the same clock: due once none
     of its pages has been asked for in `PROBE_EVERY`. It reads a page and not a feed,
-    through the night's crawl and so through every rung of the ladder, because what is
+    through the night's crawl and so through the fetch ladder, because what is
     in question is whether the crawl can read the publisher's pages -- and a publisher
     learned this way usually has no feed here. A page read clears the publisher, and
     :func:`requeue_reopened` brings back the rest the next time the queue is read; a
@@ -3309,6 +3374,25 @@ def _news_date(raw: str, now: dt.datetime) -> dt.datetime | None:
         except ValueError:
             continue
     return parse_timestamp(text)
+
+
+#: A date counted in weeks or more: near enough to judge a window by, and not to keep.
+_COARSE = re.compile(r"\b(week|month|year)s?\s+ago\b", re.I)
+
+
+def result_date(raw: str, now: dt.datetime) -> dt.datetime | None:
+    """A search result's date where it is good enough to file its page under, or None.
+
+    Not "3 weeks ago": the reader resolves "next month" against the date a page is filed
+    under. Not one in the future, which is a misread and not news from tomorrow, nor one
+    too old to be real, by the line a page's own is held to (`fetch.published_date`). What
+    is kept is still Google's word, as often a story's last update as its first appearance,
+    so it only stands in until the page's own is known (`crawl.record_url`).
+    """
+    when = None if _COARSE.search(raw or "") else _news_date(raw, now)
+    if when is None or not _PLAUSIBLE_FROM <= when <= now + dt.timedelta(days=1):
+        return None
+    return when
 
 
 def news_headlines(

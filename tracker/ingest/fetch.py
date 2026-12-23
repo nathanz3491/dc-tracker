@@ -69,6 +69,16 @@ HARD_FAIL_STATUS = frozenset({401, 402, 404, 410, 451})
 #: asked for fewer.
 RATE_LIMITED_STATUS = frozenset({429})
 
+#: "Refused": straight to the last rung, past the browser-like client and the browser
+#: (`reads_refused`). They are more clients of ours at the same address, and a site that
+#: refuses the plain one now refuses them too. Of the 6,032 pages the nightly log shows
+#: answered 403 from November to 2026-12-23, the first is on record as having read 24 and
+#: the second 15, at seconds a page and two more requests to a site that had said no;
+#: DeepSeek's fetch read 1,872, all of them since its account had a balance on 12-05.
+#: The two keep the rest of their work: a 503, and a page that comes back as a shell, of
+#: which the browser read 198 in 506.
+REFUSED_STATUS = frozenset({403})
+
 
 class MissingDependency(RuntimeError):
     """An optional extra is needed. Message names the exact install command."""
@@ -570,9 +580,16 @@ class CurlCffiFetcher:
     above it still earns its place — the Blue Owl release returns 200 here and
     only 106 characters of text, being an ASP.NET shell that assembles itself in
     the browser.
+
+    **It is no longer asked about a 403**, which is what it was added for. It read 338
+    pages in August 2026 and 24 in November and December together: nearly every site
+    that refuses the plain client now refuses this one too (:data:`REFUSED_STATUS`).
     """
 
     VIA = "curl_cffi"
+
+    #: Whether a page answered 403 is worth asking it for. See :data:`REFUSED_STATUS`.
+    reads_refused = False
 
     #: Which browser to impersonate. "chrome" tracks curl_cffi's current stable
     #: Chrome profile rather than pinning a version that ages out of relevance.
@@ -864,6 +881,10 @@ class PlaywrightFetcher:
     """
 
     VIA = "playwright"
+
+    #: Not asked about a page answered 403 (:data:`REFUSED_STATUS`) unless a person asks
+    #: for the browser by name: `--browser` sets this (:func:`escalation_ladder`).
+    reads_refused = False
 
     #: Resource types never downloaded. The article is text; these are most of the
     #: bytes of a modern page and none of its words.
@@ -1322,6 +1343,9 @@ def should_escalate(result: FetchResult) -> bool:
     may escalate, so the check is "did this rung fall short", not "was this
     httpx": the Blue Owl press release returns 200 and 106 characters through
     `curl_cffi` and needs the browser above it.
+
+    Which rung comes next is `fetch_all`'s: a 403 passes over the ones that are only
+    another client of ours (:data:`REFUSED_STATUS`).
     """
     if result.via == DeepSeekFetcher.VIA:
         return False  # the top rung; nothing left to escalate to
@@ -1334,34 +1358,39 @@ def should_escalate(result: FetchResult) -> bool:
     return result.ok and result.looks_thin
 
 
-def escalation_ladder(settings: Settings | None = None, *, browser: bool = False) -> list[Fetcher]:
+def escalation_ladder(
+    settings: Settings | None = None, *, browser: bool = False, paid: bool = True
+) -> list[Fetcher]:
     """Escalation rungs available in this install, cheapest first.
 
     `curl_cffi` is included whenever it is installed, without a flag: it costs
-    one ordinary request and recovers a whole class of 403s that are a WAF's TLS
-    fingerprinting rather than anybody's policy.
+    one ordinary request.
 
     **The Playwright rung is included whenever it is installed too**, which the
     Crawl4AI rung never was. It runs only for a page both rungs below it fell
     short on, so its seconds are spent on a handful of pages a run, and it asks
     `robots.txt` before it opens one — so installing it is the decision, and no
     command has to remember a flag. `browser=True` (`--browser`) still asks for a
-    browser rung, and falls back to Crawl4AI where that is the one installed.
+    browser rung, for a page answered 403 as well, and falls back to Crawl4AI where
+    that is the one installed.
 
     **DeepSeek's Fetch tool is the last rung** when there is a DeepSeek key and
-    `TRACKER_DEEPSEEK_FETCH` is not off: after the browser, for a page our own clients
-    were refused or got only a shell of, and never for one `robots.txt` refuses. See
-    :class:`DeepSeekFetcher`.
+    `TRACKER_DEEPSEEK_FETCH` is not off: after the browser for a page that came back as
+    a shell, at once for one our plain client was refused (:data:`REFUSED_STATUS`), and
+    never for one `robots.txt` refuses. See :class:`DeepSeekFetcher`. `paid=False`
+    leaves it out, for a caller that wants something its text does not carry.
     """
     settings = settings or get_settings()
     rungs: list[Fetcher] = []
     if CurlCffiFetcher.available():
         rungs.append(CurlCffiFetcher(settings))
     if PlaywrightFetcher.available():
-        rungs.append(PlaywrightFetcher(settings))
+        rung = PlaywrightFetcher(settings)
+        rung.reads_refused = browser
+        rungs.append(rung)
     elif browser:
         rungs.append(Crawl4AIFetcher(settings))
-    if DeepSeekFetcher.available(settings):
+    if paid and DeepSeekFetcher.available(settings):
         rungs.append(DeepSeekFetcher(settings))
     return rungs
 
@@ -1382,10 +1411,10 @@ async def fetch_all(
     accepted so existing callers and test doubles are unaffected. Each rung is
     tried only because the one below it fell short, which is the same
     cost-proportionate ordering `enrich` uses for its harvesters:
-    `curl_cffi` costs one ordinary request and clears a WAF that fingerprints
-    TLS; Chromium costs seconds and renders JavaScript. The Blue Owl press
-    release needs both — 403 from httpx, 200-but-106-characters from curl_cffi,
-    real text only from the browser.
+    `curl_cffi` costs one ordinary request; Chromium costs seconds and renders
+    JavaScript. A page answered 403 is the exception: it passes over the rungs that
+    say they do not read those (:data:`REFUSED_STATUS`), and with none left it stays
+    refused.
 
     **This is also where each rung is started and stopped.** A browser fetcher is
     an async context manager — it has to launch Chromium and tear it down — and
@@ -1468,6 +1497,10 @@ async def fetch_all(
                 for index in range(len(ladder)):
                     if not should_escalate(result):
                         break
+                    if result.status in REFUSED_STATUS and not getattr(
+                        ladder[index], "reads_refused", True
+                    ):
+                        continue
                     stronger = await rung(index)
                     if stronger is None:
                         continue
@@ -1529,6 +1562,7 @@ __all__ = [
     "HARD_FAIL_STATUS",
     "MIN_USEFUL_CHARS",
     "RATE_LIMITED_STATUS",
+    "REFUSED_STATUS",
     "RETRYABLE_STATUS",
     "Crawl4AIFetcher",
     "CurlCffiFetcher",

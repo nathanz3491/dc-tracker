@@ -134,6 +134,64 @@ def test_the_nights_search_cap_counts_the_ledger_and_refuses_past_it(tmp_path, m
     assert spend.searches(spend.read(ledger)) == 3, "one before, two now, none refused"
 
 
+def test_the_search_cap_holds_with_several_searches_out_at_once(tmp_path, monkeypatch):
+    """The news watch sends six at a time from one provider. Counting has to be one step:
+    here the first look at the ledger is slow, and every thread arrives during it."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+
+    from tracker.ingest import search
+
+    ledger = tmp_path / "night.spend"
+    ledger.write_text(_line(model=spend.SEARCH_MODEL), encoding="utf-8")
+    settings = Settings(_env_file=None, serper_api_key="k", spend_ledger=ledger, search_cap=4)
+    read = spend.read
+
+    def slowly(path):
+        time.sleep(0.05)
+        return read(path)
+
+    monkeypatch.setattr(spend, "read", slowly)
+    sent: list[str] = []
+
+    def answer(endpoint, body):
+        sent.append(body["q"])
+        return httpx.Response(200, json={"news": []})
+
+    provider = search.SerperProvider(settings)
+    monkeypatch.setattr(provider, "_send", answer)
+
+    def one(n: int) -> bool:
+        try:
+            provider.news(f"q{n}")
+        except search.QuotaExhausted:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        went = list(pool.map(one, range(8)))
+    assert len(sent) == sum(went) == 3, "one was spent before, and the cap is four"
+    assert spend.searches(read(ledger)) == 4, "a line for every search that went out"
+
+
+def test_a_search_asked_again_is_one_search(tmp_path, monkeypatch):
+    """A rate limit waited out must not use the night's allowance up."""
+    import httpx
+
+    from tracker.ingest import search
+
+    ledger = tmp_path / "night.spend"
+    settings = Settings(_env_file=None, serper_api_key="k", spend_ledger=ledger, search_cap=1)
+    provider = search.SerperProvider(settings)
+    answers = iter([httpx.Response(429), httpx.Response(502), httpx.Response(200, json={})])
+    monkeypatch.setattr(provider, "_send", lambda endpoint, body: next(answers))
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    assert provider.news("q") == []
+    assert spend.searches(spend.read(ledger)) == 1
+
+
 def test_a_peak_call_costs_double():
     off = spend.parse(_line(when="2026-09-29T10:00:00Z", c=1_000_000))
     peak = spend.parse(_line(when="2026-09-29T02:00:00Z", c=1_000_000))

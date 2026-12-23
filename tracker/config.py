@@ -549,6 +549,15 @@ class Settings(BaseSettings):
     #: 177-418 a night before the watch existed.
     search_cap: int | None = Field(default=None, ge=0)
 
+    #: Searches the news watch keeps in flight at once (`tracker.ingest.watch`).
+    #:
+    #: A search is two or three seconds of waiting on Google and no look depends on
+    #: another's, so one at a time a night's 650 took 20 to 30 minutes. Six is a start,
+    #: not a measurement of Serper's rate limit: a search told to slow down waits and
+    #: asks again (`search.SerperProvider._post`), so too many at once makes a slower
+    #: night, never a stopped one.
+    search_concurrency: int = Field(default=6, ge=1, le=32)
+
     # --- Database ---------------------------------------------------------
     #: Relative paths resolve against the project root, not the CWD.
     db: Path = Path("data/tracker.db")

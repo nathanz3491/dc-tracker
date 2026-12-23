@@ -229,7 +229,7 @@ def conditions_read(
             keys = session.scalars(
                 select(Condition.match_key).where(Condition.id.in_(sorted(touched)))
             ).all()
-            folded = conditions.fold(session, extractor, keys=keys)
+            folded = conditions.fold(session, extractor, keys=keys, workers=_workers("judgement"))
         matched = None if dry_run else conditions.rebuild(session)
     results = run.results
     kept = sum(len(r.kept) for r in results)
@@ -319,7 +319,7 @@ def conditions_fold(
             rekeyed = conditions.rekey(session)
             changed = conditions.resettle(session)
             session.commit()
-        folded = conditions.fold(session, extractor, dry_run=dry_run)
+        folded = conditions.fold(session, extractor, workers=_workers("judgement"), dry_run=dry_run)
         if not dry_run:
             matched = conditions.rebuild(session)
     if json_mode():

@@ -63,6 +63,7 @@ from tracker.ingest.discover import (
     load_config,
     normalize_haystack,
     queue_candidates,
+    result_date,
 )
 from tracker.llm import Extractor, LLMError, parse_json_object
 from tracker.models import utcnow
@@ -240,6 +241,11 @@ class SearchError(RuntimeError):
     """Search is unconfigured or the provider refused the request."""
 
 
+class RateLimited(SearchError):
+    """The provider was still asking to slow down after the last wait, so this search was
+    never made. Only this one: the others still go out."""
+
+
 @dataclass(frozen=True)
 class SearchHit:
     """One result. `url` is stored in its `normalize.canonical_url` spelling.
@@ -257,7 +263,8 @@ class SearchHit:
     snippet: str = ""
     query: str = ""
     #: When the result says it was published, as the backend wrote it ("3 days
-    #: ago", "Oct 7, 2026"). Only the news search fills it.
+    #: ago", "Oct 7, 2026"). Only Serper fills it, and its plain web search as a
+    #: calendar day (`SerperProvider.search`).
     date: str = ""
     #: The outlet the backend names, for a news result.
     source: str = ""
@@ -550,18 +557,35 @@ class SerperProvider:
         #: Searches this provider has sent, added to what the ledger held when it
         #: first checked (`_spend_one`). None until then.
         self._sent: int | None = None
+        #: The news watch sends its searches from several threads at once.
+        self._counting = threading.Lock()
 
     def search(self, query: str, *, limit: int = 10) -> list[SearchHit]:
+        """Web results for `query`, each dated by the day Google gives it, where it gives one.
+
+        The date used to be dropped here, though many of the pages research finds state
+        none of their own: 1,759 of the 4,174 it found by search and read in December 2026
+        had none. As the day itself ("2026-10-07") and not as Google words it, because
+        `CachedProvider` hands these results out for a week and "3 days ago" would move
+        with them.
+        """
         response = self._post(
             self.ENDPOINT, {"q": query, "num": min(limit, 10), "gl": "us", "hl": "en"}
         )
         payload = _payload(response, "Serper")
+        now = utcnow()
+
+        def day(item: dict[str, Any]) -> str:
+            when = result_date(str(item.get("date") or ""), now)
+            return when.date().isoformat() if when else ""
+
         return [
             SearchHit(
                 url=item.get("link", ""),
                 title=item.get("title", ""),
                 snippet=item.get("snippet", ""),
                 query=query,
+                date=day(item),
             )
             for item in _items(payload.get("organic"))
             if item.get("link")
@@ -628,20 +652,22 @@ class SerperProvider:
 
         The cap counts the whole night, not this process: the first check reads how
         many searches the ledger already holds, so the watch and enrich share one
-        allowance however many commands the loop runs.
+        allowance however many commands the loop runs. Checked and counted as one step,
+        before the search is sent, so several sent at once cannot pass the cap either.
         """
         cap = self.settings.search_cap
         if cap is None or self.settings.spend_ledger is None:
             return
-        if self._sent is None:
-            from tracker import spend
+        with self._counting:
+            if self._sent is None:
+                from tracker import spend
 
-            self._sent = spend.searches(spend.read(self.settings.spend_ledger))
-        if self._sent >= cap:
-            raise QuotaExhausted(
-                f"the night's search cap is reached ({self._sent} of {cap}, TRACKER_SEARCH_CAP)"
-            )
-        self._sent += 1
+                self._sent = spend.searches(spend.read(self.settings.spend_ledger))
+            if self._sent >= cap:
+                raise QuotaExhausted(
+                    f"the night's search cap is reached ({self._sent} of {cap}, TRACKER_SEARCH_CAP)"
+                )
+            self._sent += 1
 
     #: How long a "no credit left" answer is believed by every command, in seconds.
     #: The night runs each step as a command of its own, and each would otherwise
@@ -669,36 +695,70 @@ class SerperProvider:
 
         Its own documentation and the answers recorded in the wild disagree on the
         status — 402, or 400 or 403 with "Not enough credits" in the body — so the
-        body decides for the two that also mean other things. A 403 used to be read
+        body decides for the ones that also mean other things. A 403 used to be read
         as a wrong key whatever it said, and every later search in the night was sent
         to be refused the same way.
+
+        A 429 is a rate limit unless it says that in so many words. It used to be read
+        as spent credit whatever it said, so one of them ended the night's searching;
+        and a rate limit may well name the plan's credits, so the word alone is not
+        enough there.
         """
         if response.status_code == 402:
             return True
-        return response.status_code in (400, 403) and "credit" in response.text.lower()
+        said = response.text.lower()
+        if response.status_code == 429:
+            return "not enough credit" in said
+        return response.status_code in (400, 403) and "credit" in said
 
-    def _post(self, endpoint: str, body: dict[str, Any]) -> httpx.Response:
-        from tracker.llm import record_search
+    #: Times one search is sent before it counts as failed, while Serper answers that it
+    #: is asked too fast (429) or is itself failing (5xx): three waits of 2, 4 and 8
+    #: seconds, or whatever its `Retry-After` says.
+    TRIES: int = 4
 
-        if self._credit_gone():
-            raise QuotaExhausted(SERPER_CREDIT_GONE + " (remembered from a search this hour)")
-        self._spend_one()
+    def _send(self, endpoint: str, body: dict[str, Any]) -> httpx.Response:
+        """One request to Serper, whatever it answers."""
         headers = {
             "X-API-KEY": self.settings.serper_api_key.get_secret_value(),
             "Content-Type": "application/json",
         }
         try:
             try:
-                response = _search_client().post(endpoint, headers=headers, json=body)
+                return _search_client().post(endpoint, headers=headers, json=body)
             except (httpx.RemoteProtocolError, httpx.ReadError):
                 # A kept connection the far end had already closed: the request never
                 # reached Serper, so it is sent once more on a fresh connection.
-                response = _search_client().post(endpoint, headers=headers, json=body)
+                return _search_client().post(endpoint, headers=headers, json=body)
         except httpx.RequestError as exc:
             raise SearchError(f"search request failed: {exc}") from exc
 
-        if response.status_code == 429:
-            raise QuotaExhausted("Serper credits are exhausted (HTTP 429).")
+    def _post(self, endpoint: str, body: dict[str, Any]) -> httpx.Response:
+        """Send one search, waiting out a rate limit or an outage. Raises `SearchError`,
+        or `QuotaExhausted` when nothing more may be sent tonight.
+
+        Only an answer that says the credit is spent is the second. A search counts
+        against the cap once, however often it takes to get an answer.
+        """
+        from tracker.llm import _backoff, _retry_after, record_search
+
+        if self._credit_gone():
+            raise QuotaExhausted(SERPER_CREDIT_GONE + " (remembered from a search this hour)")
+        self._spend_one()
+        for attempt in range(1, self.TRIES + 1):
+            response = self._send(endpoint, body)
+            passing = response.status_code == 429 or response.status_code >= 500
+            if not passing or self._out_of_credit(response) or attempt == self.TRIES:
+                break
+            wait = _backoff(attempt, settings=self.settings, after=_retry_after(response))
+            log.warning(
+                "Serper answered HTTP %d, asking again in %.1fs (attempt %d/%d)",
+                response.status_code,
+                wait,
+                attempt,
+                self.TRIES,
+            )
+            time.sleep(wait)
+
         if self._out_of_credit(response):
             try:
                 self._credit_mark().write_text(f"HTTP {response.status_code}", encoding="utf-8")
@@ -713,7 +773,8 @@ class SerperProvider:
                 f"TRACKER_SERPER_API_KEY is wrong.\n\nResponse: {response.text[:400]}"
             )
         if response.status_code >= 400:
-            raise SearchError(f"search returned HTTP {response.status_code}: {response.text[:400]}")
+            failure = RateLimited if response.status_code == 429 else SearchError
+            raise failure(f"search returned HTTP {response.status_code}: {response.text[:400]}")
         record_search(self.settings, "news" if endpoint == self.NEWS_ENDPOINT else "search")
         return response
 
@@ -1528,6 +1589,7 @@ __all__ = [
     "Place",
     "PlannedQuery",
     "QuotaExhausted",
+    "RateLimited",
     "SearchError",
     "SearchHit",
     "SearchProvider",

@@ -77,12 +77,14 @@ night, mostly between 18:00 and 08:00 China Standard Time (UTC+8).
   attempts with exponential backoff. It never retries 401, 402, 404, 410 or 451.
 - **On a 429 it stops.** The page is left for another night: it is not asked for
   again that night, by this client or any other below.
-- **On a 403 or 503**, it may try the same page once more with a client
-  that presents a browser's TLS handshake. It still sends the User-Agent above.
-  If a headless browser is enabled, that is tried next. Neither is tried for a
-  page `robots.txt` disallows.
-- **When none of its own clients can read a page**, and that page's `robots.txt`
-  does not refuse dc-tracker, it may ask DeepSeek's Fetch service for the page.
+- **On a 403 it does not ask again.** Its other clients are not tried on a page that
+  was refused.
+- **On a 503, or a page that comes back nearly empty**, it may try the same page once
+  more with a client that presents a browser's TLS handshake. It still sends the
+  User-Agent above. If a headless browser is enabled, that is tried next. Neither is
+  tried for a page `robots.txt` disallows.
+- **When a page was refused, or none of its own clients could read it**, and that page's
+  `robots.txt` does not refuse dc-tracker, it may ask DeepSeek's Fetch service for it.
   DeepSeek requests it from its own servers, under its own identity and its own
   access policy; dc-tracker sends the site nothing more. A page `robots.txt`
   refuses dc-tracker is never asked about, and neither is a page on a site marked

@@ -1224,6 +1224,7 @@ A ladder, cheapest and most explicit first, mirroring the fetcher's own:
 | `<time datetime="…">` | 2 of 10 |
 | the URL path — `/2026/07/13/slug` | 175 citations nothing else dates |
 | SEC's own record of when a filing was filed (below) | 172 of the 173 citations of sec.gov |
+| the day Google gives the search result the page was found by | what is left of research's and the news watch's finds; 42% of research's December reads had no other date |
 
 7 of 10 sampled pages carry a machine-readable date, and both sides of the
 reference case resolve. The URL rung is free and offline and takes coverage to
@@ -1252,7 +1253,9 @@ the two things that selector routinely catches. `upsert._published_at` already
 refused to invent a date for the same reason: a wrong timestamp does not degrade
 this tiebreak, it inverts it.
 
-`record_url` fills the column and never overwrites it. That guard is load-bearing
+`record_url` fills the column and never overwrites it, except on a page a search found,
+where the date may be Google's and the page's own replaces it; and a research find gets
+Google's only once the page has been asked for its own. That guard is load-bearing
 rather than tidy: a cached body reports no date by construction, so without it a
 re-extraction pass over the cache would erase every date the original fetch found.
 

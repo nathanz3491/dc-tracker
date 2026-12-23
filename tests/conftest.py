@@ -207,6 +207,9 @@ def _fast_and_keyless_settings(monkeypatch, tmp_path_factory):
     # scheduling. The fakes are locked as well (see `FakeLLM`), but a lock cannot
     # make a queue of positional replies order-deterministic; only serialising can.
     monkeypatch.setenv("TRACKER_LLM_CONCURRENCY", "1")
+    # And one news search at a time, for the same reason: the fake providers hand out
+    # pages and refusals by how many calls came before.
+    monkeypatch.setenv("TRACKER_SEARCH_CONCURRENCY", "1")
     monkeypatch.setenv("TRACKER_LLM_RETRY_JITTER", "0")
     # The peak-hours guard reads the wall clock, so left on it would fail every
     # command test run on a weekday afternoon in Beijing and pass it in the evening.
