@@ -806,7 +806,7 @@ def _gapfill_batch(
         return {}
 
     console.print("\n[bold]agent pass[/bold] — what the harvest could not find")
-    tally = {"filled": 0, "nothing": 0, "errored": 0, "asked_nothing": 0}
+    tally = {"filled": 0, "kept": 0, "nothing": 0, "errored": 0, "asked_nothing": 0}
     tokens = Tokens()
     landed_by_row: dict[int, tuple[str, ...]] = {}
 
@@ -838,12 +838,17 @@ def _gapfill_batch(
                 f"  {head}  [dim]found {', '.join(row.unlanded) or 'a fact'} again, but an "
                 "earlier ruling struck that claim — not stored[/dim]"
             )
+        elif out.verdict == "kept":
+            tally["kept"] += 1
+            console.print(f"  {head}  [cyan]found only a figure it may not set[/cyan]")
         elif out.verdict == "nothing":
             tally["nothing"] += 1
             console.print(f"  {head}  [dim]nothing published — {escape(out.note[:90])}[/dim]")
         else:
             tally["errored"] += 1
             console.print(f"  {head}  [yellow]{out.verdict}[/yellow]")
+        for line in out.kept:
+            console.print(f"      [dim]{escape(line[:160])}[/dim]")
         # Printed even on success: a refusal is the evidence gate working, and a
         # run that quietly dropped four of five facts should look different from
         # one that stored them all.
@@ -866,6 +871,7 @@ def _gapfill_batch(
     _print_tally(
         [
             (tally["filled"], "row(s) gained a cited fact", "bold"),
+            (tally["kept"], "found only a figure the agent may not set", "cyan"),
             (tally["nothing"], "had nothing published", "bold"),
             (tally["errored"], "failed", "red"),
         ],

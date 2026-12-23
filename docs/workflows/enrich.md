@@ -398,14 +398,43 @@ published", so investment could never be searched out. On 12-17, 928 of the 1,11
 held below T2 by an empty field were missing it, and the T2 pass kept choosing rows
 whose only gap it could not ask — 60 of its 75 picks asked nothing.
 
-So it is asked again. A figure it finds goes onto its citation as evidence and sets
-nothing; the run prints it as "kept as evidence, not set", and the look counts as one
-that set nothing. Two such looks make the field searched out, which the console shows
+So it is asked again. A figure it finds goes onto its citation as evidence, 待确认 with
+the reason `agent_only`, and sets nothing; the look counts as one that set nothing. The
+run prints the row as "found only a figure it may not set", with the figure and its page
+on the line below. Two such looks make the field searched out, which the console shows
 as **not stated** ("No investment stated. Searched for twice, and no source published
 one.") or, when the agent did find a figure, as **found, unconfirmed**, with the figure
 and what it needs: a person or the article reader to confirm it is the campus's cost.
-Its other figures keep whether the sentence states a plan, a contract or a guess
+`tracker clean` tells the two apart as well. The article reader gets its chance the next
+time enrich works on the row, which reads the row's own citations again, that page among
+them; a figure it quotes there sets the field as any of its figures does. The agent's
+other figures keep whether the sentence states a plan, a contract or a guess
 (`_fact_axes`), as the article reader's always have.
+
+**The rule goes with the figure, whoever's citation it lands on.** When the row already
+cites the article, the figure is added to a citation the article reader wrote: 34 of the
+85 figures found from 2026-12-18 to 12-22. A rule that asked only who wrote the citation
+let it become the campus's investment there, even over the article reader's own refusal
+of the same figure as a purchase price. As a 待确认 claim it sets nothing on anybody's
+citation, never replaces what the article reader made of the figure, and stays evidence
+when two rows are merged.
+
+**What a run leaves behind is decided field by field.** One answer can hold every kind
+below, and none costs another its record:
+
+| What the run did about a field | On the row | Counts as a look |
+| --- | --- | --- |
+| Quoted a value, and the field took it | the citation and the value | not needed |
+| Quoted an investment figure | the citation, as evidence | yes |
+| Reported nothing for it | nothing | yes |
+| Gave only facts that failed the evidence gate: a sentence not in the article, a page it never read | nothing | no — a bad quote does not show that nobody published the figure |
+
+A run in which nothing passed the gate prints "unusable" and is rolled back whole, like
+one whose call failed; both are asked again. Until 2026-12-23 so was a run that had found
+only an investment figure. The evidence and the look went with it, and the row came back
+at full price: 72 of the 618 runs that answered from 12-18 to 12-22, one $11 million
+figure eight times over, and 14 rows below T2 for nothing else. The second pass of a
+night picked the same rows up again too, because `--fresh` goes by the looks on record.
 
 **The sentence has to state the value, as it does on the crawl path.** Until
 2026-12-04 this pass checked only that the quote was *published* — `agent.verbatim`
@@ -557,7 +586,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/llm.py` — `without_thinking` |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |
-| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts`, `_fact_axes`, `AGENT_WITHHELD`, `Filled.missed`, `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
+| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation`, `agent_finds`; `tracker/vocab.py` — `AGENT_ONLY`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |

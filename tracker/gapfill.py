@@ -75,9 +75,10 @@ FILLABLE_FIELDS: frozenset[str] = frozenset(
 #: rows whose only gap it could not ask (60 of 75 picks asked nothing on 12-17).
 #:
 #: So it is asked again, and what it finds is kept as evidence on the citation and
-#: never set: `upsert.WITHHELD` keeps this path's investment claims out of the merge.
-#: Two looks that set nothing make the field searched out, which the console shows
-#: as "No investment stated", or as a found figure nobody has confirmed.
+#: never set: it goes on 待确认, `agent_only`, and `upsert.WITHHELD` keeps this path's
+#: investment claims out of the merge. Two looks that set nothing make the field
+#: searched out, which the console shows as "No investment stated", or as a found
+#: figure nobody has confirmed.
 AGENT_WITHHELD: frozenset[str] = frozenset({"investment_usd"})
 
 #: A quote shorter than this is not evidence. "250 MW" appears in every article
@@ -91,19 +92,26 @@ class Filled:
     """What one gap-filling run found and what was stored."""
 
     #: "filled" — at least one citation was attached and the row re-derived.
+    #: "kept" — all it found was a figure it may not set (:data:`AGENT_WITHHELD`), now
+    #: evidence on its citation: an answer that changed no value.
     #: "nothing" — the model looked and reported that it found nothing.
-    #: "unusable" — it answered in a shape that could not be applied.
+    #: "unusable" — it reported facts and none could be used.
     #: "error" — the run never reached an answer.
     verdict: str
     note: str = ""
     stored: list[str] = dc_field(default_factory=list)
+    #: The figures it may not set, each with how it now stands on its citation.
+    kept: list[str] = dc_field(default_factory=list)
     refused: list[str] = dc_field(default_factory=list)
     steps: list[str] = dc_field(default_factory=list)
-    #: Fields this run went after and did not fill. `apply_facts` already computes
-    #: it exactly — it discards each field it stores from the `gaps` set handed to
-    #: it — and until now the answer was thrown away. `tracker.attempts` records it
-    #: so the next run does not pay to ask the same unanswerable question again.
+    #: Fields this run looked for and did not fill, a figure it may not set among them.
+    #: `tracker.attempts` records it so the next run does not pay to ask the same
+    #: unanswerable question again.
     missed: tuple[str, ...] = ()
+    #: Fields it says it found and could not show: every fact it gave for them failed the
+    #: gate. Neither filled nor missed — a bad quote is no evidence that nobody published
+    #: the figure — so they are asked about again.
+    unproven: tuple[str, ...] = ()
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cache_hit_tokens: int = 0
@@ -348,6 +356,38 @@ def _names_of(project: Any) -> frozenset[str]:
     return site_names({"name": project.name, "city": project.city, "county": project.county})
 
 
+@dataclass
+class Applied:
+    """What became of the facts one run reported. The lists are lines for the report."""
+
+    stored: list[str] = dc_field(default_factory=list)
+    kept: list[str] = dc_field(default_factory=list)
+    refused: list[str] = dc_field(default_factory=list)
+    #: The fields with a fact that passed the evidence gate, set or not.
+    found: set[str] = dc_field(default_factory=set)
+    #: The fields whose every fact failed it.
+    unproven: set[str] = dc_field(default_factory=set)
+
+
+def _standing(project: Any, url: str, name: str) -> str:
+    """How a figure this path may not set now stands on the article's citation.
+
+    Usually as the evidence just put there. On an article the row already cites, what
+    the first reading made of its figure stands instead: of the 16 such articles from
+    2026-12-18 to 12-22, 14 held one already, ruled out or refused.
+    """
+    from tracker.agent import _json_dict
+    from tracker.normalize import url_identity
+    from tracker.vocab import AGENT_ONLY
+
+    for source in project.sources:
+        if url_identity(source.url) == url_identity(url):
+            why = _json_dict(source.unconfirmed_reasons).get(name)
+            if why not in (None, AGENT_ONLY):
+                return f"already on that citation and refused there ({why}), not set"
+    return "kept as evidence, not set"
+
+
 def apply_facts(
     session: Any,
     project: Any,
@@ -355,8 +395,9 @@ def apply_facts(
     *,
     articles: dict[str, str],
     gaps: set[str],
-) -> tuple[list[str], list[str]]:
-    """Attach the quoted facts as citations and re-derive. Returns (stored, refused).
+) -> Applied:
+    """Attach the quoted facts as citations and re-derive. Discards what it stored from
+    `gaps`.
 
     One `SourceRecord` per URL, so an article stating three fields becomes one
     citation asserting three claims — which is what the merge and the confidence
@@ -370,9 +411,10 @@ def apply_facts(
     from tracker.ingest.records import IngestRecord, SourceRecord
     from tracker.models import utcnow
     from tracker.upsert import upsert_record
+    from tracker.vocab import AGENT_ONLY
 
-    stored: list[str] = []
-    refused: list[str] = []
+    out = Applied()
+    refused = out.refused
     by_url: dict[str, dict[str, tuple[Any, str]]] = {}
 
     for raw in answer.get("facts") or []:
@@ -392,6 +434,7 @@ def apply_facts(
             # acquires a value nobody asked for.
             refused.append(f"{label}: already known, so not a gap")
             continue
+        out.unproven.add(name)  # until one of its facts is on a citation, below
         value = _coerce(name, raw.get("value"))
         if value is None:
             refused.append(f"{label}: {raw.get('value')!r} is not a usable {name}")
@@ -424,6 +467,10 @@ def apply_facts(
         by_url.setdefault(url, {})[name] = (value, accepted)
 
     for url, facts in by_url.items():
+        withheld = sorted(AGENT_WITHHELD & facts.keys())
+        note = f"agent found {', '.join(sorted(facts))} at {url}"
+        if withheld:
+            note += f"; {', '.join(withheld)} kept as evidence, not set"
         record = IngestRecord(
             project={
                 "company": project.company,
@@ -441,6 +488,11 @@ def apply_facts(
                     excerpt=next(iter(facts.values()))[1][:500],
                     claims={name: value for name, (value, _q) in facts.items()},
                     quotes={name: quote for name, (_v, quote) in facts.items()},
+                    # Evidence on whoever's citation it lands: folded into one the
+                    # article reader wrote, a claim is out of the merge for being
+                    # unconfirmed, never for who found it (`upsert.WITHHELD`).
+                    unconfirmed=frozenset(withheld),
+                    unconfirmed_reasons=tuple((name, AGENT_ONLY) for name in withheld),
                     # Which kind of megawatt, and whether the figure is one
                     # building's, on the same terms as the crawl path.
                     #
@@ -455,7 +507,7 @@ def apply_facts(
                     extractor="gapfill-agent-v1",
                 )
             ],
-            notes=[f"agent found {', '.join(sorted(facts))} at {url}"],
+            notes=[note],
         )
         # `existing_only` and `route_to` together: this may only ever add citations
         # to the row it was asked about, never create one. `reading` because the
@@ -476,15 +528,18 @@ def apply_facts(
             refused.append(f"{url}: upsert refused it ({result.action})")
             continue
         for name in sorted(facts):
-            if name in AGENT_WITHHELD:
-                # On the citation as evidence, never the row's value: still a gap,
-                # and the attempt is recorded as one that set nothing.
-                refused.append(f"{name} = {facts[name][0]} ({url}): kept as evidence, not set")
+            out.found.add(name)
+            line = f"{name} = {facts[name][0]} ({url})"
+            if name in withheld:
+                # Never the row's value: still a gap, and the attempt is recorded as
+                # one that set nothing.
+                out.kept.append(f"{_standing(project, url, name)}: {line}")
                 continue
-            stored.append(f"{name} = {facts[name][0]} ({url})")
+            out.stored.append(line)
             gaps.discard(name)
 
-    return stored, refused
+    out.unproven -= out.found
+    return out
 
 
 def fill(
@@ -597,17 +652,26 @@ def conclude(session: Any, project: Any, asked: Question, result: Any) -> Filled
         out.missed = tuple(sorted(wanted))
         return out
 
-    stored, refused = apply_facts(
-        session, project, answer, articles=_articles_read(result), gaps=wanted
-    )
-    # `apply_facts` discarded every field it stored, so `wanted` is now exactly what
-    # was asked for and not found.
-    out.missed = tuple(sorted(wanted))
-    out.stored, out.refused = stored, refused
+    got = apply_facts(session, project, answer, articles=_articles_read(result), gaps=wanted)
+    out.stored, out.kept, out.refused = got.stored, got.kept, got.refused
+    out.unproven = tuple(sorted(got.unproven))
+    # `apply_facts` discarded every field it stored, so what is left in `wanted` was
+    # asked for and not filled; less the fields whose facts failed the gate, those are
+    # the looks that came to nothing.
+    missed = wanted - got.unproven
     out.note = str(answer.get("reason") or "").strip()
-    out.verdict = "filled" if stored else "unusable"
-    if not stored and not refused:
+    if got.stored:
+        out.verdict = "filled"
+    elif got.kept:
+        out.verdict = "kept"
+        if refused_search:
+            # The figure it found is a look. What its refused searches were for is not.
+            missed &= got.found
+    elif got.refused:
+        out.verdict = "unusable"
+    else:
         out.verdict, out.note = "nothing", out.note or "reported no facts"
+    out.missed = tuple(sorted(missed))
     return out
 
 
@@ -659,6 +723,11 @@ def fill_rows(
     are — `model_decline` has no kind for this pass, and adding one is a migration —
     so the next round asks it again.
 
+    **A run whose only find is a figure it may not set is an answer** (verdict "kept").
+    From 2026-12-18 to 12-22 it counted as unusable, so its evidence and its look were
+    rolled back with it and the row came back at full price: 72 of 618 answered runs,
+    one row eight times, and 14 rows below T2 for nothing else.
+
     `token_budget` stops the pass between rows, never mid-row: aborting a run in
     flight would spend the tokens and store nothing. With several workers a wave
     starts only as many rows as the budget still has room for, at what a row has
@@ -703,12 +772,13 @@ def fill_rows(
         # COL4 re-found the same ruled-out $150M on two nights running and reported
         # it as gained both times. What counts is whether the field is filled now.
         landed = tuple(f for f in asked.wanted if getattr(project, f, None) is not None)
-        unlanded = tuple(f for f in asked.wanted if f not in landed and f not in out.missed)
+        settled = {*landed, *out.missed, *out.unproven}
+        unlanded = tuple(f for f in asked.wanted if out.verdict == "filled" and f not in settled)
         row = Row(project.id, project.name, asked.wanted, out, landed, unlanded)
         # Only a run that reached an answer is evidence about the field. A fact that
         # did not land is an answer that changed nothing, and is recorded the same
         # way, so the next night does not pay to re-find it.
-        if out.verdict in {"filled", "nothing"}:
+        if out.verdict in {"filled", "kept", "nothing"}:
             if out.missed or unlanded:
                 attempts_mod.record(project, [*out.missed, *unlanded])
         else:
@@ -753,6 +823,7 @@ __all__ = [
     "MIN_QUOTE_CHARS",
     "SYSTEM",
     "TYPICAL_ROW_TOKENS",
+    "Applied",
     "Filled",
     "Question",
     "Row",

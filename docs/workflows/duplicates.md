@@ -270,7 +270,10 @@ nearly consequence-free: `merge_projects` recomputes every field from the combin
 claims, so this decides a row number rather than a value. A citation both rows hold
 is folded into the survivor's copy rather than dropped with the other, so the choice
 decides a value only where two copies of one article disagree — the survivor's
-stands and the other is named in its notes. A reader who pressed ☆ on the folded
+stands and the other is named in its notes. An investment figure only the search
+agent found stays 待确认 on the way over, so a merge cannot make it the campus's, and a
+citation the article reader has read too counts as the reader's, so what the reader
+quoted there is not held back with it. A reader who pressed ☆ on the folded
 row keeps following the campus: the watch moves to the survivor before the row is
 deleted, rather than going with it. So do the decisions people and the nightly
 review made about the folded row that live outside its citations: how its tranches
@@ -481,7 +484,7 @@ Touching any of these means the poster is in scope. Re-render with
 | One loop for every paid pass: per-pair commit, failures, overlap, the money ceiling | `tracker/judged.py` — `run`, `startable`, `Done`; `tracker/spend.py` — `ceiling_reached`; `tracker/cli/_shared.py` — `_workers`, `_print_held`, `_print_ceiling` |
 | What one agent run may spend | `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS`; `tracker/llm.py` — `without_thinking` |
 | Not asking the same pair twice | `tracker/declines.py` — `split`, `pick`, `record`, `holds`, `citations`, `COOLDOWN_DAYS`, `TONIGHT_HOURS`, `ERROR`; migration `0025_model_decline` |
-| The merge itself | `tracker/merge.py` — `merge_projects`, `_move_events`, `_move_risks`, `_move_nesting`, `_move_tenure`; `tracker/upsert.py` — `fold_source`; `tracker/watchlist.py` — `repoint`; `tracker/answer_key.py` — `repoint` |
+| The merge itself | `tracker/merge.py` — `merge_projects`, `_move_events`, `_move_risks`, `_move_nesting`, `_move_tenure`; `tracker/upsert.py` — `fold_source`, `_Citation`; `tracker/watchlist.py` — `repoint`; `tracker/answer_key.py` — `repoint` |
 | Prevention at write time | `tracker/gatekeeper.py` — `same_site_arbiter`, `_warm_verdict`, `_cold_verdict`, `_rejection`, `RULES`; `tracker/ingest/crawl.py` — `ExtractionContext` |
 | One row, several campuses | `tracker/mixed.py` — `mixed_rows`, `_Lexicon.build`, `_Row.read`, `_Row.words`, `_group`, `_names_the_other`, `_disagree`, `_stated`, `_ruled_out`, `_carries_anything`, `_NOT_A_SITE`, `_LANDFORMS`, `_CODE`, `_CODENAME`, `_LANDMARK`, `BRAND_KM`; `tracker/overnight.py` — `Night.morning_report` |
 | CLI, printers, keyboard prompt | `tracker/cli/duplicates.py` — `merge`, `unalias`, `duplicates`, `duplicates_park`, `duplicates_unpark`, `duplicates_resolve`, `duplicates_parked`, `duplicates_mixed`, `_print_parked`, `_dupe_prompt` |

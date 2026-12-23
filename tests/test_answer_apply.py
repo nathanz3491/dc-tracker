@@ -73,6 +73,42 @@ def test_a_wrong_figure_is_corrected_by_citing_the_answer_and_ruling_out_the_cla
     assert answer_apply.plan(session) == [], "nothing left to correct"
 
 
+def test_an_answer_counts_on_a_page_only_the_search_agent_had_cited(session):
+    """What the agent finds of investment is withheld until somebody confirms it. The
+    answer that does is written onto the agent's citation, and has to count there."""
+    from tracker.models import Source
+
+    project = _cited(session, "Campus A", **{"https://a.example/county": {"investment_usd": 11e9}})
+    release = "https://b.example/release"
+    session.add(
+        Source(
+            project_id=project.id,
+            url=release,
+            source_type="trade_press",
+            claims='{"investment_usd": 3000000000}',
+            unconfirmed_fields="investment_usd",
+            unconfirmed_reasons='{"investment_usd": "agent_only"}',
+            extractor="gapfill-agent-v1",
+        )
+    )
+    session.commit()
+    session.refresh(project)
+    _answer(
+        session,
+        project,
+        "investment_usd",
+        "3000000000",
+        source_url=release,
+        quote="the campus will cost $3 billion",
+    )
+
+    outcomes = answer_apply.apply(session, answer_apply.plan(session))
+    session.commit()
+    assert outcomes[0].verdict == "right"
+    recompute_from_sources(session, project)
+    assert project.investment_usd == 3e9
+
+
 def test_a_no_figure_answer_empties_the_field(session):
     project = _cited(session, "Campus B", **{"https://a.example/plant": {"mw_planned": 4500.0}})
     _answer(session, project, "mw_planned", None)

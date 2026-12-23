@@ -534,9 +534,10 @@ value rests on, then how often each step's values are right. Its first run, on
 2026-11-11: 10 of the 13 wrong investment figures should have been empty (two
 campuses, a power plant, a company's pledge to a state, an estimate), the right
 figure was never read for 12, and the research agent's investment figures were 0 of
-5 right against the article reader's 18 of 25. So the agent no longer looks for or
-sets investment (`gapfill.AGENT_WITHHELD`), and the figures it had set are left out
-of the merge (`upsert.WITHHELD`); its citations stay as evidence.
+5 right against the article reader's 18 of 25. So the agent never sets investment
+(`gapfill.AGENT_WITHHELD`), and the figures it had set are left out of the merge
+(`upsert.WITHHELD`); its citations stay as evidence. Since 2026-12-18 it looks for
+investment again, and what it finds is 待确认 on its citation, `agent_only`.
 
 **`try` weighs a check before it is built**, on the key and on the whole database.
 The key alone is not enough: refusing any sentence with a hedge word fixed 7 of 13

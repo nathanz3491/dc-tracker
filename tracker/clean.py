@@ -147,7 +147,7 @@ CONDITION_LABELS: Final[dict[str, str]] = {
     "fields_present": "tracked fields still empty",
     "values_backed": "a stored value with no quote",
     "basics_defined": "a field that defines the project is empty or unsourced",
-    "fields_published": "a tracked field searched for twice that nobody has published",
+    "fields_published": "a tracked field searched for twice and still empty",
     "warnings_settled": "an open logic warning",
     "blocks_settled": "tranches that may be one thing counted twice",
     "risks_confirmed": "an obstacle with no usable quote",
@@ -413,6 +413,7 @@ def basics_worklist(session: Session, *, limit: int | None = None) -> list[int]:
 def card(session: Session, project: Project, *, shared: _Shared | None = None) -> CleanCard:
     """Every condition for one row. Free, read-only, no LLM, no network."""
     from tracker import audit, gaps, logic, quality
+    from tracker.upsert import agent_finds
 
     got = shared if shared is not None else _shared(session, [project.id])
     checks: list[Condition] = []
@@ -534,13 +535,23 @@ def card(session: Session, project: Project, *, shared: _Shared | None = None) -
     add("basics_defined", not (missing or defaulted), detail)
 
     # The other side of T2's `fields_present`: the fields it counts as answered
-    # because two searches found nothing. Reported, not a tier condition, for the
-    # reason above — so a row at T2 still says which of its facts are unknown.
+    # because two searches set nothing. Reported, not a tier condition, for the
+    # reason above — so a row at T2 still says which of its facts are unknown, and
+    # which has a figure the search agent found and may not set.
     searched_out = sorted(gaps.unpublished(project))
+    seen = [f for f in searched_out if agent_finds(project, f)]
+    unseen = [f for f in searched_out if f not in seen]
     add(
         "fields_published",
         not searched_out,
-        f"nothing published: {', '.join(searched_out)}" if searched_out else "",
+        "; ".join(
+            part
+            for part in (
+                f"nothing published: {', '.join(unseen)}" if unseen else "",
+                f"found, not confirmed: {', '.join(seen)}" if seen else "",
+            )
+            if part
+        ),
     )
 
     return CleanCard(project_id=project.id, name=project.name, conditions=tuple(checks))

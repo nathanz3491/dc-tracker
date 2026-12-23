@@ -12,7 +12,6 @@ The shape is the mockup's, so the ported view code needs no translation layer.
 
 from __future__ import annotations
 
-import json
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -32,7 +31,7 @@ from tracker.gaps import worst as worst_gaps
 from tracker.models import IngestUrl
 from tracker.supply import delay_risk, still_to_come
 from tracker.tracks import RISK_TRACK, TRACK_LABELS, TRACK_MILESTONES, TRACKS
-from tracker.upsert import WITHHELD, blocker_rationale
+from tracker.upsert import agent_finds, blocker_rationale
 from tracker.vocab import (
     EVENT_TYPES,
     PHASES,
@@ -106,17 +105,12 @@ def _not_stated(project, field: str) -> dict[str, Any]:
     it as a lead would put back what a decision removed. Reading every field this way
     also stopped the whole Projects table from 2026-12-18: a searched-out online date
     is text, and formatting it as money raised on the first page's tenth row.
+
+    A find is on the agent's own citation or, when the row cited the article already, on
+    the article reader's; `upsert.agent_finds` knows both, and leaves out one a ruling
+    has since refused.
     """
-    writers = tuple(prefix for prefix, fields in WITHHELD.items() if field in fields)
-    seen = sorted(
-        {
-            claims[field]
-            for source in project.sources
-            if writers
-            and (source.extractor or "").startswith(writers)
-            and (claims := _claims_of(source)).get(field) is not None
-        }
-    )
+    seen = agent_finds(project, field)
     if seen:
         figures = ", ".join(f"${v / 1e9:,.1f}B" if v >= 1e9 else f"${v / 1e6:,.0f}M" for v in seen)
         return {
@@ -132,19 +126,10 @@ def _not_stated(project, field: str) -> dict[str, Any]:
     }
 
 
-def _claims_of(source) -> dict[str, Any]:
-    raw = source.claims
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
 #: What each refusal means to somebody looking at the chip, and what it asks of
 #: them. The distinction is the point: two of these send you to find a source,
-#: and two send you to correct something you already have.
+#: and two send you to correct something you already have. `agent_only` is absent on
+#: purpose: it is said of a figure no stored value rests on, and `_not_stated` says it.
 _REASON_NOTES: dict[str, str] = {
     "no_quote": "the source asserted this and quoted nothing for it",
     "quote_unverified": "the quote offered for this is not in the article",

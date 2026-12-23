@@ -18,6 +18,8 @@ The tracker goes looking for missing figures: it searches for and reads further 
 
 This is common for private developers, who often never publish capacity or investment, and for dates nobody has committed to.
 
+The cell reads **not stated**. An investment can read **found, unconfirmed** instead: the search did find a figure, but figures found that way have too often been something else, such as a whole programme's budget or the price of the land. So it is kept with its source and not used until a person, or the tracker's own reading of the article, confirms it is this campus's cost. Hovering the cell shows the figure.
+
 ## Empty because the only figure was ruled out
 
 A field can lose its value when the only figure behind it turns out to be wrong for this campus: a figure for a whole programme, a different site, or an early plan the campus has outgrown. The tracker would rather show nothing than a figure it knows is about something else. A [project's page](project-page) shows such decisions in its notes, and **N other claims** shows the figure that was set aside.

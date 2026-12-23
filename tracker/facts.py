@@ -795,6 +795,7 @@ class Statements:
             _DATE_PRECISION_FIELDS,
             _Claim,
             _weight,
+            _withheld,
             is_placeholder,
             rank_claims,
             unsupported,
@@ -811,6 +812,7 @@ class Statements:
                 continue
             placeholder = is_placeholder(source)
             tertiary = confidence.is_tertiary(source)
+            withheld = _withheld(source)
             weight = 0 if placeholder else _weight(source.source_type)
             for row in rows:
                 entry = _envelope(row)
@@ -825,6 +827,7 @@ class Statements:
                         confirmed=confirmed,
                         published_at=getattr(source, "published_at", None),
                         decided_against=row.reason in decided
+                        or row.field in withheld
                         or unsupported(row.field, confirmed=confirmed, placeholder=placeholder),
                         tertiary=tertiary,
                         part=row.field in PART_FIELDS and entry.get("scope") == "building",
