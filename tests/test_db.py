@@ -541,8 +541,9 @@ def test_finding_a_campuss_open_obstacles_uses_both_columns(engine: Engine, aske
         return _open_risks(session, Project(id=1))
 
     plan = _plan(engine, ask, "risk.status")
-    wanted = "SEARCH risk USING INDEX ix_risk_project_status (project_id=? AND status=?)"
-    assert any(wanted in step for step in plan), plan
+    # A newer SQLite says "SEARCH risk EXISTS USING INDEX ...".
+    wanted = "USING INDEX ix_risk_project_status (project_id=? AND status=?)"
+    assert any(step.startswith("SEARCH risk ") and wanted in step for step in plan), plan
 
 
 def test_event_is_idempotent_per_type_and_date(engine: Engine):
