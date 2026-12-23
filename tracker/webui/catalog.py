@@ -320,6 +320,8 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "news report",
             "queue",
             "queue stats",
+            # What the page score set aside unread, what that may cost, and its cut.
+            "queue score",
             "blocks",
             # Beside `blocks`: that groups one tranche's several names, this lists
             # the campuses whose tranches still do not add up, and draws one.

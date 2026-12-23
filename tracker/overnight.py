@@ -36,10 +36,11 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             decided or built, a year back on its first look, up to `--baselines`
             first looks a night); the queue read then takes `--discover` queued
             articles, the news first, then what the watch and the newsrooms found,
-            then campuses the database has not heard of, through its identity
-            check. Then the Census lookup places the new rows (county,
-            town centre), and one duplicate attempt is made per row created in
-            the last `TWIN_DAYS` days, `TWINS` at most; the night's progress
+            then campuses the database has not heard of, through its identity check. A
+            new page whose text looks unlikely to give anything is set aside before it
+            is paid for: see PAGES SET ASIDE UNREAD. Then the Census lookup places the new rows
+            (county, town centre), and one duplicate attempt is made per row created
+            in the last `TWIN_DAYS` days, `TWINS` at most; the night's progress
             counts are re-taken after that, since the news adds work by design.
             600 a night since 2026-10-19: the watch's first look and the first
             walk of the builders' archives left about 6,600 articles queued, a
@@ -53,12 +54,13 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             campus, so after the 11-03 elections 72 articles about the vote went
             unread and the Texas governor-elect's moratorium reached 21 of 205
             Texas projects. It reads the pages the news step saved in the last two
-            days that a free word test passes (about 150 of ~700 a day), one model
-            call each, `--conditions` at most; right after the news, because those
-            are the pages it has just saved. It edits no campus's values. Which
-            campuses a rule reaches is code, matched again in every free phase and
-            once after the last round (`conditions match`), so a campus placed,
-            merged or moved to another stage tonight is matched by morning.
+            days, the ones set aside unread among them, that a free word test passes
+            (about 150 of ~700 a day), one model call each, `--conditions` at most;
+            right after the news, because those are the pages it has just saved. It
+            edits no campus's values. Which campuses a rule reaches is code, matched
+            again in every free phase and once after the last round (`conditions
+            match`), so a campus placed, merged or moved to another stage tonight is
+            matched by morning.
   free      dates, geo, scope, derive, conditions match, logic --auto. No model,
             no cost. `scope` re-gates stored labels against their own quotes;
             `derive` re-applies every derived value, and both are pure functions of
@@ -169,6 +171,15 @@ in front of it took the money. Each upkeep step ahead (a kind with a nightly flo
 priced at the 90th percentile of its recent price per unit, and the pass's commands
 get a ceiling that much lower (`Night.reserve`); with nothing left over, the pass does
 not run. The night's own ceiling is unchanged.
+
+PAGES SET ASIDE UNREAD, since 2026-12-24. Nearly half the new pages of the week to 12-22
+named no campus, and each was paid for with its text already on disk. So a word model
+fitted on what past reads gave scores a new page's text first, and the least promising
+share is not read (`tracker.ingest.pagescore`). One in twenty of those is read anyway, and
+near the end of the morning report `queue score --nightly` files what the night's reads
+gave, estimates from the sample what skipping costs, moves the share one step, and once a
+week fits a new model. The first night only fits one; from the second on pages are set
+aside. `docs/page-score.md` has the measurements and the switch.
 
 TEST GROUPS, since 2026-12-20. Each search pass runs once per group of rows, A and B,
 on half its rows and articles (`tracker.night.groups`). A change to a pass runs on A
@@ -2092,6 +2103,11 @@ class Night:
         # waiting, search credit running low.
         log.say("how the news came in")
         self.tracker("news", "report", "--since", self.started_utc)
+        # What the page score set aside unread, what that is estimated to cost, and its one
+        # step of the cut; once a week a new model. Free, and last among the passes that
+        # change rows, because a campus the news opened may since have been folded into
+        # another and was then never new (`tracker.ingest.pagescore`).
+        self.tracker("queue", "score", "--nightly")
         self.report_rules()
 
         # Every value the night changed, each with the sentence now behind it. The

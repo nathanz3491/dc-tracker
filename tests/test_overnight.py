@@ -573,6 +573,8 @@ def _report(snap: Path) -> list[tuple[str, ...]]:
         ("duplicates", "mixed"),
         ("suspect", "train", "--snapshots", str(snap.parent)),
         ("news", "report", "--since", STARTED_UTC),
+        # What the page score set aside, what that may cost, and its step of the cut.
+        ("queue", "score", "--nightly"),
         ("changes", "--against", str(snap)),
         # Fifteen of the changes drawn for a person to judge (`tracker.spotcheck`).
         ("checks", "draw", "--against", str(snap)),

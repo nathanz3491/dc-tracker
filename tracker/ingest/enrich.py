@@ -759,7 +759,7 @@ def run(
     all the claims about it at once, with their publication dates, and either
     picks one with a reason or refuses. `skip_settle` turns it off.
     """
-    from tracker.ingest import crawl
+    from tracker.ingest import crawl, pagescore
     from tracker.ingest.discover import (
         readable_first,
         refusing_publishers,
@@ -928,13 +928,18 @@ def run(
                 existing_only=focus,
                 route=focus_route(project) if focus else None,
                 origins=_origins(current.harvests),
+                # A new page that does not name this campus and looks unlikely to give
+                # anything is set aside unread.
+                gate=pagescore.gate(session, batch, by="enrich", focus=project if focus else None),
             )
-        # A page skipped as unchanged cost nothing and is not counted against the
-        # article budget, so the share it would have taken goes to a page that is new.
+        # A page skipped as unchanged, or set aside unread, cost nothing and is not
+        # counted against the article budget, so the share it would have taken goes to a
+        # page that is new.
         current.unchanged = ingest.skipped_unchanged
         current.refused_new = ingest.refused_new
-        current.articles_read = len(batch) - ingest.skipped_unchanged
-        spent -= ingest.skipped_unchanged
+        unpaid = ingest.skipped_unchanged + ingest.set_aside
+        current.articles_read = len(batch) - unpaid
+        spent -= unpaid
 
         session.flush()
         project = session.get(Project, project_id)

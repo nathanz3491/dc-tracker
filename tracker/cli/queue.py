@@ -4,7 +4,8 @@ What is queued and why (`queue`), whether its pages answer (`queue check`), wher
 came from (`queue stats`), and the passes that take pages out before they are paid for:
 expired ones (`queue prune`), a story's second copy (`queue duplicates`), pages no
 campus story can be in (`queue aside`), headlines a model rules out (`queue screen`),
-and publishers that refuse every read (`queue unreadable`). Moved out of `sync.py`,
+pages whose text looks unlikely to give anything (`queue score`), and publishers that
+refuse every read (`queue unreadable`). Moved out of `sync.py`,
 which fills the queue, when that module passed the package's size guard; the reading
 of the queue is drawn in `docs/workflows/sync.md`.
 """
@@ -722,6 +723,177 @@ def queue_screen(
         console.print(f"  #{row_id} {escape(f'[{kind}]')} {escape(title or '')}")
     if aside and not drop:
         console.print("\n[dim]set them aside with:[/dim] tracker queue screen --drop")
+
+
+@queue_app.command("score")
+def queue_score(
+    nightly: Annotated[
+        bool,
+        typer.Option(
+            "--nightly",
+            help="File what the night's reads gave, move the cut one step and, once a week, "
+            "fit a new model. The nightly loop runs it last.",
+        ),
+    ] = False,
+    train: Annotated[
+        bool,
+        typer.Option(
+            "--train", help="Fit a model on the newest reads now; kept if at least as good."
+        ),
+    ] = False,
+    undo: Annotated[
+        bool,
+        typer.Option(
+            "--undo",
+            help="Queue again every page the score set aside, to be read whatever it scores.",
+        ),
+    ] = False,
+    limit: Annotated[int, typer.Option("--limit", help="Pages set aside to show.")] = 10,
+) -> None:
+    """The page score: new pages set aside unread because of how their text looks.
+
+    Before a new page is put to the model, a word model fitted on what past reads gave
+    says how promising its text looks, and the least promising share is set aside for
+    free, less one page in twenty that is read anyway to learn what skipping costs. From
+    those the cut moves one step a night, down when it may be costing over 2% of the useful
+    pages. Bare, this shows the model, the cut, the last nights and the pages set aside
+    that came nearest to being read. Every option is free: no model is called and nothing
+    is fetched. `docs/page-score.md` explains it; `TRACKER_PAGE_SCORE=false` turns it off.
+    """
+    from tracker.ingest import pagescore
+    from tracker.models import utcnow
+
+    if sum((nightly, train, undo)) > 1:
+        _fail("pass one of --nightly, --train or --undo")
+        return
+    if undo:
+        with session_scope(_writable("queue score")) as session:
+            count = pagescore.put_back(session)
+        console.print(
+            f"[green]{count} page(s) set aside by the page score are queued again[/green]"
+        )
+        return
+
+    path, settings = _db_path(), get_settings()
+    if nightly or train:
+        if not settings.page_score:
+            console.print("page score: off (`TRACKER_PAGE_SCORE=false`)")
+            return
+        with session_scope(_read_engine(), commit=False) as session:
+            if nightly:
+                night = pagescore.close_night(session, path, ledger=settings.spend_ledger)
+                for line in _score_lines(night) if night else ():
+                    console.print(f"page score: {line}")
+            if train or pagescore.due(path):
+                fitted = pagescore.train(session, path, article_cache("articles"))
+                console.print(f"page score: {escape(_fitted_line(fitted))}")
+        return
+
+    model = pagescore.load(path)
+    lines = pagescore.read_log(path) if model else []
+    with session_scope(_read_engine(), commit=False) as session:
+        waiting = [
+            {"score": score, "title": title, "url": url}
+            for score, title, url in pagescore.nearest_aside(session)
+        ]
+    if model is None:
+        state = {"model": None, "aside": len(waiting)}
+    else:
+        cut = pagescore.cut_of(path, model)
+        state = {
+            "model": model.about,
+            "cut": cut,
+            "loss": pagescore.loss(lines, cut, today=utcnow().date()),
+            "nights": pagescore.by_night(lines)[-7:],
+            "aside": len(waiting),
+        }
+    if json_mode():
+        emit({**state, "on": settings.page_score, "nearest": waiting[:limit]})
+        return
+    if not settings.page_score:
+        console.print("[yellow]off[/yellow] (`TRACKER_PAGE_SCORE=false`): every page is read\n")
+    if model is None:
+        console.print("no model in use, so every page is read; `--train` fits one\n")
+    else:
+        console.print(escape(_fitted_line({**model.about, "kept": "in use"})))
+        console.print(
+            f"cut: the least promising [bold]{state['cut']:.0%}[/bold] of new pages; "
+            + _loss_words(state["loss"])
+        )
+        table = Table(header_style="bold", box=TABLE_BOX)
+        for column in (
+            "night",
+            "judged",
+            "set aside",
+            "read as the sample",
+            "kept by a rule",
+            "cut",
+        ):
+            table.add_column(column, justify="left" if column == "night" else "right")
+        for night in state["nights"]:
+            table.add_row(
+                night["night"],
+                *(str(night[k]) for k in ("judged", "aside", "sampled", "kept")),
+                f"{night['cut']:.0%}",
+            )
+        if state["nights"]:
+            console.print(table)
+    console.print(
+        f"\n[bold]{len(waiting)}[/bold] page(s) set aside unread, nearest to the cut first"
+    )
+    for page in waiting[:limit]:
+        console.print(f"  {page['score']:>3}  {escape(page['title'] or NA)}")
+        console.print(f"       [dim]{escape(page['url'])}[/dim]")
+    if waiting:
+        console.print("\n[dim]queue them all again with:[/dim] tracker queue score --undo")
+
+
+def _loss_words(loss) -> str:
+    if loss is None:
+        return "nothing under it has been read, so what it costs is not known"
+    return (
+        f"estimated to lose {loss.share:.1%} of the useful pages ({loss.low:.1%} to "
+        f"{loss.high:.1%}, from {loss.reads:,.0f} low-scoring pages read)"
+    )
+
+
+def _score_lines(night) -> list[str]:
+    """The morning's lines on one night: what was set aside, what that costs, the cut."""
+    if not night.judged:
+        return ["no new page was put to it tonight, so the cut stays"]
+    saved = "" if night.saved is None else f", about ¥{night.saved:.2f} saved"
+    out = [
+        f"{night.aside} of {night.judged} new page(s) set aside unread{saved}; {night.sampled} "
+        f"more under the cut read as the one in twenty, {night.kept} kept by a rule"
+    ]
+    if night.move is not None:
+        out.append(f"the cut of {night.move.before:.0%} is {_loss_words(night.move.loss)}")
+        moved = night.move.after != night.move.before
+        out.append(
+            (f"it goes to {night.move.after:.0%}" if moved else "it stays")
+            + f" for tomorrow: {night.move.why}"
+        )
+    return out
+
+
+def _fitted_line(about: dict) -> str:
+    """One line on a fit: what it learned from, how it does on nights it never saw."""
+    if "reads" not in about:
+        return f"no new model: {about['kept']}"
+    line = (
+        f"fitted {about['fitted']} on {about['reads']:,} reads ({about['from']} to {about['to']}); "
+        f"on the {about['held_out_pages']:,} news pages of {about['held_out']} it scores "
+        f"{about['nothing']:.2f} at finding the empty ones and {about['adds']:.2f} at finding "
+        "the useful ones"
+    )
+    if before := about.get("before"):
+        line += f" (the one in use {before['nothing']:.2f} and {before['adds']:.2f})"
+    if "backtest" in about:
+        line += (
+            f"; {about['backtest']:,} pages of the last weeks scored in a back-test start the "
+            f"cut at {about['start']:.0%}"
+        )
+    return f"{line}; kept: {about['kept']}" if about["kept"] != "in use" else line
 
 
 @queue_app.command("unreadable")

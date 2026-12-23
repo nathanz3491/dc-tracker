@@ -748,6 +748,11 @@ class Settings(BaseSettings):
     #: the loop still offers it. None is no ceiling; both may be set, and either stops.
     spend_ceiling_tokens: int | None = Field(default=None, ge=0)
 
+    #: Let the page score set aside, unread, new pages whose text looks unlikely to give
+    #: anything (`tracker.ingest.pagescore`). `false` reads every page; pages already set
+    #: aside come back with `tracker queue score --undo`.
+    page_score: bool = True
+
     # --- merge policy -----------------------------------------------------
     #: Break a merge tie on when the article was *published* rather than on when
     #: the crawler fetched it (`source.published_at`, migration 0014).

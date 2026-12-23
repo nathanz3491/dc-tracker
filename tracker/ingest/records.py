@@ -271,6 +271,9 @@ class IngestReport:
     #: translated repost, whose identity comes back mistransliterated. A saving, and
     #: shown only when there are some. See `crawl.extract_one`.
     not_english: int = 0
+    #: New pages the page score set aside unread, as looking unlikely to give anything
+    #: (`tracker.ingest.pagescore`). A saving, shown only when there are some.
+    set_aside: int = 0
     #: URLs `--cached-only` declined to fetch. A saving, like `thin_content`, and
     #: reported for the same reason: a re-extraction run that silently skipped
     #: three quarters of its worklist reads as a run that covered it.
@@ -357,6 +360,7 @@ class IngestReport:
             else []
         )
         foreign = [("not in English", self.not_english)] if self.not_english else []
+        scored = [("set aside by the page score", self.set_aside)] if self.set_aside else []
         placeless = (
             [("dropped: no company, state or place", self.incomplete)] if self.incomplete else []
         )
@@ -400,6 +404,7 @@ class IngestReport:
             *leads,
             *broken,
             *foreign,
+            *scored,
             *same,
             *ignored,
             *refused,

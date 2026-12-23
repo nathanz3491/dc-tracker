@@ -454,7 +454,7 @@ def sync(
     """
     _use_llm(llm_provider)
     from tracker import policy as policy_mod
-    from tracker.ingest import crawl
+    from tracker.ingest import crawl, pagescore
     from tracker.ingest import discover as disc
     from tracker.llm import LLMUnavailable, build_extractor
     from tracker.upsert import recompute_confidence
@@ -790,6 +790,9 @@ def sync(
         # that fails the same way every run is still unread, and still readable by
         # hand. See `discover.MAX_SAME_FAILURES`.
         given_up = disc.given_up(session)
+        # Read whatever they score: what a delay flag waits on, and what prospect found
+        # for an operator we hold no rows for.
+        unscored = {row.url for row in disc.deciding(session)} | set(prospect_urls)
         room = max(0, limit - len(pending_urls))
         if retry_failed and room:
             pending_urls += [
@@ -844,6 +847,7 @@ def sync(
                 # The phase that creates rows, so the phase that creates
                 # duplicates. Checked here rather than reported later.
                 arbiter=_identity_arbiter(verify_identity, label="extract"),
+                gate=pagescore.gate(session, pending_urls, by="sync", exempt=unscored),
             )
         _report_arbiter("extract")
         totals["new"] = new_report.inserted
@@ -1811,10 +1815,11 @@ def news_report(
     "found" is a read that changed something (`ok`). "failed" was tried and not read —
     the page would not load, or the model's reply was unusable — and "aside" left the
     queue unread: a second copy of a story, a publisher closed to us or refusing every
-    read, a headline with no article. The delay is from publication to
-    the database, for what was read with a date. A line warns when no discovery ran,
-    when a feed's newest entry is over 45 days old, when fresh news is still waiting
-    in the queue, and when search credit will not last a fortnight at tonight's rate.
+    read, a headline with no article, a page its score put under the cut (`queue score`).
+    The delay is from publication to the database, for what was read with a date. A line
+    warns when no discovery ran, when a feed's newest entry is over 45 days old, when
+    fresh news is still waiting in the queue, and when search credit will not last a
+    fortnight at tonight's rate.
     """
     import datetime as dt
 

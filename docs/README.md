@@ -9,6 +9,7 @@ detail behind it.
 | | What it covers |
 | --- | --- |
 | [Ingesting](ingesting.md) | The API key, the one-command loop, the operators we have no rows for, depth versus breadth, reaching back for older projects, operator press releases, optional search providers, and SEC filings |
+| [The page score](page-score.md) | What is set aside unread because its text looks unlikely to give anything, how the tracker learns what that costs it and moves its own cut, and how to switch it off |
 | [Sources and feeds](sources-and-feeds.md) | Which publishers actually decide stored values, what discovery costs per feed, feeds worth adding and retiring, and `tracker sources policy` |
 | [Backfill and gaps](backfill-and-gaps.md) | Seeing where the data is thin, filling capacity blocks on older rows, deriving county and coordinates without an LLM |
 | [The terminal interface](tui.md) | `tracker tui` — six panes over the same data, the run pane that reads the CLI rather than listing it, and how it is verified over ssh |

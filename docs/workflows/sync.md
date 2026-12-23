@@ -270,7 +270,8 @@ did, so in the week after the 2026-11-03 elections 72 articles about the vote we
 filed "no project", and the Texas governor-elect's permit moratorium reached 21 of 205
 Texas projects — only those a stock story happened to name.
 
-* **Which pages, and what they cost.** The pages the news step settled in the last two
+* **Which pages, and what they cost.** The pages the news step settled, or set aside
+  unread by their score, in the last two
   days that a free word test passes — three or more words a rule is stated in, a word
   for a jurisdiction, and data centers; about 150 of ~700 a day — each put to a model
   once (`tracker conditions read --limit`, the night's `--conditions`, default 150, `0`
@@ -604,7 +605,8 @@ prioritising after would reorder a batch that was already chosen:
    six words or more on one site, eight across two, since short ones collide by
    accident — or when one cut short ("...") is how the other begins; a headline only
    longer than another is not taken for a copy. The copy kept is one already read,
-   else a readable one, with its full headline, queued first. If the copy kept fails
+   or set aside by its score (rule 8: it judged the text they all hold), else a
+   readable one, with its full headline, queued first. If the copy kept fails
    or comes back thin, the others go back in the queue the next night: a paywall on
    the first site is not a reason to lose the story. `tracker queue duplicates`
    shows what would go.
@@ -638,6 +640,23 @@ prioritising after would reorder a batch that was already chosen:
    (`headlines.ACTED_ON`), and the nightly loop runs the screen by default. The model
    still names every kind; `--measure` reports them all, and what acting on
    `ACTED_ON` alone would do.
+8. **A new page whose text looks unlikely to give anything is set aside before it is paid
+   for** ([the page score](../page-score.md), `tracker/ingest/pagescore.py`). Fetching is
+   free and reading is not, and 46% of the 3,522 new pages first read from 2026-12-15 to
+   12-22 named no campus. So where a page too thin or not in English is refused, just
+   before the call, a word model fitted on what past reads gave ranks the page among the
+   last weeks' news pages, and one under the cut — about the least promising fifth — becomes
+   `skipped` with `pagescore.ASIDE` and its score. It is never recorded as read. A page read
+   before, a government or company filing, a late campus's news, a publisher's weekly check
+   and what prospect found are none of its business, and a page that names a developer the
+   database holds beside a place where it holds no row of that developer is read however low
+   it scores: it may be a new campus. **One in twenty under the cut is read anyway**, and
+   when the night ends those reads say what skipping costs and move the cut a step, down when
+   the estimate's upper end passes 2% of the useful pages. Launched on 12-08 from what had
+   been read by then, it would have set aside 63 pages a night to 12-22, a quarter of the
+   empty reads, and lost 5 of 620 useful ones. `tracker queue score` shows the cut, what it
+   is estimated to cost and what it set aside; `--undo` queues all of it again;
+   `TRACKER_PAGE_SCORE=false` turns it off.
 
 **Rules 4 to 6 are one step, shared.** Sync's extract phase and the nightly read of
 the queue (`tracker ingest queue`) tidy the queue with the same function,
@@ -1119,6 +1138,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Headlines-only feeds | `tracker/seed/feeds.toml` — `headlines_of`, `news_search`, `news_pages`; `tracker/ingest/search.py` — `SerperProvider.news`; `tracker/ingest/discover.py` — `news_headlines`, `search_news`, `_poll_news`, `_news_date`, `parse_headlines`, `follow_headlines`, `same_story`, `copies_headline`, `MAX_HEADLINE_LOOKUPS` |
 | A page no campus story can be in is set aside | `tracker/ingest/screen.py` — `not_news`, `file_kind`, `translation`, `site_kind`, `_NOT_NEWS_HOSTS`, `_QUOTE_PAGES`, `_LISTINGS`, `builder_aside`, `abroad`, `us_places`, `post_year`, `_CAMPUS_EVENT`, `off_topic`, `SET_ASIDE`, `summary`; `tracker/ingest/discover.py` — `set_aside_not_news`; `tracker/ingest/watch.py` — `_screened`, `judge`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue aside` |
 | A page set aside by its headline (`--screen`) | `tracker/ingest/headlines.py` — `KINDS`, `SYSTEM`, `STAMP`, `ASIDE`, `BATCH`, `judge`, `names_us_place`, `places_held`, `screen_queue`, `measure`; `tracker/ingest/screen.py` — `us_places`, `UsPlaces`; `tracker/cli/ingest.py` — `ingest_queue` (`--screen`), `_screen_headlines`; `tracker/cli/queue.py` — `queue screen`; `tracker/overnight.py` — `Options.screen` |
+| A new page set aside unread by its score | `tracker/ingest/pagescore.py` — `gate`, `Gate.judge`, `Held.new_campus`, `sampled`, `ASIDE`, `PUT_BACK`, `put_back`, `was_set_aside`, `is_set_aside`, `loss`, `tune`, `close_night`, `train`, `backtest`, `gave`; `tracker/ingest/crawl.py` — `extract_one(gate=)`, `run(gate=)`, `ExtractionOutcome.decision`; `tracker/ingest/records.py` — `IngestReport.set_aside`; `tracker/ingest/discover.py` — `_what_it_said`, `drop_same_story`; `tracker/conditions.py` — `pages`; `tracker/cli/ingest.py` — `_read(unscored=)`, `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue score`; `tracker/overnight.py` — `Night.morning_report`; `tracker/config.py` — `page_score` |
 | A story's second copy is set aside | `tracker/ingest/discover.py` — `drop_same_story`, `SAME_STORY`, `SAME_STORY_WORDS`, `SAME_STORY_WORDS_ACROSS_SITES`, `_headline`, `_page_key`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue duplicates` |
 | Pages nothing can read leave the queue, or go last | `tracker/ingest/discover.py` — `closed_domains`, `unreadable_test` (`refusing=`, `probing=`), `unreadable_now`, `prepare_queue`, `QueuePrep`, `discard_unreadable` (`refusing=`), `requeue_reopened`, `DISCARDED_UNREADABLE`, `DISCARDED_REFUSING`, `readable_first`, `pending(unreadable=)`, `retryable(unreadable=)`; `tracker/ingest/crawl.py` — `stale_sources(unreadable=)`; `tracker/cli/sync.py` — `sync` (extract, retry fill, refresh); `tracker/cli/ingest.py` — `ingest_queue`, `_print_prepared`; `tracker/cli/queue.py` — `queue unreadable`, `queue duplicates`; `tracker/ingest/enrich.py` — `run` |
 | Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |

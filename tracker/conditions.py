@@ -239,14 +239,19 @@ def pages(
 
     Returns the pages and how many were looked at. A page already read under
     :data:`STAMP` is passed over unless `again`. Only pages the news step settled —
-    found a campus or found none — are candidates: the others were never read.
+    found a campus or found none — or set aside unread by their score are candidates:
+    the text of the others was never seen. A page about a county's ban names no campus,
+    which is what the score looks for: of the 1,503 news pages a cut of 20 would have set
+    aside in the five weeks to 2026-12-22, 244 stated a rule, 58 the first page of one.
 
     `behind` is a status: the pages behind every rule now holding it, whenever read,
     for a prompt that changed what the status means. On 2026-11-10 "pledged" took in
     losing candidates' promises; it now means an official in office or elected.
     """
+    from tracker.ingest import pagescore
+
     query = select(IngestUrl.url, IngestUrl.title, IngestUrl.published_at).where(
-        IngestUrl.status.in_(("ok", "no_project"))
+        IngestUrl.status.in_(("ok", "no_project")) | pagescore.was_set_aside()
     )
     if behind:
         cited = (

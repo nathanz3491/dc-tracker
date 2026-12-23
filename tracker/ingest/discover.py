@@ -39,6 +39,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.config import Settings, get_settings, seed_path
+from tracker.ingest import pagescore
 from tracker.ingest.fetch import (
     MIN_USEFUL_CHARS,
     Fetcher,
@@ -1808,9 +1809,14 @@ def _what_it_said(
 
     A page served from the cache asked the publisher nothing. A page read before whose
     last re-read failed counts only if that re-read was refused: when it was read is
-    not recorded, so it cannot clear anything.
+    not recorded, so it cannot clear anything. One the page score set aside loaded, so
+    its publisher answered, though nothing read it.
     """
-    if via is None or via == "cache" or status not in _TRIED:
+    if via is None or via == "cache":
+        return None
+    if pagescore.is_set_aside(status, error):
+        return "read"
+    if status not in _TRIED:
         return None
     if status == "fetch_error":
         return "refused" if _refused(http_status, error) else None
@@ -1869,7 +1875,8 @@ def refusing_publishers(
             IngestUrl.error,
             IngestUrl.last_tried_at,
         )
-        .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache", IngestUrl.status.in_(_TRIED))
+        .where(IngestUrl.via.is_not(None), IngestUrl.via != "cache")
+        .where(or_(IngestUrl.status.in_(_TRIED), pagescore.was_set_aside()))
         .order_by(IngestUrl.last_tried_at.asc(), IngestUrl.id.asc())
     )
     for url, status, http_status, via, error, when in rows:
@@ -1967,10 +1974,11 @@ def drop_same_story(
     news.
 
     The copy kept is the one already read (`ok` or `no_project`: the model saw its
-    text), else the best queued copy: a readable one, with its full headline, queued
-    first. A set-aside copy is `skipped` with :data:`SAME_STORY` and the kept
-    address, not deleted, and it is put back when the copy kept failed or came back
-    thin: a paywall on the first site is not a reason to lose the story.
+    text) or set aside by the page score, which judged the text every copy holds; else
+    the best queued copy: a readable one, with its full headline, queued first. A
+    set-aside copy is `skipped` with :data:`SAME_STORY` and the kept address, not
+    deleted, and it is put back when the copy kept failed or came back thin: a paywall
+    on the first site is not a reason to lose the story.
 
     `apply=False` reports without writing, for `tracker queue duplicates`.
     """
@@ -1988,12 +1996,17 @@ def drop_same_story(
         kept_urls = list({row.error[len(SAME_STORY) :] for row in aside})
         status_of: dict[str, str] = {}
         for start in range(0, len(kept_urls), 500):  # SQLite caps bound parameters
-            for url, status in session.execute(
-                select(IngestUrl.url, IngestUrl.status).where(
+            for url, status, error in session.execute(
+                select(IngestUrl.url, IngestUrl.status, IngestUrl.error).where(
                     IngestUrl.url.in_(kept_urls[start : start + 500])
                 )
             ):
-                status_of[url] = status
+                # Its score settled the story, as a read that found nothing would have.
+                # Otherwise its copies come back the next night, to be fetched and scored
+                # again: 719 of the 1,613 pages a cut of 22 sets aside in five weeks were
+                # the kept copy of a story, with 2,298 others.
+                settled = pagescore.is_set_aside(status, error)
+                status_of[url] = "no_project" if settled else status
         for row in aside:
             if status_of.get(row.error[len(SAME_STORY) :]) not in _KEPT_HOLDS:
                 restored += 1
@@ -2041,7 +2054,9 @@ def drop_same_story(
     # Every page ever read, so two columns rather than whole rows: it is the largest
     # set this reads (15,600 rows on 2026-10-29), and nothing of it is written.
     for url, title in session.execute(
-        select(IngestUrl.url, IngestUrl.title).where(IngestUrl.status.in_(("ok", "no_project")))
+        select(IngestUrl.url, IngestUrl.title).where(
+            or_(IngestUrl.status.in_(("ok", "no_project")), pagescore.was_set_aside())
+        )
     ):
         note(url, title)
 

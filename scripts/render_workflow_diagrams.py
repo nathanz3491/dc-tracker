@@ -367,8 +367,8 @@ def enrich() -> Canvas:
         role="panel",
     )
     read = c.box(
-        844, 362, 186, 92, "Read and extract",
-        ["about this row only, and never", "founds a new row. A page", "unchanged since its last read", "is skipped for free", "(--reread asks anyway)"],
+        844, 362, 186, 140, "Read and extract",
+        ["about this row only, and never", "founds a new row. A page", "unchanged since its last read", "is skipped for free", "(--reread asks anyway); a new", "one that does not name this row", "and looks unlikely to give", "anything is set aside unread"],
         role="cool",
     )
     c.arrow([frame.right(-24), (825, frame.cy - 24), (825, 275), (844, 275)])
@@ -533,12 +533,19 @@ def sync() -> Canvas:
     for b in (feeds, watch, search, roster, archives):
         c.arrow([b.right(), (280, b.cy)])
 
+    score = c.box(
+        520, 472, 206, 72, "Its text, scored first",
+        ["a new page unlikely to give anything", "is set aside unread; one in twenty is", "read anyway, and the cut learns from it"],
+        role="teal", title_size=11.5,
+    )
+    c.arrow([(queue.x + queue.w, 520), (score.x, 520)], label="extract", label_dy=-9)
+
     gate = c.box(
         520, 560, 206, 164, "Identity arbiter",
         ["--verify-identity, on by default", "", "A row resembling one we already hold", "is rejected back to a model with the", "article extraction just read, and the", "suspected row's own details.", "One call, and nothing re-fetched.", "", "Unsure, erroring or short of 0.9?", "The row is created — it fails open"],
         role="red", title_size=13,
     )
-    c.arrow([queue.right(), (520, 642)], label="extract", label_dy=-6)
+    c.arrow([score.bottom(), gate.top()])
 
     rules = c.box(
         520, 744, 206, 110, "Rules for a place",

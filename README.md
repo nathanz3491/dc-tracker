@@ -323,6 +323,9 @@ first, so a publisher that relents, or that DeepSeek's fetch can read once its a
 has a balance, comes back with its pages ([how](docs/workflows/sync.md#a-publisher-that-refuses-every-read-is-learned-not-listed)). Everything
 published within the email's two-month window goes first, newest first, so what the
 email reports is days old rather than weeks; then articles naming no tracked campus.
+A new page whose text looks unlikely to give anything is set aside unread, about one news
+page in five, and the night learns from the one in twenty it reads anyway what that costs
+([the page score](docs/page-score.md)).
 Enrich reads for one row and creates none, so without this step nothing in the loop
 added a campus. Right after it, the first round reads the saved pages that may state a
 rule for a place rather than one campus — a state's permit pause, a town's ban — one
