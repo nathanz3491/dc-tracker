@@ -33,7 +33,7 @@ of what this file used to do:
   stored value or onto the page.
 
 **Every API call streams, and is read as though it had not.** A reply sent whole
-says nothing until it is finished, so a connection the proxy dropped could not be
+says nothing until it is finished, so a connection that had died could not be
 told from a long answer for ten minutes. Streamed, a live reply sends something every
 fraction of a second, and three minutes of silence (`deepseek_idle_timeout_s`) ends
 the attempt; :func:`assemble_stream` puts the chunks back into the whole-reply shape,
@@ -183,9 +183,10 @@ _RETIRED: list[tuple[float, httpx.Client]] = []
 #: The most retired clients kept open at once; one more closes the oldest early.
 #:
 #: Each holds up to two megabytes and a few idle sockets, and a network that answers
-#: some calls and drops others goes on retiring them. Set well above what has happened:
-#: 18 rebuilds in one ten-minute command, in the outage of 2026-12-01.
-MAX_RETIRED: int = 32
+#: some calls and drops others goes on retiring them: with six workers and every new
+#: connection refused, 41 to 45 in one minute in a test on 2026-12-23. Closing one early
+#: cuts off the replies still arriving on it, so the limit sits well above that.
+MAX_RETIRED: int = 128
 
 #: Guards `_CLIENTS` and `_RETIRED`.
 _CLIENTS_LOCK = threading.Lock()

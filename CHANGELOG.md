@@ -25,6 +25,24 @@ initial build of the v1 PRD.
   declares. The clean tiers' "read by a superseded prompt" goes by the same rule, so more
   rows count as settled (T3) from the first night. (`tracker/ingest/vintage.py`;
   `tracker/ingest/crawl.py` — `unchanged_reads`; `tracker/clean.py`; `tracker ingest reread`)
+- **One failed connection no longer freezes the five model replies beside it for three
+  minutes.** When one call failed on its connection, the tool closed the connection pool
+  all six workers share, believing the others were waiting on connections the proxy had
+  already dropped. Most were fine: seven in ten of those failures were a connection that
+  would not open, or was dropped before it answered. On the production host a worker is
+  not told that its connection was closed under it, so each healthy reply sat out the
+  180-second silence limit, was thrown away half-read, and was asked for and paid for
+  again. Since 11-24, 632 of the 658 "nothing sent for 180s" lines followed such a
+  rebuild; in the week to 12-22 it cost 31 minutes and 42 replies a night. The ten-minute
+  stalls of November, which streaming was brought in to shorten, were the same fault: all
+  258 came after a rebuild, and none in the 14,076 calls of commands that never had one.
+  New calls still get a fresh pool at once, but the old one now stays open until every
+  reply on it must have ended (13.5 minutes with the default settings); the next failure
+  after that, or the end of the command, closes it, and at most 128 are kept. A connection
+  that really has died is still given up on after the same three minutes. Workers that
+  start together also share one pool now, where six used to build six.
+  (`tracker/llm.py` — `reset_client`, `_client`, `close_clients`; `tracker/config.py` —
+  `deepseek_stream`; `tests/test_llm_timeout.py`)
 - **A misread figure no longer comes back when its page is read again.** The rule that rules
   out a repeat of a misread figure only looked at pages first fetched after the ruling. A page
   already on the row, read again by a newer prompt, writes its claim afresh and keeps its old
