@@ -234,6 +234,9 @@ night; `high` costs a few tenths of a yuan more, which is not the place to save.
 `--agent-effort` sets the agent loops' effort (logic, duplicates, enrich's agent) for
 the night, as `TRACKER_DEEPSEEK_AGENT_EFFORT`; unset, `.env` decides.
 
+Just before that, the replaced values likelier wrong than right are set to wait for a
+second report (`tracker checks swaps`, free; `tracker/swapcheck.py`).
+
 The morning report ends with every value the night changed (`tracker changes`
 against the snapshot taken before round 1), each with the sentence now behind it,
 so a person can read what the models did in a couple of minutes.
@@ -2098,6 +2101,12 @@ class Night:
         # quality counts above cannot see a wrong value that has a real quote; a reader
         # can, in the minutes this list takes to read. `tracker logic rule-out` takes
         # back a bad one.
+        # Before that list, the replacements likelier wrong than right are set to wait for
+        # a second report, so it shows what the rows hold by morning. See
+        # tracker/swapcheck.py.
+        if self.first_snapshot is not None and self.first_snapshot.is_file():
+            log.say("replaced values that wait for a second report")
+            self.tracker("checks", "swaps", "--against", self.first_snapshot, "--apply")
         log.say("what the night changed")
         if self.first_snapshot is not None and self.first_snapshot.is_file():
             self.tracker("changes", "--against", self.first_snapshot)

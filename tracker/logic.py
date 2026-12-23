@@ -1168,6 +1168,16 @@ def why_decided(
             "a first-hand report outranks a directory, wiki or digest, which only "
             "fills a field nothing first-hand states"
         )
+    if decided_by == "site power":
+        return (
+            "the other figure is the computing load alone, by its own sentence, and this "
+            "one is the whole site's power"
+        )
+    if decided_by == "second report":
+        return (
+            "the other figure would replace this one and has a single publisher or weaker "
+            "backing so far; it waits until a second publisher reports it"
+        )
     if decided_by == "credibility":
         return f"{winner_type} (weight {winner_weight}) beats {loser_type} (weight {loser_weight})"
     if decided_by == "recency":
@@ -1241,6 +1251,10 @@ def _decided_by(policy, winner, rival, claims) -> str:
         return "whole site"
     if getattr(winner, "tertiary", False) != getattr(rival, "tertiary", False):
         return "first-hand"
+    if getattr(winner, "yields", False) != getattr(rival, "yields", False):
+        return "site power"
+    if getattr(winner, "held", False) != getattr(rival, "held", False):
+        return "second report"
     if policy is Policy.FILL_ONLY:
         return "first seen"
     if policy is Policy.MAX:

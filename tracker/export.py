@@ -544,6 +544,9 @@ def _claims_json(
                     # One building's or phase's figure, by its own sentence: it fills
                     # the campus column only when nothing describes the whole site.
                     "part": claim.part,
+                    # It replaced the value above it and waits for a second publisher to
+                    # say the same (`swapcheck`).
+                    "held": claim.held,
                     "unconfirmed_reason": said.reason(source, field),
                     # The sentence recorded for THIS field only. Never the source's
                     # excerpt: that fallback belongs to `prov`, where it is labelled

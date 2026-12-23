@@ -92,6 +92,19 @@ initial build of the v1 PRD.
   answer settles is no longer put to the model at all (53 of 60 such fields).
   (`tracker/conflicts.py` — `JUDGES`, `disputes`; `tracker/answer_key.py` — `calls_right`;
   `tracker/triage.py`)
+- **A figure that would replace a stored one can be asked to wait for a second report.** 1,528
+  of the loop's changes since 11-13, drawn at random and judged by a stronger reader, give the
+  first fair measure of what it writes: 641 made a value right and 370 made one wrong. The
+  weak spot is replacement. Where the old value still had a report behind it, the
+  swap was close to a coin toss (148 better, 118 worse). A small model taught by those verdicts
+  now scores each night's replacements on what the row says of both figures, 0.69 (0.63 to
+  0.75) on campuses it has not seen, and the lowest three in ten wait: the row keeps its value,
+  the new claim stays on its citation, and a second publisher or the fall of the old report
+  lets it in. On the verdicts that keeps 51 right values for each 28 good changes it delays.
+  One in ten goes through anyway, logged with its probability, so later verdicts can tell
+  whether holding helps. Free, no new package. It takes over the question the suspicion score
+  was asked and could not answer. (`tracker/swapcheck.py`, `scripts/fit_swapcheck.py`,
+  `tracker checks swaps`; `tracker/upsert.py` — `contenders`; `docs/data-quality.md`)
 - **Enrich stops asking again about pages that held no campus.** The free check that a page
   has not changed since its last read covered only pages that gave a campus, so one that gave
   none was read again for every row a search turned it up for: 89 a night in the week to

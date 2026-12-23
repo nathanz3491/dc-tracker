@@ -561,6 +561,9 @@ class _Claim:
     #: bigger figure for the site's power stands (`it_load_beside_power`, set by
     #: `rank_claims`). Planned megawatts are the facility's power, so it gives way.
     yields: bool = False
+    #: True for a figure that replaced another and waits for a second report
+    #: (`swapcheck`): it stands only when nothing else states the field.
+    held: bool = False
     #: True for an announcement date no sentence prints, taken from its article's own date
     #: (`claim_meta` axis `dated_by`, `ingest.dateline`). It fills a gap and never
     #: argues; see :func:`_only_where_undated`.
@@ -632,6 +635,8 @@ def claims_by_field(sources: list[Source], *, settings: Any = None) -> dict[str,
 
 
 def _claims_by_field(sources: list[Source], *, settings: Any = None) -> dict[str, list[_Claim]]:
+    from tracker.swapcheck import held
+
     out: dict[str, list[_Claim]] = {}
     #: Values whose own sentence was read as another kind of figure
     #: (`_not_this_figure`), per field, for `_fallbacks_of_refused`.
@@ -692,6 +697,7 @@ def _claims_by_field(sources: list[Source], *, settings: Any = None) -> dict[str
                     as_of=_axis_in(meta, name, "as_of"),
                     quote=quotes.get(name),
                     by_article=_axis_in(meta, name, "dated_by") == "article",
+                    held=held(s, name, value),
                 )
             )
     _fallbacks_of_refused(out, refused)
@@ -784,6 +790,7 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
                 not c.part,
                 not c.tertiary,
                 not c.yields,
+                not c.held,
                 id(c) not in stale,
                 c.weight,
                 id(c) not in rough,
@@ -974,9 +981,9 @@ def stale_claims(claims: list[_Claim]) -> set[int]:
 def contenders(claims: list[_Claim]) -> list[_Claim]:
     """The claims a merge actually chooses among, in the order given.
 
-    Five filters, each a rule rather than a judgement, applied once here so that
+    Six filters, applied once here so that
     `resolve`, the conflict notes and the dispute finder cannot disagree about who
-    was in the contest:
+    was in the contest. The first five are rules rather than judgements:
 
     1. **A claim a decision ruled against is out**, whatever is left — see
        :data:`DECIDED_REASONS`.
@@ -997,6 +1004,10 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
        of anything yet.
     5. **The site's power beats its computing load**, for planned megawatts: see
        :func:`it_load_beside_power`, which marks the claims (`yields`).
+    6. **A held replacement waits.** A figure that replaced another, and that the swap
+       check found likelier wrong than right, stands aside until a second publisher
+       says it (`swapcheck`). Like the others it is passed over, never dropped: with
+       nothing else left it is the value.
 
     Every policy needs them, not just PREFER_WEIGHT: MAX, MIN and the phase ladder
     scan every claim, so without the fourth a directory's larger `mw_built` or
@@ -1011,6 +1022,8 @@ def contenders(claims: list[_Claim]) -> list[_Claim]:
         live = [c for c in live if not c.tertiary]
     if any(not c.yields for c in live):
         live = [c for c in live if not c.yields]
+    if any(not c.held for c in live):
+        live = [c for c in live if not c.held]
     return live
 
 

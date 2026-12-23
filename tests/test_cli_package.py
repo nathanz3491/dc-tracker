@@ -56,6 +56,7 @@ COMMANDS = {
     "checks draw",
     "checks mark",
     "checks show",
+    "checks swaps",
     "clean",
     "cloudflare",
     "company",

@@ -573,6 +573,8 @@ def _report(snap: Path) -> list[tuple[str, ...]]:
         ("duplicates", "mixed"),
         ("suspect", "train", "--snapshots", str(snap.parent)),
         ("news", "report", "--since", STARTED_UTC),
+        # Before the list of changes, so it shows what the rows hold by morning.
+        ("checks", "swaps", "--against", str(snap), "--apply"),
         ("changes", "--against", str(snap)),
         # Fifteen of the changes drawn for a person to judge (`tracker.spotcheck`).
         ("checks", "draw", "--against", str(snap)),

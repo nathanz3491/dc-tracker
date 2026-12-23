@@ -423,6 +423,8 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "answers load",
             # The nightly loop draws a sample; a person's answer to one is recorded.
             "checks draw",
+            # Holds the night's unlikeliest replacements until a second report.
+            "checks swaps",
             "checks mark",
             "export",
             "watch add",

@@ -790,6 +790,7 @@ class Statements:
         """field -> every claim about it, strongest first: `upsert.claims_by_field`'s
         answer, from the rows instead of the JSON."""
         from tracker import confidence
+        from tracker.swapcheck import held
         from tracker.upsert import (
             _CAPACITY_FIELDS,
             _DATE_PRECISION_FIELDS,
@@ -840,6 +841,7 @@ class Statements:
                         as_of=_axis(entry, "as_of"),
                         quote=row.quote,
                         by_article=_axis(entry, "dated_by") == "article",
+                        held=held(source, row.field, _claimed(row)),
                     )
                 )
         return rank_claims(out, settings=settings)

@@ -479,6 +479,57 @@ tranche's sentence, which on its own reads as stating another figure — Flexent
 15.25 MW beside a sentence saying 2.25 MW. The check shows the route ("the sum of 2
 tranches: …") above the sentence, so the arithmetic can be judged as arithmetic.
 
+## A replaced value can wait for a second report
+
+```bash
+tracker checks swaps --against <snapshot.db>          # what would wait, and why not the rest
+tracker checks swaps --against <snapshot.db> --apply  # the night runs this before its report
+```
+
+**What the changes are worth.** On 2026-12-23, 1,528 of the loop's changes since 11-13 were
+drawn at random and judged from the evidence on file by a stronger model than the loop's, a
+third of them twice with the disagreements settled. The spot check above stays a person's:
+these verdicts are kept apart from it and never counted in it.
+
+| what the change did | new value right | made right | made wrong |
+|---|---|---|---|
+| filled an empty field (389) | 71% | 253 | 91 |
+| replaced a value (888) | 57% | 307 | 225 |
+| emptied a field (251) | 63% | 81 | 54 |
+
+So the loop leaves the database better than it found it, 641 values made right against 370
+made wrong, and the weak spot is replacement. Where the old value still had a live report behind it, on
+campuses outside the answer key, swapping it was close to a coin toss: 148 better, 118
+worse. The merge takes the newest of equally good reports, and the newest is often about a
+phase, an older plan or the campus next door.
+
+**What tells the two apart is on the row**: how many publishers stand behind each figure,
+which was published last, whether either is undated, whether the figure shrank. A logistic
+regression on thirty such facts (`tracker/swapcheck.py`, weights in
+`tracker/seed/swapcheck.json`) scores 0.69 on campuses it has not seen, with a 95% interval
+of 0.63 to 0.75; the suspicion score, which was asked the same question, stayed at 0.5 on
+new nights. It learned from 200 answers on sixty famous campuses and from what an agent had
+chosen to re-read; this one from a random draw of the loop's own changes, with those sixty
+left out.
+
+**What it does.** At the end of the night every replaced value is scored, and the lowest
+three in ten wait: the row keeps the value it had, and the new claim stays on its citation,
+quoted and confirmed, marked *waiting for a second report*. Nothing is ruled out. Another
+publisher reporting the same figure scores it again with two behind it, and if the old
+reports fall away the waiting claim is the value. On the verdicts, for each 51 right values
+kept, 28 good changes come a report later.
+
+**One in ten it would hold goes through anyway**, chosen by the change itself and written to
+`data/runs/swaps.jsonl` with that probability. Without them no later verdict could say
+whether holding helps, because what it lets by is unlike what it stops. Refit with
+`scripts/fit_swapcheck.py` when there are new verdicts: fifteen spot checks a night become
+usable ones slowly, a few hundred judged at once quickly.
+
+Tried on the same verdicts and left out: fills (0.57 to 0.67, and holding one leaves a gap),
+emptied fields (0.62), and letting later reports do the judging. Up to six weeks on, only one
+swap in ten had been spoken to by another publisher. A later confirmation agreed with the
+verdict three times in four, and a later denial hardly more than half the time.
+
 ## A value no sentence states is not stored
 
 The evidence gate has always kept a value it could not confirm rather than delete

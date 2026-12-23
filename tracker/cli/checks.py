@@ -112,6 +112,77 @@ def draw_cmd(
         console.print(escape(line), soft_wrap=True)
 
 
+@checks_app.command("swaps")
+def swaps_cmd(
+    against: Annotated[
+        Path,
+        typer.Option(
+            "--against",
+            help="A copy of the database from before the night — the snapshot the nightly "
+            "loop takes before round 1.",
+        ),
+    ],
+    apply: Annotated[
+        bool, typer.Option("--apply", help="Hold them; without it, only show what would be.")
+    ] = False,
+) -> None:
+    """Hold the night's unlikeliest replacements until a second publisher reports them.
+
+    Every value that replaced another since the snapshot is scored on what the row says
+    of both figures: how many publishers, how recent, what the sentence is about
+    (`tracker/swapcheck.py`). The lowest-scoring part waits: the row keeps the value it
+    had, the new claim stays on its citation, and it counts again as soon as another
+    publisher says the same or nothing else is left. One in ten goes through anyway, so
+    that later verdicts can tell whether holding helps. Free: no model, no network. The
+    night runs it with `--apply` just before it lists what it changed.
+    """
+    from tracker import changes, spotcheck, swapcheck
+    from tracker.cli._shared import _db_path
+
+    if not against.is_file():
+        _fail(f"no snapshot at {against}")
+        return
+    night = spotcheck.night_of(against) or dt.date.today()
+    engine = _writable("checks swaps") if apply else _read_engine()
+    with session_scope(engine, commit=apply) as session:
+        report = swapcheck.check(session, changes._snapshot_rows(against), night, apply=apply)
+    if apply:
+        swapcheck.write_log(_db_path().parent / "runs", report, night)
+    if json_mode():
+        emit(
+            {
+                "night": night.isoformat(),
+                "applied": apply,
+                "note": report.note,
+                "passed_over": report.passed_over,
+                "decisions": [vars(d) for d in report.decisions],
+            }
+        )
+        return
+    if report.note:
+        console.print(f"[yellow]{escape(report.note)}[/yellow]")
+        return
+    console.print(
+        f"{len(report.decisions)} replaced value(s) scored: "
+        f"{report.count('held')} {'' if apply else 'would be '}held for a second report, "
+        f"{report.count('kept')} let stand, {report.count('explored')} let through by the "
+        f"draw, {report.count('stuck')} could not be held; {report.passed_over} not scored "
+        "(nothing left behind the old value, or a verified answer covers the field)"
+    )
+    for d in report.decisions:
+        if d.action != "held":
+            continue
+        shown = (spotcheck.fmt(d.field, d.before), spotcheck.fmt(d.field, d.after))
+        console.print(
+            escape(
+                f"  #{d.project_id} {d.label} | {d.field}: keeps {shown[0]}, "
+                f"{shown[1]} waits ({d.chance:.2f})"
+            )
+        )
+        if d.quote:
+            console.print(f"    [dim]{escape(d.quote[:180])}[/dim]")
+
+
 @checks_app.command("show")
 def show_cmd(
     night: Annotated[
