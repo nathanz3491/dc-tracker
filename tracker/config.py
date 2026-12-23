@@ -293,8 +293,8 @@ class Settings(BaseSettings):
     #: Stream API replies, so a dead connection shows itself in
     #: :data:`deepseek_idle_timeout_s` instead of :data:`deepseek_timeout_s`.
     #:
-    #: A non-streamed reply sends nothing until it is finished, so a connection the
-    #: proxy dropped looks exactly like a long answer: the call waited the full ten
+    #: A non-streamed reply sends nothing until it is finished, so a connection that
+    #: has died looks exactly like a long answer: the call waited the full ten
     #: minutes, three attempts in a row. It happened 9 to 31 times a night in
     #: November 2026, and because the passes then asked in waves of six, each wait
     #: held five finished answers idle with it — on 2026-11-20 the conditions step sat 25
@@ -302,6 +302,13 @@ class Settings(BaseSettings):
     #: while it is alive, so silence is a reliable sign it is not. The reply is put
     #: back together into the non-streamed shape, so nothing downstream knows.
     #: `false` sends every call whole, as before.
+    #:
+    #: The proxy was blamed for those waits, and it was this tool: after one failed
+    #: call it closed the connections its other workers were reading from, which it no
+    #: longer does (`tracker.llm.reset_client`). All 258 in the log from 11-07 to 11-23
+    #: came after that, and none in the 14,076 calls of commands where it never
+    #: happened. A connection does go quiet by itself now and then (26 times from 11-24
+    #: to 12-23), and that is what this is for.
     deepseek_stream: bool = True
 
     #: How long a streamed reply may go without sending anything, seconds.
