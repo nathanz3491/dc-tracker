@@ -740,9 +740,11 @@ def sync(
     # back, pages no campus story can be in and second copies of a story set aside.
     # The weekly check of a refusing publisher rides the nightly read, not this, and so
     # does turning the news watch's redirect links into pages: that night's read asks
-    # about the ones set aside here.
+    # about the ones set aside here. `limit` holds the pages an earlier night lost to a
+    # quarter of this run too: put back whole after a long outage, they would all go ahead
+    # of the finds and the backlog in the next night's read.
     with session_scope(engine, commit=not dry_run) as session:
-        prep = disc.prepare_queue(session, cache_dir)
+        prep = disc.prepare_queue(session, cache_dir, limit=limit)
     unreadable, discarded = prep.unreadable, prep.discarded
     with session_scope(engine, commit=False) as session:
         # known_first spends each LLM call on depth: a queued article covering a

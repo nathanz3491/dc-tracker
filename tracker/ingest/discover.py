@@ -2337,7 +2337,7 @@ def prepare_queue(
 
     prep = QueuePrep(unreadable=unreadable, refusing=refusing)
     prep.requeued = requeue_reopened(session, unreadable)
-    prep.lost = requeue_lost(session, limit=max(1, limit // LOST_SHARE) if limit else None)
+    prep.lost = requeue_lost(session, limit=None if limit is None else max(1, limit // LOST_SHARE))
     prep.discarded = discard_unreadable(session, unreadable, refusing=refusing)
     not_news, prep.unset = set_aside_not_news(session)
     prep.not_news = [reason for _, reason in not_news]
