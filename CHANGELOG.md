@@ -96,8 +96,9 @@ initial build of the v1 PRD.
   dates stood refused. One now stands when it is the article's own day or the day before, the
   page is no directory, a sentence of it announces the project, nothing first-hand on the row
   is more than two days older, and no sentence gives another date. 50 campuses get a first or
-  a finer date on the 12-23 copy; the sentence shown under one says *dated by its article*. (`tracker/ingest/dateline.py`; `tracker/upsert.py` —
-  `_only_where_undated`)
+  a finer date on the 12-23 copy. The sentence shown under one says *dated by its article*,
+  and so does the claim list where one gave way to a date a sentence states.
+  (`tracker/ingest/dateline.py`; `tracker/upsert.py` — `_only_where_undated`)
 - **The model that settles disputes can no longer rule out a verified value.** Nor can the
   agent or the automatic rules, for a year after the answer was recorded: the claim stands and
   the attempt is recorded. The model had struck 66 right claims on 9 verified answers since

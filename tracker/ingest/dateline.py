@@ -17,8 +17,9 @@ So such a date stands when all of these hold:
 
 That sentence is what the row cites. The merge takes the earliest announcement anybody
 reports, so a later article that calls an expansion "announced today" does not move a date
-already known. Re-deriving the 12-23 copy moved 97 rows without the last condition; of 30
-read by hand 27 were better and none worse.
+already known. Of the 97 dates this moved on the 12-23 copy, all read by hand, 15 were wrong,
+most of them an expansion's; so the merge lets such a date fill a gap or narrow a year and
+never argue (`upsert._only_where_undated`), and 50 still move, 3 of them wrongly.
 
 Pure: text and dates in, a sentence or None out. The reader applies it as it reads a page
 (`crawl.build_records`), and the nightly free step to the refusals already on file

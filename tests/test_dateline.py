@@ -127,6 +127,7 @@ def test_reading_a_page_keeps_the_date_its_sentence_does_not_state():
     assert "first_announced" not in source.unconfirmed
     assert source.quotes["first_announced"] == ANNOUNCED
     assert source.claims["first_announced"] == dt.date(2021, 6, 3)
+    assert source.claim_meta["first_announced"]["dated_by"] == "article"
 
 
 def test_reading_a_page_still_refuses_a_date_that_is_not_its_own():
@@ -245,3 +246,34 @@ def test_the_articles_day_fills_a_gap_or_narrows_a_year_and_nothing_else(
     recompute_from_sources(session, project)
 
     assert project.first_announced == expected
+
+
+def test_a_directory_seen_earlier_does_not_push_the_articles_day_out(session, tmp_path):
+    project, source = _refused(session, company="Yondr Group")
+    cache_path(source.url, tmp_path).write_text(PAGE, encoding="utf-8")
+    backfill.regate_scope(session, apply=True, articles=tmp_path)
+    _also(session, project, "https://www.datacentermap.com/y", dt.datetime(2020, 1, 15))
+    recompute_from_sources(session, project)
+    assert project.first_announced == dt.date(2021, 6, 3)
+
+
+def test_the_claim_list_says_which_date_is_only_its_articles(session, tmp_path):
+    """Set aside for a date a sentence states, it stood in the list beside "the earliest
+    anybody saw", an earlier day with nothing to say why it did not win."""
+    from tracker import export, facts
+
+    project, source = _refused(session, company="Yondr Group")
+    cache_path(source.url, tmp_path).write_text(PAGE, encoding="utf-8")
+    backfill.regate_scope(session, apply=True, articles=tmp_path)
+    _also(session, project, "https://other.example/x", dt.datetime(2026, 8, 1), "2022-03-09",
+          "announced on March 9, 2022")  # fmt: skip
+    recompute_from_sources(session, project)
+    session.commit()
+
+    told = export.claims_for(session, project.id)["first_announced"]["claims"]
+    assert {c["value"]: (c["is_winner"], c["by_article"]) for c in told} == {
+        "2022-03-09": (True, False),
+        "2021-06-03": (False, True),
+    }
+    claims = facts.Statements(project).claims_by_field()["first_announced"]
+    assert {str(c.value): c.by_article for c in claims} == {"2022-03-09": False, "2021-06-03": True}
