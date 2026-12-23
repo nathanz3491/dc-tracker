@@ -236,7 +236,7 @@ def test_the_night_asks_with_its_own_cap_and_ledger(tmp_path, monkeypatch):
 # --- the pause, and the night in brief ----------------------------------------------------
 
 
-def _losing(run, kind: str):
+def _losing(run, kind: str, what: str = "lost"):
     """A guard that finds one answer lost, read while the first `kind` pass ran."""
     from tracker.night.guard import GuardResult, Item
 
@@ -247,7 +247,7 @@ def _losing(run, kind: str):
             start = dt.datetime.fromisoformat(record.started) + dt.timedelta(seconds=30)
             read = start.astimezone(dt.UTC).replace(tzinfo=None)
             found.add(
-                Item(42, "investment_usd", "lost", "#42 investment_usd stopped being right", read)
+                Item(42, "investment_usd", what, "#42 investment_usd stopped being right", read)
             )
         return found
 
@@ -266,12 +266,20 @@ def test_a_search_pass_that_lost_an_answer_does_not_run_again_tonight(tmp_path):
     assert len(pipeline) == 2, "a pass that lost nothing keeps running"
 
 
-def test_a_lost_answer_the_news_read_does_not_pause_anything(tmp_path):
+@pytest.mark.parametrize(
+    ("kind", "what"),
+    [("news", "lost"), ("enrich", "filled")],
+    ids=["read by the news", "a field the key says to leave empty"],
+)
+def test_what_does_not_pause_a_search_pass(tmp_path, kind, what):
+    """The news is needed every night; and an answer that no source states a field may be
+    out of date, not wrong: nothing reopens it when one does."""
     run = make(tmp_path)
-    run.night.guard = _losing(run, "news")
+    run.night.guard = _losing(run, kind, what)
     go(run)
     assert "paused for the rest of the night" not in run.text
     assert len([c for c in run.stub.calls if "--t2" in c]) == 2
+    assert run.night.lost == ([("news", "", 42)] if what == "lost" else [])
 
 
 def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):

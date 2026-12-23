@@ -882,6 +882,122 @@ def test_each_moved_answer_carries_when_its_citation_was_read(tmp_path, migrated
     assert [i.read_at for i in earlier.items if i.kind == "lost"] == [None], "read before tonight"
 
 
+def _guarded(tmp_path, migrated_copy, before, tonight, *, answer="300"):
+    """`guard.check` of one campus whose planned MW moved from 300 (or empty) to 900.
+
+    `before` and `tonight` each get a session and write what the database held then."""
+    from tracker.db import make_engine, session_scope, take_snapshot
+    from tracker.models import AnswerKey, Project
+    from tracker.night import guard
+
+    db = migrated_copy(tmp_path / "tracker.db")
+    engine = make_engine(db)
+    with session_scope(engine) as s:
+        s.add(Project(id=1, name="A", company="Co", city="X", state="TX", dedup_key="co|a|TX",
+                      phase="announced", mw_planned=300.0 if answer else None))  # fmt: skip
+        s.flush()
+        s.add(AnswerKey(project_id=1, field="mw_planned", value=answer, status="verified",
+                        method="t"))  # fmt: skip
+        before(s)
+    engine.dispose()
+    first = tmp_path / "first.db"
+    assert take_snapshot(db, first) == []
+    engine = make_engine(db)
+    with session_scope(engine) as s:
+        s.get(Project, 1).mw_planned = 900.0
+        tonight(s)
+    engine.dispose()
+    return guard.check(db, first, since=dt.datetime(2026, 11, 6, 10, 0))
+
+
+_LAST_MONTH = dt.datetime(2026, 10, 6, 11, 0)
+_TONIGHT = dt.datetime(2026, 11, 6, 10, 28)
+
+
+def _cite(session, name: str, mw: int, **kwargs):
+    """A citation first fetched last month, and its page's row in the queue."""
+    import json as _json
+
+    from tracker.models import IngestUrl, Source
+
+    url = f"https://news.example/{name}"
+    session.add(Source(project_id=1, url=url, source_type="general_media", fetched_at=_LAST_MONTH,
+                       claims=_json.dumps({"mw_planned": mw}),
+                       quotes=_json.dumps({"mw_planned": f"a {mw} MW campus"}), **kwargs))  # fmt: skip
+    session.add(IngestUrl(url=url, run_id="t", status="ok", last_tried_at=_LAST_MONTH))
+
+
+def _visit(session, name: str) -> None:
+    from sqlalchemy import select
+
+    from tracker.models import IngestUrl
+
+    url = f"https://news.example/{name}"
+    session.scalar(select(IngestUrl).where(IngestUrl.url == url)).last_tried_at = _TONIGHT
+
+
+def test_a_page_read_again_from_its_saved_copy_names_the_step_that_read_it(tmp_path, migrated_copy):
+    """It keeps the date it was first fetched, so the step was never named: of the ten
+    answers lost from 12-16 to 12-23, two could be put to one."""
+    import json as _json
+
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    def read_again(s):
+        page = s.scalar(select(Source))
+        page.claims = _json.dumps({"mw_planned": 900})
+        page.quotes = _json.dumps({"mw_planned": "a 900 MW campus"})
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: _cite(s, "a", 300), read_again)
+    (lost,) = [i for i in found.items if i.kind == "lost"]
+    assert lost.read_at == _TONIGHT
+
+
+@pytest.mark.parametrize("lifted", [False, True], ids=["another struck", "its own ruling lifted"])
+def test_a_page_visited_and_found_unchanged_did_not_move_the_value(tmp_path, migrated_copy, lifted):
+    """A search pass visits every citation of the rows it works. A ruling moved this one:
+    blaming the visit would have paused the pass."""
+    import json as _json
+
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    ruled = {"unconfirmed_reasons": _json.dumps({"mw_planned": "superseded"})} if lifted else {}
+
+    def before(s):
+        _cite(s, "a", 300)
+        _cite(s, "b", 900, **ruled)
+
+    def tonight(s):
+        a, b = s.scalars(select(Source).order_by(Source.url)).all()
+        a.unconfirmed_reasons = _json.dumps({"mw_planned": "superseded"})
+        b.unconfirmed_reasons = None
+        _visit(s, "a")
+        _visit(s, "b")
+
+    found = _guarded(tmp_path, migrated_copy, before, tonight)
+    assert [i.read_at for i in found.items if i.kind == "lost"] == [None]
+
+
+def test_a_field_the_key_says_to_leave_empty_is_filled_not_lost(tmp_path, migrated_copy):
+    """The answer holds until a source states the field, and nothing reopens it then."""
+
+    def tonight(s):
+        _cite(s, "a", 900)
+        s.flush()
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: None, tonight, answer=None)
+    assert found.stopped_right == 1, "still counted"
+    assert [(i.kind, i.read_at) for i in found.items if i.kind != "unbacked"] == [
+        ("filled", _TONIGHT)
+    ]
+
+
 def test_the_check_counts_answers_lost_flips_back_and_values_with_nothing_behind(
     tmp_path, migrated_copy
 ):

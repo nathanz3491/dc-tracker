@@ -268,10 +268,20 @@ def test_the_nights_first_snapshot_is_found_among_the_backups(tmp_path, migrated
 def test_a_values_history_shows_each_night_and_each_citation_with_the_step_that_read_it(
     tmp_path, migrated_copy
 ):
+    from tracker.db import make_engine, session_scope
+    from tracker.models import IngestUrl, Source
+
     db, runs, first = _night_on_disk(tmp_path, migrated_copy)
+    engine = make_engine(db)
+    with session_scope(engine) as s:  # the news step read #1's older page again
+        s.add(IngestUrl(url=s.get(Source, 11).url, run_id="t", status="ok",
+                        last_tried_at=dt.datetime(2026, 12, 20, 10, 40)))  # fmt: skip
+    engine.dispose()
     reader = _reader(db, records=record_mod.read(runs / record_mod.FILENAME), snapshots=[first])
     text = reader.row_history(1, "mw_planned")
     assert text.startswith("<data>") and text.endswith("</data>")
+    assert ", last visited 2026-12-20 10:40 UTC during the news step of night" in text
+    assert text.count("last visited") == 1, "the page first read tonight was read once"
     assert "mw_planned now 900 MW" in text
     assert "2026-12-20 18:01: 300 MW" in text, "the night began at 300"
     assert re.search(r"\[s12\] 900 — confirmed, the value the row holds — .* during the news "

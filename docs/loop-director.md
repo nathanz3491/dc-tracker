@@ -315,11 +315,25 @@ the 43 with a verified answer the figure was right in 23 and wrong in 20; cleari
 them would have made 10 right and lost the 23. A rule keeping a ruled-out figure out
 would lose more answers than it gains, so a returned figure is left to the next ruling.
 
-**Every item names the step that moved it.** The check records when the citation
-behind each moved value was read; the night matches that time to the step running
-then, and says so — "read by the news step, round 1 (placed by the night; no director
-chooses it)" — or that no citation was read tonight, so a ruling, a merge or a re-derive
-moved it. The director reads these lines at each check-in and the morning report prints
-them on every night. On 2026-11-06, the first directed night, the director was told only
-"1 stopped being right", blamed the rulings, and ran six logic findings all night; the
-news read had moved the answer.
+**Every item names the step that moved it.** The check records when the page behind each
+moved value was read; the night matches that time to the step running then, and says so —
+"read by the news step, round 1 (placed by the night; no director chooses it)" — or that
+no citation was read tonight, so a ruling, a merge or a re-derive moved it. The director
+reads these lines at each check-in and the morning report prints them on every night. On
+2026-11-06, the first directed night, the director was told only "1 stopped being right",
+blamed the rulings, and ran six logic findings all night; the news read had moved the
+answer.
+
+It goes by when the page was **last read**, and only when what the page says about the
+field is new since the night began (since 2026-12-24). It used to go by the first
+download, which a page read again from its saved copy keeps: of the ten answers that
+stopped being right between 12-16 and 12-23 it could put two to a step, and this puts all
+ten. The second half matters because a search pass visits every citation of the rows it
+works and most are found unchanged; without it the pass would be blamed for what a ruling
+did to those rows.
+
+**A search pass that loses an answer is paused for the rest of the night**, in both test
+groups (`Night.watch_accuracy`), on the same attribution. A field the key says to leave
+empty does not count: such an answer holds only until a source states the field, and
+nothing reopens it when one does, so a filled one may be the key out of date rather than
+the fill wrong. It is still counted and listed.

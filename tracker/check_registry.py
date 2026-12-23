@@ -204,9 +204,8 @@ class Context:
 
         if source.project_id not in self._read_on:
             cited = select(Source).where(Source.project_id == source.project_id)
-            self._read_on[source.project_id] = last_reads(
-                self.session, list(self.session.scalars(cited))
-            )
+            read = last_reads(self.session, list(self.session.scalars(cited)))
+            self._read_on[source.project_id] = {pid: at.date() for pid, at in read.items()}
         return self._read_on[source.project_id].get(source.id)
 
     def events(self, project_id: int) -> list[Event]:

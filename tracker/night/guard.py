@@ -17,18 +17,36 @@ A directed night that loses two or more answers net is handed back to the fixed
 schedule (`tracker.overnight`); every night's report prints the check. Only the answer
 key counts toward that: the other two are for a reader to look into.
 
-**Each item says when the value now held was read** (`Item.read_at`): the read time of
-the citation behind it, when that citation was read tonight. The night matches it to
-the step that was running then, so the director is told which step moved an answer.
-On 2026-11-06 it was told only "1 stopped being right", blamed the rulings, and ran six
-logic findings all night; the answer had been moved by the news read, which no
-director chooses. A value with no citation read tonight was moved by a ruling, a merge
-or a re-derive.
+**Each item says when the value now held was read** (`Item.read_at`): when the page behind
+it was last read, if that was tonight and what it says about the field is new since the
+night began. The night matches it to the step that was running then, so the director is
+told which step moved an answer. On 2026-11-06 it was told only "1 stopped being right",
+blamed the rulings, and ran six logic findings all night; the answer had been moved by
+the news read, which no director chooses. A value with no such page was moved by a
+ruling, a merge or a re-derive.
+
+**Last read, not first downloaded**, since 2026-12-24. A page on file that is read again
+keeps the date it was first fetched, so the step that read it was never named. Of the ten
+answers that stopped being right between 12-16 and 12-23, two could be put to a step by
+the first date and all ten by the last; the pause of a search pass that loses an answer
+goes by the same time (`overnight.Night.watch_accuracy`) and was as blind. **And only when
+the statement is new**: a visit that finds a page unchanged moves the same clock and
+writes nothing, and a search pass visits every citation of the rows it works, so it would
+be blamed for what a ruling did to them. Of the 531 values that changed that week with a
+page behind them, 31 were like that.
+
+**A field the key says to leave empty that is filled is not a lost answer** (`Item.kind`
+`filled`). Such an answer holds only until some source states the field, and nothing
+reopens it when one does (`expiry.reopen_answers` needs a value to compare), so it may be
+the fill that is wrong or the key that is out of date. It is counted and listed like any
+other, but it does not pause a search pass: six of the ten were of this kind, and one of
+them, a 2029 online date for #1427, is probably real.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -45,10 +63,11 @@ class Item:
 
     project_id: int
     field: str
-    #: lost (an answer stopped being right), gained, flip (back to a week ago), unbacked.
+    #: lost (an answer stopped being right), filled (a field the key says to leave empty
+    #: was given a value), gained, flip (back to a week ago), unbacked.
     kind: str
     text: str
-    #: When the citation now behind the value was read (naive UTC), if tonight.
+    #: When the page now behind the value was read (naive UTC), if tonight.
     read_at: dt.datetime | None = None
 
 
@@ -124,28 +143,48 @@ def week_old(backups: Path, now: dt.datetime) -> Path | None:
     return best[1] if best else None
 
 
+def _statement(source: Any, field_name: str) -> tuple[Any, Any, Any]:
+    """What one reading of a page wrote about a field: the value, its sentence, and why it
+    is unconfirmed. Not a ruling made on it since, which no reading writes."""
+    from tracker.upsert import DECIDED_REASONS
+
+    def said(raw: str | None) -> Any:
+        try:
+            found = json.loads(raw or "{}")
+        except ValueError:
+            return None
+        return found.get(field_name) if isinstance(found, dict) else None
+
+    why = said(source.unconfirmed_reasons)
+    return said(source.claims), said(source.quotes), None if why in DECIDED_REASONS else why
+
+
 def _read_at(
-    session: Any, project_id: int, field_name: str, since: dt.datetime | None
+    session: Any, then: Any, project_id: int, field_name: str, since: dt.datetime | None
 ) -> dt.datetime | None:
-    """When the citation now behind a value was read, if that was at or after `since`."""
+    """When the page now behind a value was last read, if that was at or after `since` and
+    it did not already say the same in `then`, the database as the night began."""
     from sqlalchemy import select
 
-    from tracker import changes
+    from tracker import changes, expiry
     from tracker.models import Project, Source
 
     project = session.get(Project, project_id)
     if project is None or getattr(project, field_name, None) is None:
         return None
     url = changes.backing(project, field_name).url
-    if not url:
+    source = next((s for s in project.sources if s.url == url), None) if url else None
+    if source is None:
         return None
-    read = session.scalar(
-        select(Source.fetched_at)
-        .where(Source.project_id == project_id, Source.url == url)
-        .order_by(Source.fetched_at.desc())
-        .limit(1)
-    )
+    read = expiry.last_reads(session, [source]).get(source.id)
     if read is None or (since is not None and read < since):
+        return None
+    before = then.execute(
+        select(Source.claims, Source.quotes, Source.unconfirmed_reasons).where(
+            Source.project_id == project_id, Source.url == url
+        )
+    ).first()
+    if before is not None and _statement(before, field_name) == _statement(source, field_name):
         return None
     return read
 
@@ -169,8 +208,8 @@ def check(
 ) -> GuardResult:
     """Score the database against `before` (tonight's first snapshot) and `week`.
 
-    `since` is when the night began (naive UTC): a citation read after it is tonight's.
-    Without it, every citation behind a moved value counts as tonight's.
+    `since` is when the night began (naive UTC): a page read after it is tonight's.
+    Without it, every page behind a moved value counts as tonight's.
     """
     from sqlalchemy import select
 
@@ -179,9 +218,12 @@ def check(
     from tracker.models import Project
 
     out = GuardResult(week=week.name if week else "")
-    engine = open_db(db)
+    engine, first = open_db(db), open_db(before)
     try:
-        with session_scope(engine, commit=False) as session:
+        with (
+            session_scope(engine, commit=False) as session,
+            session_scope(first, commit=False) as then,
+        ):
             rows = answer_key.snapshot_rows(before)
             moved = answer_key.compare(session, rows)
             out.answers = answer_key.score(session).total.judged
@@ -191,14 +233,14 @@ def check(
                     kind, text = "gained", f"#{m.project_id} {m.field}: now right ({m.now_value!r})"
                 elif m.was == "right":
                     out.stopped_right += 1
-                    kind = "lost"
+                    kind = "lost" if m.was_value is not None else "filled"
                     text = (
                         f"#{m.project_id} {m.field}: was right ({m.was_value!r}), "
                         f"now {m.now} ({m.now_value!r})"
                     )
                 else:
                     continue
-                read = _read_at(session, m.project_id, m.field, since)
+                read = _read_at(session, then, m.project_id, m.field, since)
                 out.add(Item(m.project_id, m.field, kind, text, read))
 
             diff = changes.diff(before, session)
@@ -209,10 +251,10 @@ def check(
                     out.add(Item(c.project_id, c.field, "unbacked", text))
 
             if week is not None:
-                then = changes._snapshot_rows(week)
+                week_ago = changes._snapshot_rows(week)
                 start = changes._snapshot_rows(before)
                 for project in session.scalars(select(Project)):
-                    old, mid = then.get(project.id), start.get(project.id)
+                    old, mid = week_ago.get(project.id), start.get(project.id)
                     if old is None or mid is None:
                         continue
                     if old.dedup_key != project.dedup_key or mid.dedup_key != project.dedup_key:
@@ -224,10 +266,11 @@ def check(
                         if middle != now and now == was and was != middle:
                             out.flipped_back += 1
                             text = _flip_text(project.id, name, now, middle)
-                            read = _read_at(session, project.id, name, since)
+                            read = _read_at(session, then, project.id, name, since)
                             out.add(Item(project.id, name, "flip", text, read))
     finally:
         engine.dispose()
+        first.dispose()
     return out
 
 

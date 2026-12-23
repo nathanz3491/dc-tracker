@@ -189,7 +189,8 @@ THE PAUSE, since 2026-12-20. After each round of a fixed night the free accuracy
 runs, and a search pass whose reading made a verified answer wrong does not run again
 that night, in either group (`Night.watch_accuracy`). It replaces the director's
 hand-back, which counted answers moved by anything and would have fired on 6 of 17
-fixed nights from 11-15 to 12-17.
+fixed nights from 11-15 to 12-17. A page read again from its saved copy counts since
+2026-12-24 (`tracker.night.guard`).
 
 A ceiling in tokens (`--tokens`, still honoured) mostly counted cached prompt,
 which is billed at a fiftieth of the rate; about 93% of the money is the reply,
@@ -1981,10 +1982,12 @@ class Night:
         Replaces the director's hand-back on nights code plans. That counted answers
         lost by anything, and on 6 of 17 fixed nights from 11-15 to 12-17 it would have
         fired on churn no step chose. This acts only on an answer the answer key held
-        right that a search pass's reading made wrong tonight: that kind of pass does
-        not run again tonight, in either test group. On 12-02 an investment fill put a
-        wrong $15.3 billion on a campus, and the reaction then was to stop those fills;
-        this makes that reaction a rule. The other steps are left alone: their readings
+        right that a search pass's reading made wrong tonight, a page read again from its
+        saved copy included: that kind of pass does not run again tonight, in either test
+        group. On 12-02 an investment fill put a wrong $15.3 billion on a campus, and the
+        reaction then was to stop those fills; this makes that reaction a rule. A field the
+        key says to leave empty does not count, since nothing reopens such an answer when
+        a source does state it (`guard`). The other steps are left alone: their readings
         are the news and the rulings, which every night needs.
         """
         if self.guard is None or self.first_snapshot is None:

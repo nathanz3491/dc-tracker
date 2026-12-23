@@ -46,7 +46,7 @@ import sqlite3
 import textwrap
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -540,6 +540,7 @@ class Reader:
     def row_history(self, id: int, field: str) -> str:
         from sqlalchemy import select
 
+        from tracker.expiry import last_reads
         from tracker.models import Fact, Project
         from tracker.spotcheck import fmt
 
@@ -573,9 +574,10 @@ class Reader:
                     lines.append("no citation states this field")
                 else:
                     lines.append(f"what each citation states ({len(facts)}), oldest first:")
+                    last = last_reads(session, project.sources)
                     for fact in facts[:STATEMENTS_SHOWN]:
                         source = sources.get(fact.source_id) if fact.source_id else None
-                        lines.append(self._statement(fact, source, field))
+                        lines.append(self._statement(fact, source, field, last))
                     if len(facts) > STATEMENTS_SHOWN:
                         lines.append(f"… and {len(facts) - STATEMENTS_SHOWN} more")
                 lines.append("</data>")
@@ -609,7 +611,16 @@ class Reader:
             out.append(f"  {_when(stamp):%Y-%m-%d %H:%M}: {text}{changed}")
         return out
 
-    def _statement(self, fact: Any, source: Any, field_name: str) -> str:
+    def _reading(self, when: dt.datetime) -> str:
+        """When a page was read, and by which step, if one on record was running."""
+        during = step_at(self.records, when)
+        return f"{when:%Y-%m-%d %H:%M} UTC" + (
+            f" during the {during.kind} step of night {during.night}" if during else ""
+        )
+
+    def _statement(
+        self, fact: Any, source: Any, field_name: str, last: Mapping[int, dt.datetime]
+    ) -> str:
         from tracker import conflicts
         from tracker.answer_why import step_of
 
@@ -626,10 +637,12 @@ class Reader:
             status += ", the value the row holds"
         if source is None:
             return f"  (no citation) {value} — {status}"
-        during = step_at(self.records, source.fetched_at)
-        read = f"read {source.fetched_at:%Y-%m-%d %H:%M} UTC" + (
-            f" during the {during.kind} step of night {during.night}" if during else ""
-        )
+        read = f"read {self._reading(source.fetched_at)}"
+        # A page read again from its saved copy keeps its first date, and the later
+        # reading may be the one that wrote what it says now.
+        again = last.get(source.id)
+        if again is not None and again > source.fetched_at:
+            read += f", last visited {self._reading(again)}"
         try:
             where = urlsplit(source.url).hostname or source.url
         except ValueError:
