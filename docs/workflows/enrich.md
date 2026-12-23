@@ -213,7 +213,7 @@ debug log.
 | --- | --- | --- | --- |
 | derive | free, no network | once, before round 1 | Census reference data |
 | queue | free | every round | `ingest_url` rows still `discovered` |
-| retry | one fetch each | every round | this project's URLs in `RETRYABLE_STATUSES`, less any that failed the same way three times running (`discover.retryable`) |
+| retry | one fetch each | every round | this project's URLs in `RETRYABLE_STATUSES`, less any that failed the same way three times running, and less Google's redirect links, which nothing here may open (`discover.retryable`; [what becomes of those](sync.md#a-finds-google-link-becomes-its-page-before-the-queue-is-read)) |
 | archive | none when discovery walked the archives in the last 12 hours, else ~100 requests; once per batch | round 1 only | configured `[[sitemap]]` entries, read from discovery's walk when it is that recent |
 | search | one query each, sent once a run, capped at `MAX_QUERIES` = 12 | every round | Serper / Google / Brave / Bocha |
 | refresh | one fetch each | round 1 only | the project's own citations |

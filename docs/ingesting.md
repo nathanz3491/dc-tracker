@@ -209,9 +209,10 @@ flags that mean something to it. `--prompt`, `--browser`, `--dry-run`, `--no-cac
 - **`ingest crawl`** reads the links you name, even ones a previous run read: a link
   named by hand is one somebody wants read now. `--check` only tests that the model
   answers. `--force` makes `--urls` re-read links already read.
-- **`ingest queue`** is the nightly loop's read of the news. It tidies the queue first —
-  the same step `sync`'s extract phase takes ([the queue's rules](workflows/sync.md#where-the-queued-rows-come-from)) —
-  then reads it in order up to `--limit`. `--new-first` reads the recent news and the
+- **`ingest queue`** is the nightly loop's read of the news. It first turns the last three
+  days' finds that are Google redirect links into the pages they lead to ([below](#when-a-search-result-is-googles-link-and-not-the-page)),
+  then tidies the queue — the same step `sync`'s extract phase takes ([the queue's rules](workflows/sync.md#where-the-queued-rows-come-from)) —
+  and reads it in order up to `--limit`. `--new-first` reads the recent news and the
   articles naming no tracked campus first; `--screen` has a model read the headlines
   first and set aside the pages about a place abroad.
 - **`ingest reread`** and **`ingest recheck`** re-read articles this database already
@@ -627,6 +628,36 @@ allowed to be speculative precisely because storage is not.
 The official Custom Search JSON API is used rather than scraping result pages.
 Scraping would break Google's terms, and it would contradict this project's
 decision not to defeat other sites' access controls either — see below.
+
+### When a search result is Google's link and not the page
+
+Most of what Serper's news search returns is `https://www.google.com/goto?url=...`, a
+redirect Google's `robots.txt` forbids us to open: from 2026-11-18 to 12-23 that was
+70-86% of what the nightly news watch found, and next to none of it was read. Before it
+reads anything, `tracker ingest queue` now asks Serper's own resolver what page each of
+those links leads to. It needs only the Serper key, costs no search credit, and prints
+what came of it:
+
+```
+1,409 Google redirect link(s) among the finds of the last 3 days, 498 headline(s): ...
+```
+
+A link that could not be turned into its page is set aside, never read, and asked about
+again on the next two nights. When a fifth or more of a night's finds stay links, the
+morning's `tracker news report` says **NEWS LINKS NOT OPENED**, and the lines `ingest
+queue` printed say why: the resolver did not answer, or refused the key.
+
+Links older than three days are left alone, because every page brought back is a page to
+pay for reading. To take a backlog on purpose, on the machine that holds the database:
+
+```bash
+python scripts/resolve_goto_links.py                    # dry run: what each would become
+python scripts/resolve_goto_links.py --days 7 --apply   # the last week's
+python scripts/resolve_goto_links.py --apply            # all of it
+```
+
+The rules it follows, and why, are in
+[the sync workflow](workflows/sync.md#a-finds-google-link-becomes-its-page-before-the-queue-is-read).
 
 ## Why DataCenterDynamics is not read
 

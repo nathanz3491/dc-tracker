@@ -574,6 +574,10 @@ class SerperProvider:
         are both closed to us: an API this project pays for, about $0.001 a page,
         rather than a page anybody's `robots.txt` governs. Search a publisher by
         name: `site:` returns its profile and directory pages, undated, not its news.
+
+        Since 2026-11-18 most of the links it returns are Google's redirects, not the
+        pages. `tracker.ingest.links` turns them into pages before the queue is read, and
+        not here: a link is ready for that about 30 seconds after its search.
         """
         response = self._post(
             self.NEWS_ENDPOINT,

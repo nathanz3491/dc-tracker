@@ -913,6 +913,10 @@ def _screened(hits: list[Any], query: Query, *, now: dt.datetime):
     read -- and of the 42 tried, one produced a citation. The queue sets the waiting
     ones aside (`discover.set_aside_not_news`); these are never queued at all.
 
+    **A Google redirect link passes**, because its address says nothing of the page it
+    leads to. The rules about the address are asked once that is known, before the queue
+    is read (`links.resolve_queue`).
+
     **A page on a publisher learned as refusing every read is still queued**
     (`discover.refusing_publishers`). The watch's finds are most of a night's failed
     reads -- 365 of the 400 on 2026-10-27 -- but what wastes a slot is reading one, and

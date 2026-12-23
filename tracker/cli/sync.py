@@ -738,7 +738,9 @@ def sync(
     # The queue is tidied first, by the same steps and in the same order as the
     # nightly queue read (`tracker ingest queue`): unreadable pages discarded or put
     # back, pages no campus story can be in and second copies of a story set aside.
-    # The weekly check of a refusing publisher rides the nightly read, not this.
+    # The weekly check of a refusing publisher rides the nightly read, not this, and so
+    # does turning the news watch's redirect links into pages: that night's read asks
+    # about the ones set aside here.
     with session_scope(engine, commit=not dry_run) as session:
         prep = disc.prepare_queue(session, cache_dir)
     unreadable, discarded = prep.unreadable, prep.discarded
@@ -812,8 +814,8 @@ def sync(
     if discarded:
         console.print(
             f"[dim]{discarded} candidate(s) {'would be' if dry_run else 'were'} discarded: "
-            "on publishers marked closed in seed/feeds.toml or refusing every read, with "
-            "nothing cached[/dim]"
+            "on publishers marked closed in seed/feeds.toml or refusing every read, or "
+            "behind a Google redirect link, with nothing cached[/dim]"
         )
 
     if not pending_urls:
@@ -1811,10 +1813,12 @@ def news_report(
     "found" is a read that changed something (`ok`). "failed" was tried and not read —
     the page would not load, or the model's reply was unusable — and "aside" left the
     queue unread: a second copy of a story, a publisher closed to us or refusing every
-    read, a headline with no article. The delay is from publication to
-    the database, for what was read with a date. A line warns when no discovery ran,
-    when a feed's newest entry is over 45 days old, when fresh news is still waiting
-    in the queue, and when search credit will not last a fortnight at tonight's rate.
+    read, a headline with no article, a Google redirect link. The delay is from
+    publication to the database, for what was read with a date. A line warns when no
+    discovery ran, when a feed's newest entry is over 45 days old, when fresh news is
+    still waiting in the queue, when a fifth or more of what the news watch found is
+    still behind Google redirect links nobody could turn into a page, and when search
+    credit will not last a fortnight at tonight's rate.
     """
     import datetime as dt
 

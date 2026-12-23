@@ -733,7 +733,8 @@ def queue_unreadable(
     limit: Annotated[int, typer.Option("--limit", help="Examples to print.")] = 10,
 ) -> None:
     """Queued pages no fetch will read, with nothing cached: on publishers marked closed
-    in `seed/feeds.toml`, or learned as refusing every read.
+    in `seed/feeds.toml`, or learned as refusing every read, or behind a Google redirect
+    link that has not been turned into its page (`ingest queue` does that).
 
     A closed publisher refuses every client this project is willing to be. A refusing
     one has refused the last `discover.REFUSING_AFTER` pages asked of it, on at least
