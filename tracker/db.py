@@ -516,6 +516,7 @@ def _pid_alive(pid: int) -> bool:
             ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
             capture_output=True,
             text=True,
+            errors="replace",  # its words are in the console's code page, not always ours
             check=False,
         ).stdout
         return str(pid) in out
