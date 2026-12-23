@@ -582,6 +582,19 @@ def test_a_rotation_cut_short_is_finished_by_the_next_with_no_night_doubled(
     assert sorted(p.name for p in tmp_path.iterdir()) == [p.name for p in files]
 
 
+def test_an_old_night_quoted_in_a_later_one_costs_neither(tmp_path):
+    """A line that only looks like the opening of a night moved out long ago: what follows
+    it goes to that month's file, beside the real night and never in its place."""
+    log, kept = tmp_path / "overnight.log", tmp_path / "overnight-202611.log"
+    november = _logged("2026-11-30")
+    kept.write_text(november, encoding="utf-8", newline="\n")
+    quoting = _logged("2026-12-05", november.splitlines()[1] + "\nso the note said\n")
+    log.write_text(quoting, encoding="utf-8", newline="\n")
+    overnight.rotate_log(log, dt.date(2027, 1, 1))
+    text = "".join(p.read_text(encoding="utf-8") for p in overnight.log_files(log))
+    assert sorted(text.splitlines()) == sorted((november + quoting).splitlines())
+
+
 def test_rotating_an_absent_log_or_one_with_no_night_does_nothing(tmp_path, capsys):
     log = tmp_path / "overnight.log"
     assert overnight.rotate_log(log, dt.date(2026, 12, 24)) == [] and not log.exists()
