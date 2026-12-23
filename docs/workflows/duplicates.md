@@ -276,7 +276,10 @@ decides a value only where two copies of one article disagree — the survivor's
 stands and the other is named in its notes. An investment figure only the search
 agent found stays 待确认 on the way over, so a merge cannot make it the campus's, and a
 citation the article reader has read too counts as the reader's, so what the reader
-quoted there is not held back with it. A reader who pressed ☆ on the folded
+quoted there is not held back with it. Where the other copy has ruled that figure out or
+refused it, the ruling or refusal wins whichever row survives, with the day it was made
+and by whom; until 2026-12-24 the survivor's copy stood, the ruling was lost and the
+figure was offered to a person to confirm. A reader who pressed ☆ on the folded
 row keeps following the campus: the watch moves to the survivor before the row is
 deleted, rather than going with it. So do the decisions people and the nightly
 review made about the folded row that live outside its citations: how its tranches

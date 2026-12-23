@@ -3169,10 +3169,9 @@ function ClaimTable({ claims, field, initiallyOpen = false }) {
           ${env.why
             ? html`<p style=${{ margin: 0, fontSize: 12, color: "var(--muted-foreground)" }}>
                 <strong>why this one:</strong> ${env.why}</p>`
-            : env.unquoted_rivals
+            : env.set_aside
             ? html`<p style=${{ margin: 0, fontSize: 12, color: "var(--muted-foreground)" }}>
-                ${env.unquoted_rivals} claim${env.unquoted_rivals === 1 ? "" : "s"} disagree, but
-                none had a usable quote, so only the quoted ones were counted.</p>`
+                ${env.set_aside}</p>`
             : html`<p style=${{ margin: 0, fontSize: 12, color: "var(--muted-foreground)" }}>
                 ${env.claims.length} claims, none in conflict — different scopes rather than a
                 disagreement.</p>`}

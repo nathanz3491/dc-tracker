@@ -895,7 +895,7 @@ def _gapfill_batch(
             tally["errored"] += 1
             console.print(f"  {head}  [yellow]{out.verdict}[/yellow]")
         for line in out.kept:
-            console.print(f"      [dim]{escape(line[:160])}[/dim]")
+            console.print(f"      [dim]{escape(line[:240])}[/dim]")
         # Printed even on success: a refusal is the evidence gate working, and a
         # run that quietly dropped four of five facts should look different from
         # one that stored them all.
@@ -928,7 +928,8 @@ def _gapfill_batch(
     if tally["asked_nothing"]:
         console.print(
             f"  [dim]{tally['asked_nothing']} row(s) asked nothing — every field either "
-            f"filled or already looked for {max_attempts}x without success[/dim]"
+            f"filled, already looked for {max_attempts}x without success, or answered today "
+            "with nothing usable[/dim]"
         )
     unsearched = out_of_searches() if got.stopped else ""
     if unsearched:

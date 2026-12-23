@@ -937,8 +937,9 @@ of the other ways. Building, developing or expanding between the purchase and th
 figure makes it the project's cost ("plans to acquire land and build a data center
 for $500 million"), so that is not a price. Every one of these rules also reads a
 figure written in words ("63.5 million dollars", "USD 11bn"); before that date, none
-did. The same rule re-runs over stored claims every night in `backfill scope`; a
-stored value moves when its row is next re-derived.
+did. The same rule re-runs over stored claims every night in `backfill scope`,
+the search agent's own finds among them; a stored value moves when its row is next
+re-derived.
 
 **A figure for more than the campus is never the campus's value either.** "A $22.3
 billion energy infrastructure campus", a power station converted into "an energy and

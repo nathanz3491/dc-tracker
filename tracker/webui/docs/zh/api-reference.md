@@ -154,7 +154,7 @@ API 第 1 版的全部接口。所有接口都是 `GET`，以 JSON 返回，地�
 | `field`、`value`、`number`、`unit` | 字段、按原样陈述的值、可作为数字时的数值，以及单位（`MW`、`USD`、`date`……）。 |
 | `tier`、`reason` | 可信程度：`confirmed`、`directory`、`derived`、`inferred`、`unconfirmed` 或 `ruled_out`，以及未确认时的原因。 |
 | `held` | 是否为园区所显示的值。 |
-| `as_of`、`source_url`、`source_type`、`quote`、`axes` | 何时成立、引用、原句，以及读取时的范围、界限和计量口径。 |
+| `as_of`、`source_url`、`source_type`、`quote`、`axes` | 何时成立、引用、原句，以及读取时的范围、界限和计量口径。`axes` 中的 `agent_only` 表示这个数字只由追踪系统自己的搜索找到；任何字段都不会采用它。 |
 
 ```json
 {

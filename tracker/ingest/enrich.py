@@ -316,8 +316,9 @@ def _unasked(
     max_attempts: int,
 ) -> set[str]:
     """The fields a harvest sends no query for: ones already looked for without success on
-    a row that has gained no news since, and ones the run was not asked about."""
-    skip = set(attempts.exhausted(project, max_attempts=max_attempts))
+    a row that has gained no news since, ones answered today with nothing usable, and ones
+    the run was not asked about."""
+    skip = attempts.resting(project, max_attempts=max_attempts)
     if want_fields is not None:
         skip |= {s.field for s in gaps if s.field not in want_fields}
     return skip
@@ -1276,7 +1277,8 @@ def pursuable(
 
     `fields` narrows the question (the T2 gaps, say); by default it is every gap.
     Empty means there is nothing left worth a harvest or an agent call until a field
-    `tracker.attempts` retired reopens (`attempts.exhausted`).
+    `tracker.attempts` retired reopens (`attempts.exhausted`), or until tomorrow for one
+    answered today with nothing usable (`attempts.resting`).
     """
     from tracker.gapfill import FILLABLE_FIELDS
 
@@ -1284,9 +1286,7 @@ def pursuable(
         return set()
     gaps = {s.field for s in for_project(project) if s.is_gap} if fields is None else fields
     open_ = gaps & FILLABLE_FIELDS
-    if max_attempts > 0:
-        open_ -= attempts.exhausted(project, max_attempts=max_attempts)
-    return open_
+    return open_ - attempts.resting(project, max_attempts=max_attempts)
 
 
 def worth_a_pass(

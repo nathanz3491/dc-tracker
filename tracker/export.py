@@ -21,6 +21,7 @@ import csv
 import datetime as dt
 import io
 import json
+from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,7 +36,7 @@ from tracker import facts as facts_mod
 from tracker import parties as parties_mod
 from tracker.models import Project
 from tracker.upsert import NOTE_PREFIX, SOURCE_NOTE_PREFIX
-from tracker.vocab import bound_from_quote
+from tracker.vocab import AGENT_ONLY, bound_from_quote
 
 if TYPE_CHECKING:
     from tracker.gaps import Said
@@ -118,7 +119,8 @@ CSV_COLUMNS: tuple[str, ...] = (
 #: quotes its buyer, which is then shown as 待确认. Additive.
 #: 14 adds `claims_by_field.<field>.claims[].waiting` — true for a claim that would have
 #: replaced the stored value and waits for a second publisher to report the same — and
-#: `by_article`, true for an announcement date that is its article's own day. Additive.
+#: `by_article`, true for an announcement date that is its article's own day. Its
+#: `set_aside`, which counts the claims left out by the reason, replaces `unquoted_rivals`.
 JSON_SCHEMA_TAG = "tracker/14"
 
 FORMATS = ("md", "csv", "json", "html")
@@ -488,7 +490,11 @@ def _claims_json(
       seen. Ask `resolve_field`.
     * **`decided_by` is only filled when there is a real rival.** Hyperion's $10B,
       $27B and $50B are three *scopes*, not a disagreement, and labelling that
-      "credibility won" would be a plausible sentence and the wrong one.
+      "credibility won" would be a plausible sentence and the wrong one. Nor is a claim
+      that was never in the running a rival: on 2026-12-23 the page explained a choice
+      over a figure only the search agent had found on 5 campuses ("kept the newer
+      reading (2026-09-15 over 2026-10-05)"), and between two ruled-out claims, with
+      neither kept, on 147 fields. Those are counted and named in `set_aside`.
 
     Every claim, its sentence and its 待确认 reason are read from the fact table
     (`facts.Statements`), not the citations' JSON — the rows `tracker export facts`
@@ -584,27 +590,57 @@ def _claims_json(
             envelope["stored_differs"] = True
             envelope["claims_say"] = chosen
 
-        confirmed = [c for c in claims if c.confirmed] or claims
-        rival = next(
-            (c for c in confirmed[1:] if values_conflict(confirmed[0].value, c.value)), None
-        )
+        running = [c for c in claims if not c.decided_against]
+        weighed = [c for c in running if c.confirmed] or running
+        rival = next((c for c in weighed[1:] if values_conflict(weighed[0].value, c.value)), None)
         if rival is not None:
             code, why = decision(
-                FIELD_POLICY.get(field, Policy.PREFER_WEIGHT), confirmed[0], rival, confirmed
+                FIELD_POLICY.get(field, Policy.PREFER_WEIGHT), weighed[0], rival, weighed
             )
             envelope["decided_by"] = code
             envelope["why"] = why
-        elif len(confirmed) < len(claims):
-            # No rival among the quoted claims, but unquoted ones that disagree are
-            # not "different scopes" — they were left out for having no usable
-            # quote. The panel said the first when it meant the second.
-            envelope["unquoted_rivals"] = sum(
-                1
-                for c in claims
-                if not c.confirmed and values_conflict(confirmed[0].value, c.value)
-            )
+        elif aside := _set_aside(field, claims, weighed, said, by_url):
+            # Claims that disagree and were left out are not "different scopes", which is
+            # what the panel says when nothing else is.
+            envelope["set_aside"] = aside
         out[field] = envelope
     return out
+
+
+def _set_aside(
+    field: str, claims: list, weighed: list, said: Said, by_url: dict[str, Any]
+) -> str | None:
+    """Why the claims that disagree with the kept one were never weighed against it.
+
+    None when every claim was weighed or agrees. With nothing `weighed` the field has no
+    kept claim at all, and every one of them is accounted for.
+    """
+    from tracker.confidence import values_conflict
+    from tracker.upsert import DECIDED_REASONS, _answered, _withheld
+
+    def because(claim: Any) -> str:
+        source = by_url.get(claim.url)
+        why = said.reason(source, field)
+        if why in DECIDED_REASONS:
+            return "ruled out"
+        if why == "build_out":  # this campus's date, of something else
+            return "refused as the date the whole campus is finished"
+        if _answered(field, why):
+            return "refused as not this campus's figure"
+        if why == AGENT_ONLY or (why is None and source and field in _withheld(source)):
+            return "found only by the search agent, which may not set this field"
+        return "without a usable quote"
+
+    compared = {id(c) for c in weighed}
+    counts = Counter(
+        because(c)
+        for c in claims
+        if id(c) not in compared and (not weighed or values_conflict(weighed[0].value, c.value))
+    )
+    if not counts:
+        return None
+    named = "; ".join(f"{n} {words}" for words, n in sorted(counts.items()))
+    return f"Not weighed against it: {named}." if weighed else f"None of these is used: {named}."
 
 
 def _same_value(a: Any, b: Any) -> bool:

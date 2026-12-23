@@ -49,6 +49,14 @@ The article that reopened the field had been read, and was silent on it. A field
 fewer than two looks never waits, so a row still owed one is always asked: the second
 empty look is what settles a field as not stated (`gaps.unpublished`).
 
+**An answer that could not be used is not an attempt, and is not asked for again the
+same night.** When every fact the agent reports fails the quote check, nobody has shown
+that nothing was published, so it counts toward no cap. It was not written down at all
+either, and the night's next pass asked the same row again: 22 times from 2026-12-18 to
+12-22, 14 of them to fail the same way and 2 to fill the field. Such a field now carries
+a line of its own with the day (:func:`note_unusable`) and rests until the next one
+(:func:`resting`).
+
 Placeholder and derived citations are excluded deliberately. A Census row confirming a
 county is not new testimony about a campus, and a placeholder seed URL is not
 testimony at all — counting either would reopen a field on the strength of nothing,
@@ -85,6 +93,13 @@ _ATTEMPT: Final[re.Pattern[str]] = re.compile(
     r"(?:(?P<day>\d{4}-\d{2}-\d{2})[ \t]+\S+[ \t]+)?"
     r"found nothing for `(?P<field>[a-z][a-z0-9_]*)`: "
     r"attempt (?P<count>\d+), (?P<citations>\d+) citation"
+)
+
+#: The line for an answer that could not be used. Its own shape, so that nothing which
+#: counts attempts can read it as one.
+_UNUSABLE: Final[re.Pattern[str]] = re.compile(
+    r"(?P<day>\d{4}-\d{2}-\d{2})[ \t]+\S+[ \t]+"
+    r"gave no usable answer for `(?P<field>[a-z][a-z0-9_]*)`"
 )
 
 
@@ -224,14 +239,40 @@ def owed(project: Any, fields: set[str], *, max_attempts: int = DEFAULT_MAX_ATTE
     return {f for f in fields if f not in seen or seen[f].attempts < max_attempts}
 
 
+def unusable_since(project: Any, day: dt.date) -> set[str]:
+    """Fields the agent answered for on or after `day` with nothing that could be used."""
+    return {
+        found["field"]
+        for found in _UNUSABLE.finditer(getattr(project, "notes", "") or "")
+        if (_day(found["day"]) or dt.date.min) >= day
+    }
+
+
+def resting(project: Any, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> set[str]:
+    """Fields not worth a call now: searched out, or answered today with nothing usable.
+
+    What a pass leaves out of its questions. Whether a field counts as answered is
+    :func:`exhausted` alone, which this must never widen: T2 reads that. A cap of 0 asks
+    every time.
+    """
+    from tracker.models import utcnow
+
+    if max_attempts <= 0:
+        return set()
+    return exhausted(project, max_attempts=max_attempts) | unusable_since(project, utcnow().date())
+
+
 def asked_since(project: Any, day: dt.date) -> bool:
     """Whether any field of this row was looked for on or after `day`.
 
     A row asked about earlier the same night has had its search: its pages are the
-    same pages, and a second pass would pay to be told the same nothing. A line that
-    never said when it was written counts as not asked, so it does not hide a row.
+    same pages, and a second pass would pay to be told the same nothing. So has one
+    whose answer could not be used. A line that never said when it was written counts as
+    not asked, so it does not hide a row.
     """
-    return any(a.day is not None and a.day >= day for a in attempts(project).values())
+    return any(a.day is not None and a.day >= day for a in attempts(project).values()) or bool(
+        unusable_since(project, day)
+    )
 
 
 def record(
@@ -266,9 +307,35 @@ def record(
     project.notes = "\n".join(kept)
 
 
+def note_unusable(
+    project: Any, fields: list[str] | tuple[str, ...] | set[str], *, by: str = "agent"
+) -> None:
+    """Note that an answer about these fields could not be used, and on which day.
+
+    One line per field, rewritten, beside the field's attempt line and never instead of
+    it: the count of real looks stays what it was.
+    """
+    from tracker.models import utcnow
+
+    if not fields:
+        return
+    kept = [
+        line
+        for line in (getattr(project, "notes", "") or "").splitlines()
+        if line.strip() and not ((was := _UNUSABLE.search(line)) and was["field"] in fields)
+    ]
+    kept += [
+        f"{utcnow().date()} {by} gave no usable answer for `{field}`: not counted as a look, "
+        "asked again another night"
+        for field in sorted(fields)
+    ]
+    project.notes = "\n".join(kept)
+
+
 def _line_field(line: str) -> str | None:
-    """The field an attempt line is about, or None for any other note."""
-    found = _ATTEMPT.search(line)
+    """The field an attempt line is about, or None for any other note. An unusable answer's
+    line counts: once the field has really been looked for, it says nothing any more."""
+    found = _ATTEMPT.search(line) or _UNUSABLE.search(line)
     return found["field"] if found else None
 
 
@@ -281,7 +348,10 @@ __all__ = [
     "attempts",
     "evidence_count",
     "exhausted",
+    "note_unusable",
     "owed",
     "published_since",
     "record",
+    "resting",
+    "unusable_since",
 ]

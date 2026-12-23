@@ -349,7 +349,15 @@ them to empty. See `docs/data-quality.md`, "A value no sentence states is not st
 sentence says. The search agent may look for investment and never set it, and a rule
 kept by the citation's writer is lost the moment the figure is folded into somebody
 else's citation, by an article the row already cites or by a row merge. Filed as 待确认,
-the figure carries the rule with it.
+the figure carries the rule with it. A find whose sentence is a purchase price is filed
+under that instead, and the claim's envelope keeps that only the agent vouches for it:
+the nightly step that takes such a refusal back when its rule changes would otherwise make
+it a quoted figure of the article reader's, and the campus's investment.
+
+**A re-read keeps what the agent found and drops what it does not repeat of its own.** The
+two look alike and are not. A value the new reading left out may be one it no longer
+trusts, and keeping it would hide that (the comment above `upsert.reinstate`). A find
+sets nothing: it waits for a person, and a reader that says nothing of it has not answered.
 
 `listing_date` is the same kind of case for a date. Directory and tracker pages
 print dates of their own — "Canceled · first reported Oct 7, 2026", "Data updated

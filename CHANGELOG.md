@@ -12,6 +12,16 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **An answer nobody could use is not asked for again the same night.** When every fact the
+  search agent reported failed the quote check, nothing was written down and the night's
+  next pass asked the same campus again: 22 times from 12-18 to 12-22, 14 of them to fail
+  the same way and 2 to fill the field. Every field such a run was asked now rests until the
+  next day (UTC), and so does a misquoted field of an otherwise good answer: it is not
+  asked, not searched for, and the campus is not chosen for it. It still counts toward
+  nothing, so the field is asked the next night and T2 goes on waiting for it. A failed call
+  is asked again the same night, as before, and `--max-attempts 0` asks every time.
+  (`tracker/attempts.py`, `tracker/gapfill.py`, `tracker/ingest/enrich.py`,
+  `docs/workflows/enrich.md`)
 - **Half the campuses are now searched in the order that pays.** The nightly search passes took
   their campuses in close to the reverse of it. Over 6,249 row passes from 11-06 to 12-22, a
   campus searched for the first time gained a field 35% of the time and one whose last five
@@ -624,6 +634,65 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **An investment figure the search agent found was thrown away and paid for again the next
+  night.** Since 12-18 the agent may look for investment but not set it: what it finds is
+  meant to stay on its citation as evidence, and two looks close the question. In the pass
+  the night runs, an answer holding only such a figure counted as unusable, so the citation
+  and the look were rolled back together and the campus came back at full price: 72 of the
+  618 runs that answered from 12-18 to 12-22, on 31 campuses, one $11 million figure eight
+  times over, and 14 campuses below T2 for nothing else. Such a run now keeps its evidence
+  and counts as a look, whatever else it did. A field whose fact failed the quote check is
+  asked about again and costs that evidence nothing. A failed call leaves no trace. When the
+  night's cap refused a run's searches and it stored nothing, only the figure it found is
+  recorded; a run that did store something still counts its other fields as looked for. The
+  nightly report says "found only a figure it may not set", with the figure, its page and
+  what became of it, instead of "unusable". (`tracker/gapfill.py`, `tracker/cli/enrich.py`,
+  `docs/workflows/enrich.md`)
+- **A figure only the search agent vouches for can no longer become a campus's investment
+  through somebody else's citation.** The rule against it looked at who wrote the citation,
+  but 34 of the 85 figures found in those five nights were in an article the campus already
+  cites, where the figure is added to the article reader's citation. There it could set the
+  field, even over the reader's own refusal of it as a purchase price, and a merge of two
+  rows could do the same. The figure now carries the rule itself: it is 待确认, `agent_only`,
+  on whichever citation it lands, and stays the agent's alone when a refusal or a ruling on
+  it is taken back. It counts once a step that may set the field quotes it, the article
+  reader or a verified answer, also where the find had been ruled out and the ruling is
+  lifted. A campus's list of claims no longer marks the agent's figure as the one kept (20
+  campuses on 12-23), and adding a fact to a citation no longer undoes an operator's ruling
+  on its tranches. `agent_only` can now appear in a statement's `axes` in the API; the
+  reference explains it in both languages. No campus's investment changes on the 12-23 copy
+  of the database. (`tracker/upsert.py`, `tracker/vocab.py`, `tracker/facts.py`,
+  `tracker/backfill.py`, `tracker/losses.py`, `docs/workflows/duplicates.md`,
+  `docs/data-quality.md`, `docs/design-decisions.md`)
+- **What the search agent found stays on file until something answers it.** A campus's own
+  pages are read again before the agent's second look, the page with the find among them,
+  and that reading replaced the citation and the find with it. 8 of the 25 campuses asked
+  again after a find came back empty, and would have read "no source published one". The
+  find is now carried over, as a ruling is. The sentence it brings for a figure the article
+  reader had noted without one is kept instead of dropped. A find whose own sentence is a
+  purchase price or a loan is filed as that, at once or on the night a later rule recognises
+  it, and is not offered as the campus's cost. Neither is a figure the campus has already
+  ruled out or refused on any citation: 4 of the 13 campuses those five nights would have
+  marked "found, unconfirmed" showed one. When two rows merge, a ruling on the figure wins
+  over the find and keeps its date. A find that cannot be kept, because the citation holds
+  another figure that was ruled out, is reported as "not kept". (`tracker/upsert.py`,
+  `tracker/gapfill.py`, `tracker/backfill.py`, `tracker/webui/dataset.py`,
+  `docs/workflows/enrich.md`, `docs/workflows/sync.md`)
+- **"No source published one" is said only when none did.** On 12-23 the console said it of
+  1,037 empty fields, and on 177 of them a citation did give a value that had been ruled
+  out, refused or had no sentence behind it: 34 citations on DOE's Paducah campus give an
+  investment. The cell now says which of the two it is, and `tracker clean` tells "nothing
+  published", "published and set aside" and "found, not confirmed" apart.
+  (`tracker/webui/dataset.py`, `tracker/clean.py`, the reader page `empty-fields` in both
+  languages)
+- **A campus's page explains a kept claim only against claims that were weighed.** On the
+  12-23 copy it explained a choice over the search agent's figure on 5 campuses (beside DC
+  Blox Conyers's $800 million, "kept the newer reading (2026-09-15 over 2026-10-05)"), and
+  on 147 fields it said which of two ruled-out claims had won, with neither kept. Claims
+  that were left out are now counted, each with its reason: ruled out, refused as not this
+  campus's figure, refused as the date the whole campus is finished, without a usable quote,
+  or found only by the search agent. In the JSON, `set_aside` replaces `unquoted_rivals`.
+  (`tracker/export.py`, `tracker/webui/static/app.js`)
 - **Fourteen campuses are no longer placed on a town of the same name in another county.** The
   Census files the tracker looks towns up in list no townships, so "Augusta Township" was found
   under the village of Augusta, 140 km west of it. Of the 27 rows placed by a township's name 14

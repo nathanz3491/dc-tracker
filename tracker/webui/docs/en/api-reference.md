@@ -154,7 +154,7 @@ Every statement the campus's sources make, one row each, whatever it is about â€
 | `field`, `value`, `number`, `unit` | The field, the value as stated, the value as a number where it is one, and its unit (`MW`, `USD`, `date`â€¦). |
 | `tier`, `reason` | How far it can be trusted: `confirmed`, `directory`, `derived`, `inferred`, `unconfirmed` or `ruled_out`, and why when it is not confirmed. |
 | `held` | Whether this is the value the campus shows. |
-| `as_of`, `source_url`, `source_type`, `quote`, `axes` | When it was true, the citation, the sentence, and the scope, bound and measure it was read with. |
+| `as_of`, `source_url`, `source_type`, `quote`, `axes` | When it was true, the citation, the sentence, and the scope, bound and measure it was read with. `agent_only` in `axes` marks a figure only the tracker's own search found, which no field takes its value from. |
 
 ```json
 {

@@ -13,13 +13,15 @@ where an assigned column is not) and `test_a_value_without_a_real_quote_is_refus
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+from unittest import mock
 
 import pytest
 
 from tracker import gapfill
 from tracker.llm import LLMReply, ToolCall
-from tracker.models import Project, Source
+from tracker.models import Project, Source, utcnow
 
 _ARTICLE = (
     "Vantage Data Centers said its Port Washington campus in Ozaukee County will "
@@ -229,11 +231,15 @@ _CAPACITY = {
 }
 
 
-def _night(session, project, model, *fields: str) -> gapfill.Row:
-    """One night's pass over the one row, asked about `fields` until asked twice."""
-    got = gapfill.fill_rows(
-        session, [project.id], extractor=model, only_fields=fields, max_attempts=2
-    )
+def _night(session, project, model, *fields: str, same: bool = False) -> gapfill.Row:
+    """One night's pass over the one row, asked about `fields` until asked twice. Each call
+    is a night after the last, or with `same` the next pass of that same night."""
+    nights = session.info["nights"] = session.info.get("nights", 0) + (not same)
+    now = utcnow() + dt.timedelta(days=nights)
+    with mock.patch("tracker.models.utcnow", lambda: now):
+        got = gapfill.fill_rows(
+            session, [project.id], extractor=model, only_fields=fields, max_attempts=2
+        )
     session.refresh(project)
     return got.results[0]
 
@@ -250,6 +256,35 @@ def _claim(source, name: str = "investment_usd"):
         json.loads(source.claims or "{}").get(name),
         json.loads(source.unconfirmed_reasons or "{}").get(name),
     )
+
+
+def _read(session, project, value=None, why=None, *, url=_URL, quote=None, **more) -> Source:
+    """A citation the article reader wrote: its investment claim, refused for `why`."""
+    claims = {**more, **({"investment_usd": value} if value else {})}
+    source = Source(
+        project_id=project.id,
+        url=url,
+        source_type="trade_press",
+        claims=json.dumps(claims, sort_keys=True),
+        quotes=json.dumps({"investment_usd": quote}) if quote else None,
+        fields=",".join(more) or None,
+        unconfirmed_fields="investment_usd" if why else None,
+        unconfirmed_reasons=json.dumps({"investment_usd": why}) if why else None,
+        extractor="crawl:extract-v1@f49e83e1:reader:httpx",
+    )
+    session.add(source)
+    session.commit()
+    session.refresh(project)
+    return source
+
+
+def _said(session, project) -> tuple[str, str]:
+    """What the console and `tracker clean` say of the empty investment."""
+    from tracker import clean
+    from tracker.webui.dataset import _nulls
+
+    held = _nulls(project)["investment_usd"]
+    return held["status"], clean.card(session, project).by_key["fields_published"].detail
 
 
 def test_a_find_it_may_not_set_is_kept_and_two_looks_close_the_question(session, thin, cached):
@@ -315,6 +350,29 @@ def test_a_fact_refused_beside_the_find_costs_nothing_and_is_asked_again(session
     assert _night(session, thin, model, *fields).asked == ("mw_planned",)
 
 
+def test_a_fact_refused_beside_a_stored_one_is_no_look_and_is_asked_again(session, thin, cached):
+    """The run that did fill something is the one that used to count the rest as looked for."""
+    invented = {
+        "field": "expected_online",
+        "value": "2028-01-01",
+        "url": _URL,
+        "quote": "the campus is due to come online at the start of 2028",
+    }
+    fields = ("customer", "expected_online", "mw_planned")
+    out = _night(session, thin, _Model(_CAPACITY, invented), *fields)
+
+    assert (out.filled.verdict, out.landed) == ("filled", ("mw_planned",))
+    assert out.filled.unproven == ("expected_online",) and out.unlanded == ()
+    # Asked for and not reported is a look; misquoted is not.
+    assert _looks(thin) == {"customer": 1}
+
+    # Not in the night's next pass, which would meet the same page; the next night.
+    later = _night(session, thin, _Model(tool="nothing_found"), *fields, same=True)
+    assert later.asked == ("customer",)
+    assert _night(session, thin, _Model(invented), *fields).asked == ("expected_online",)
+    assert _looks(thin) == {"customer": 2}
+
+
 def test_a_find_quoted_wrongly_once_and_rightly_once_is_a_find(session, thin, cached):
     """5 of the 6 mixed runs of 2026-12-18 to 12-22 were this shape."""
     misquoted = {**_COST, "quote": "a $2.5 billion investment, the county executive confirmed"}
@@ -324,17 +382,43 @@ def test_a_find_quoted_wrongly_once_and_rightly_once_is_a_find(session, thin, ca
         assert len(out.kept) == len(out.refused) == 1
 
 
-def test_a_run_whose_every_fact_failed_leaves_nothing_behind(session, thin, cached):
-    """As it always has: nothing stored, nothing counted, asked again the next night."""
-    notes = thin.notes
-    out = _night(session, thin, _Model({**_COST, "value": 9000000000}), "investment_usd")
+def test_a_run_whose_every_fact_failed_is_asked_again_another_night(session, thin, cached):
+    """Nothing stored and nothing counted: a bad quote does not show that nobody published
+    the figure. But the night's next pass asked the same row again, 22 times in five
+    nights, 14 of them to fail the same way. It rests until the next night."""
+    from tracker import attempts
+    from tracker.gaps import t2_gaps
+    from tracker.ingest import enrich
 
-    assert out.filled.verdict == "unusable"
-    assert (_looks(thin), thin.notes, len(thin.sources)) == ({}, notes, 1)
+    model = _Model({**_COST, "value": 9000000000})
+    fields = ("expected_online", "investment_usd")
+    for night in (1, 2, 3):
+        out = _night(session, thin, model, *fields)
+        assert (out.asked, out.filled.verdict) == (fields, "unusable")
+        again = _night(session, thin, model, *fields, same=True)
+        assert (again.asked, again.filled, model.answers) == ((), None, night)
+    assert (_looks(thin), len(thin.sources)) == ({}, 1)
+    assert "investment_usd" in t2_gaps(thin), "it counts toward nothing"
+    assert sum("gave no usable answer" in line for line in thin.notes.splitlines()) == 2
+
+    # The row is not chosen either, neither for that field nor by a pass of rows not asked.
+    tonight = utcnow() + dt.timedelta(days=session.info["nights"])
+    with mock.patch("tracker.models.utcnow", lambda: tonight):
+        assert not enrich.pursuable(thin, max_attempts=2, fields={"investment_usd"})
+        assert "investment_usd" in enrich.pursuable(thin, max_attempts=0), "0 asks every time"
+        assert thin.id in enrich.select_projects(session, 5, toward_t2=True), "its other gaps"
+    assert attempts.asked_since(thin, tonight.date())
+    assert not attempts.asked_since(thin, tonight.date() + dt.timedelta(days=1))
+
+    # A real look, once there is one, is counted from one.
+    _night(session, thin, _Model(tool="nothing_found"), "investment_usd")
+    assert _looks(thin) == {"investment_usd": 1}
+    assert "gave no usable answer for `investment_usd`" not in thin.notes
 
 
 def test_a_provider_error_is_not_a_look(session, thin, cached):
-    """The call failed, so nobody looked: rolled back, and asked again."""
+    """The call failed, so nobody looked: rolled back, and asked again the same night. Held
+    like an answer that could not be used, an outage in one pass would cost the next too."""
     from tracker.llm import LLMError
 
     class Down(_Model):
@@ -347,7 +431,8 @@ def test_a_provider_error_is_not_a_look(session, thin, cached):
     assert (out.filled.verdict, out.filled.kept) == ("error", [])
     assert (_looks(thin), len(thin.sources)) == ({}, 1)
 
-    assert _night(session, thin, _Model(_COST), "investment_usd").filled.verdict == "kept"
+    again = _night(session, thin, _Model(_COST), "investment_usd", same=True)
+    assert again.filled.verdict == "kept"
 
 
 def test_a_refused_search_leaves_only_the_find_on_record(session, thin, monkeypatch):
@@ -427,6 +512,339 @@ def test_a_find_in_an_article_the_row_already_cites_never_becomes_the_value(
         assert _nulls(thin)["investment_usd"]["status"] == "not_stated"
 
 
+@pytest.mark.parametrize("why", ["no_quote", "quote_unverified", "quote_off_target", None])
+def test_a_find_brings_the_sentence_the_readers_claim_lacked(session, thin, cached, why):
+    """The first reading stood here too, so the sentence was thrown away and, two looks
+    later, the console said that no source had published an investment."""
+    from tracker.upsert import recompute_from_sources
+
+    cited = _read(session, thin, 2500000000, why or "no_quote", customer="OpenAI")
+    if why is None:
+        cited.unconfirmed_reasons = None  # a citation older than the reasons
+        session.commit()
+
+    for _ in range(2):
+        out = _night(session, thin, _Model(_COST), "investment_usd")
+        assert out.filled.kept[0].startswith("kept as evidence, not set: investment_usd = 25")
+    assert _claim(cited) == (2500000000, "agent_only")
+    assert "$2.5 billion" in json.loads(cited.quotes)["investment_usd"]
+    assert (cited.fields, cited.unconfirmed_fields) == ("customer", "investment_usd")
+    assert cited.extractor.startswith("crawl:"), "still the article reader's citation"
+    recompute_from_sources(session, thin)
+    assert thin.investment_usd is None
+    assert _said(session, thin) == ("unconfirmed_find", "found, not confirmed: investment_usd")
+
+
+def test_a_find_beside_another_figure_ruled_out_there_is_said_not_to_be_kept(session, thin, cached):
+    """Project Jupiter, 2026-12-20: the article gives $50 billion over five years and up to
+    $165 billion over thirty. The citation holds the $165 billion, ruled out, and the $50
+    billion was reported as "already on that citation" and noted as "kept as evidence"."""
+    from tracker.webui.dataset import _nulls
+
+    cited = _read(session, thin, 165_000_000_000, "superseded", quote="up to $165 billion")
+    for _ in range(2):
+        out = _night(session, thin, _Model(_COST), "investment_usd")
+
+    assert out.filled.kept[0].startswith(
+        "not kept: that citation already holds 165,000,000,000 (superseded), and this figure is "
+        "only in the row's notes: investment_usd = 2500000000"
+    )
+    assert _claim(cited) == (165_000_000_000, "superseded"), "a ruling is never the one to go"
+    noted = [line for line in thin.notes.splitlines() if "2500000000" in line]
+    assert any("agent found investment_usd = 2500000000 (which it may not set)" in n for n in noted)
+    assert any("165000000000 (superseded) was kept on the citation" in n for n in noted)
+    assert "kept as evidence" not in thin.notes
+    assert _looks(thin) == {"investment_usd": 2}, "found and proven, so it was looked for"
+
+    # Nothing to offer, and still not "nobody published one".
+    assert _said(session, thin) == ("not_stated", "published and set aside: investment_usd")
+    assert "set aside" in _nulls(thin)["investment_usd"]["reason"]
+
+
+def test_a_refusal_of_another_figure_does_not_cost_the_find(session, thin, cached):
+    """The price of the land says nothing of what the campus costs."""
+    cited = _read(session, thin, 30_000_000, "purchase_price", quote="the land for $30 million")
+    for _ in range(2):
+        out = _night(session, thin, _Model(_COST), "investment_usd")
+    assert out.filled.kept[0].startswith("kept as evidence, not set: investment_usd = 25")
+    assert _claim(cited) == (2500000000, "agent_only")
+    assert _said(session, thin)[0] == "unconfirmed_find"
+
+
+def test_a_second_find_on_the_same_page_is_not_reported_as_kept(session, thin, cached):
+    """The citation keeps the first; the other is named in the notes."""
+    from tracker.ingest.fetch import cache_path
+
+    said = "the first phase is under way at a cost of about $1.1 billion"
+    phase = {**_COST, "value": 1_100_000_000, "quote": said}
+    page = f"{_ARTICLE} Officials said {said}."
+    cache_path(_URL, cached).write_text(page, encoding="utf-8")
+    assert _night(session, thin, _Model(_COST), "investment_usd").filled.verdict == "kept"
+    out = _night(session, thin, _Model(phase), "investment_usd").filled
+    assert out.kept[0].startswith(
+        "not kept: that citation already holds 2,500,000,000 (agent_only)"
+    )
+    (cited,) = [s for s in thin.sources if s.url == _URL]
+    assert _claim(cited) == (2500000000, "agent_only")
+    assert "investment_usd = 1100000000 (which it may not set)" in thin.notes
+
+
+# --- a figure the row has already answered ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("why", "offered"),
+    [
+        ("superseded", False),
+        ("misread", False),
+        ("purchase_price", False),
+        ("covers_more", False),
+        ("out_of_scale", False),
+        ("no_quote", True),
+        ("quote_off_target", True),
+    ],
+)
+def test_a_figure_answered_on_another_citation_is_not_offered(session, thin, cached, why, offered):
+    """Kansas City's $1 billion was ruled out on eight citations on 2026-12-20, and the agent
+    found it again on a page the row did not cite: 4 of the 13 campuses that would have
+    read "found, unconfirmed" showed such a figure. A missing sentence answers nothing."""
+    from tracker.webui.dataset import _nulls
+
+    _read(session, thin, 2_500_000_001, why, url="https://example.test/county-agenda")
+    for _ in range(2):
+        _night(session, thin, _Model(_COST), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _URL]
+    assert _claim(found) == (2500000000, "agent_only"), "still evidence on its own citation"
+    status, detail = _said(session, thin)
+    if offered:
+        assert (status, detail) == ("unconfirmed_find", "found, not confirmed: investment_usd")
+    else:
+        assert (status, detail) == ("not_stated", "published and set aside: investment_usd")
+        assert "$" not in _nulls(thin)["investment_usd"]["reason"]
+
+
+def test_another_figure_ruled_out_elsewhere_does_not_hide_the_find(session, thin, cached):
+    _read(session, thin, 9_000_000_000, "misread", url="https://example.test/county-agenda")
+    for _ in range(2):
+        _night(session, thin, _Model(_COST), "investment_usd")
+    assert _said(session, thin)[0] == "unconfirmed_find"
+
+
+@pytest.mark.parametrize("filed", [True, False])
+def test_a_find_struck_on_its_own_citation_is_not_offered(session, thin, cached, filed):
+    """Filed `agent_only` as the pass does now, or quoted as it did until 2026-12-23."""
+    from tracker.conflicts import supersede
+
+    for _ in range(2):
+        _night(session, thin, _Model(_COST), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _URL]
+    if not filed:
+        found.fields, found.unconfirmed_fields = "investment_usd", None
+        found.unconfirmed_reasons = found.claim_meta = None
+    assert _said(session, thin)[0] == "unconfirmed_find"
+
+    assert supersede(found, "investment_usd", by="operator", reason="misread")
+    assert _said(session, thin) == ("not_stated", "published and set aside: investment_usd")
+
+
+# --- a find whose own sentence says it is something else ------------------------------
+
+_SALE = {
+    "field": "investment_usd",
+    "value": 64_000_000,
+    "url": "https://example.test/land-sale",
+    "quote": "the company acquired the Port Washington property for $64 million in a sale",
+}
+
+
+@pytest.fixture
+def sold(cached):
+    """A page whose only money is what was paid for the land."""
+    from tracker.ingest.fetch import cache_path
+
+    page = f"County records show that {_SALE['quote']} that closed in May. " * 3
+    cache_path(_SALE["url"], cached).write_text(page, encoding="utf-8")
+    return cached
+
+
+@pytest.mark.parametrize("cited", [False, True])
+def test_a_find_that_is_a_purchase_price_is_filed_as_one(session, thin, sold, monkeypatch, cited):
+    """NTT Hillsboro's $63.5 million bought a building. The nightly step that reads such
+    sentences passes over claims that are 待确认 for another reason, so filed as only the
+    agent's it would have been offered as the campus's possible cost for good."""
+    from tracker import backfill
+    from tracker.upsert import recompute_from_sources
+
+    if cited:
+        _read(session, thin, url=_SALE["url"], customer="OpenAI")
+    for _ in range(2):
+        out = _night(session, thin, _Model(_SALE, read=_SALE["url"]), "investment_usd")
+    assert (out.filled.verdict, _looks(thin)) == ("kept", {"investment_usd": 2})
+    assert "refused by its own sentence (purchase_price)" in out.filled.kept[0]
+    (found,) = [s for s in thin.sources if s.url == _SALE["url"]]
+    assert _claim(found) == (64_000_000, "purchase_price")
+    assert _said(session, thin) == ("not_stated", "published and set aside: investment_usd")
+    assert backfill.regate_scope(session, apply=True).money_marked == {}, "filed as it reads it"
+
+    # The day the rule no longer reads it so, the mark comes off and the figure is still
+    # one nobody but the agent vouches for, on the article reader's citation too.
+    monkeypatch.setattr(backfill, "_reading", lambda *_a: None)
+    assert backfill.regate_scope(session, apply=True).money_restored == 1
+    assert _claim(found) == (64_000_000, "agent_only")
+    assert "investment_usd" not in (found.fields or "")
+    recompute_from_sources(session, thin)
+    assert thin.investment_usd is None
+    assert backfill.regate_scope(session, apply=True).money_restored == 0
+
+
+@pytest.mark.parametrize("cited", [False, True])
+def test_a_rule_made_later_reaches_a_find_already_filed(session, thin, sold, monkeypatch, cited):
+    from tracker import backfill
+
+    if cited:
+        _read(session, thin, url=_SALE["url"], customer="OpenAI")
+    with monkeypatch.context() as before:
+        before.setattr(backfill, "_reading", lambda *_a: None)
+        for _ in range(2):
+            _night(session, thin, _Model(_SALE, read=_SALE["url"]), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _SALE["url"]]
+    assert _claim(found) == (64_000_000, "agent_only")
+    assert _said(session, thin)[0] == "unconfirmed_find"
+    # As the first version of this repair left it: the reason says whose it is, and
+    # nothing else on the article reader's citation does.
+    found.claim_meta = None
+    session.commit()
+
+    assert backfill.regate_scope(session).money_marked == {"purchase_price": 1}, "a preview"
+    assert _claim(found) == (64_000_000, "agent_only")
+    assert backfill.regate_scope(session, apply=True).money_marked == {"purchase_price": 1}
+    assert _claim(found) == (64_000_000, "purchase_price")
+    assert _said(session, thin)[0] == "not_stated"
+
+    monkeypatch.setattr(backfill, "_reading", lambda *_a: None)
+    backfill.regate_scope(session, apply=True)
+    assert _claim(found) == (64_000_000, "agent_only"), "and back, never to a quoted figure"
+
+
+# --- the page is read again between the two looks --------------------------------------
+
+
+class _Reader:
+    """The article reader over `_ARTICLE`: the campus, its tenant, and `more` of its money."""
+
+    def __init__(self, **more):
+        self.more, self.calls = more, 0
+
+    def complete(self, *, system, user, max_tokens=None):
+        self.calls += 1
+        said = {"customer": ("OpenAI", "named OpenAI as the anchor tenant for the campus")}
+        said |= self.more
+        project = {
+            "name": "Port Washington Campus",
+            "company": "Vantage Data Centers",
+            "city": "Port Washington",
+            "state": "WI",
+            "country": "US",
+            **{name: value for name, (value, _quote) in said.items()},
+            "evidence": [{"field": n, "quote": quote} for n, (_v, quote) in said.items() if quote],
+        }
+        return LLMReply(json.dumps({"projects": [project]}), "stop", 900, 300, "fake-model")
+
+
+def _harvest(session, project, reader) -> None:
+    """What `enrich` does to a row before the agent is asked: read its own pages again."""
+    from tracker.ingest import enrich
+    from tracker.ingest.fetch import FetchResult
+
+    class Fetcher:
+        async def fetch(self, url):
+            return FetchResult(
+                url=url, ok=True, markdown=_ARTICLE, status=200, fetched_at=utcnow(), via="httpx"
+            )
+
+    enrich.run(
+        session,
+        project.id,
+        fetcher=Fetcher(),
+        extractor=reader,
+        skip_archive=True,
+        skip_search=True,
+        skip_settle=True,
+        max_rounds=1,
+        reread=True,
+    )
+    session.commit()
+    session.refresh(project)
+
+
+_COSTS = "representing a total investment of $2.5 billion across the site"
+
+
+@pytest.mark.parametrize(
+    ("reads", "stands"),
+    [
+        ({}, (2500000000, "agent_only")),
+        # The figure with no sentence, or with one that is not on the page: the agent's has.
+        ({"investment_usd": (2_500_000_000, None)}, (2500000000, "agent_only")),
+        ({"investment_usd": (2_500_000_000, "costing $2.5bn")}, (2500000000, "agent_only")),
+        # The reader's own quoted figure is what the find was waiting for.
+        ({"investment_usd": (2_500_000_000, _COSTS)}, (2500000000, None)),
+    ],
+)
+def test_a_find_outlives_the_harvest_between_the_two_looks(session, thin, cached, reads, stands):
+    """The night's real order. `enrich` reads the row's own pages before the agent is asked
+    again, the agent's page among them, and that reading replaced the citation: the find
+    was gone, the second look found nothing, and the console said nobody had published one."""
+    from tracker.upsert import recompute_from_sources
+
+    thin.sources.remove(next(iter(thin.sources)))
+    session.commit()
+    assert _night(session, thin, _Model(_COST), "investment_usd").filled.verdict == "kept"
+    (cited,) = thin.sources
+    cited.claim_meta = json.dumps({"investment_usd": {"modality": "contracted"}})
+    session.commit()
+
+    reader = _Reader(**reads)
+    _harvest(session, thin, reader)
+    assert reader.calls == 1 and cited.extractor.startswith("crawl:")
+    assert json.loads(cited.claims)["customer"] == "OpenAI"
+    assert _claim(cited) == stands
+    assert "$2.5 billion" in json.loads(cited.quotes)["investment_usd"]
+    if stands[1] is None:
+        assert thin.investment_usd == 2500000000
+        return
+    assert json.loads(cited.claim_meta)["investment_usd"]["modality"] == "contracted"
+    assert cited.unconfirmed_fields == "investment_usd", "nor did it come back as quoted"
+    assert "investment_usd" not in cited.fields.split(",")
+
+    _night(session, thin, _Model(tool="nothing_found"), "investment_usd")
+    assert _looks(thin) == {"investment_usd": 2}
+    assert _said(session, thin) == ("unconfirmed_find", "found, not confirmed: investment_usd")
+
+    # The question is closed. Whatever reads the page after that leaves it there as well.
+    before = (cited.claims, cited.quotes, cited.claim_meta, cited.unconfirmed_reasons)
+    _harvest(session, thin, reader)
+    after = (cited.claims, cited.quotes, cited.claim_meta, cited.unconfirmed_reasons)
+    assert (reader.calls, after) == (2, before)
+    recompute_from_sources(session, thin)
+    assert thin.investment_usd is None
+
+
+def test_a_struck_find_stays_struck_when_its_page_is_read_again(session, thin, cached):
+    """A person ruled it out. Read again by somebody who says nothing of the money, the
+    claim went and the ruling with it, and the next page to print the figure was a lead."""
+    from tracker.conflicts import ruling_of, supersede
+
+    _night(session, thin, _Model(_COST), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _URL]
+    supersede(found, "investment_usd", by="operator", reason="misread")
+    session.commit()
+
+    _harvest(session, thin, _Reader())
+    assert _claim(found) == (2500000000, "misread")
+    assert ruling_of(found, "investment_usd").by == "operator"
+
+
 def test_the_article_readers_own_reading_of_the_page_confirms_the_find(session, thin, cached):
     """What the console tells a reader the figure waits for. Enrich reads a row's own
     citations again, so the article reader gets to the agent's page the next time."""
@@ -476,6 +894,52 @@ def test_the_page_does_not_mark_a_figure_it_may_not_set_as_the_one_kept(session,
         (2_500_000_000, False),
         (9_000_000_000, False),
     }
+
+
+def test_the_page_never_explains_a_choice_over_a_figure_that_was_not_in_the_running(
+    session, thin, cached
+):
+    """DC Blox Conyers, 2026-12-23: beside $800 million kept, "kept the newer reading
+    (2026-09-15 over 2026-10-05)" was said of the search agent's $1.176 billion, the later
+    of the two dates being the one that lost. The figure was never weighed."""
+    from tracker import facts
+    from tracker.export import _claims_json
+    from tracker.upsert import recompute_from_sources
+
+    def sentence(**changes):
+        for name, value in changes.items():
+            setattr(found, name, value)
+        session.flush()
+        recompute_from_sources(session, thin)
+        facts.rebuild(session, thin)
+        env = _claims_json(thin)["investment_usd"]
+        assert "why" not in env and "decided_by" not in env
+        return env["set_aside"]
+
+    _night(session, thin, _Model(_COST), "investment_usd")
+    (found,) = [s for s in thin.sources if s.url == _URL]
+    kept = _read(session, thin, 800_000_000, url="https://example.test/county", quote="$800M")
+    kept.fields = "investment_usd"
+    only_agent = (
+        "Not weighed against it: 1 found only by the search agent, which may not set this field."
+    )
+    assert sentence() == only_agent
+    assert thin.investment_usd == 800_000_000
+    # As the agent's citations were written until 2026-12-23, and once it is ruled out.
+    old = {"unconfirmed_fields": None, "unconfirmed_reasons": None, "fields": "investment_usd"}
+    assert sentence(**old) == only_agent
+    ruled = {
+        "unconfirmed_fields": "investment_usd",
+        "unconfirmed_reasons": json.dumps({"investment_usd": "misread"}),
+    }
+    assert sentence(**ruled) == "Not weighed against it: 1 ruled out."
+
+    # With the other one refused too, none is kept and nothing "won".
+    kept.unconfirmed_fields, kept.fields = "investment_usd", None
+    kept.unconfirmed_reasons = json.dumps({"investment_usd": "purchase_price"})
+    assert sentence() == (
+        "None of these is used: 1 refused as not this campus's figure; 1 ruled out."
+    )
 
 
 def test_a_fact_added_to_a_citation_leaves_its_tranches_ruled_out(session, thin, cached):

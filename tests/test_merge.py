@@ -560,6 +560,173 @@ def test_a_quoted_figure_survives_landing_on_the_search_agents_citation(session)
     assert survivor.sources[0].extractor == read.extractor
 
 
+@pytest.mark.parametrize("why", ["superseded", "misread", "purchase_price", "out_of_scale"])
+@pytest.mark.parametrize("agents_copy_is_kept", [True, False])
+@pytest.mark.parametrize("filed", [True, False])
+def test_an_answered_figure_does_not_come_back_as_a_find_in_a_merge(
+    session, why, agents_copy_is_kept, filed
+):
+    """One row holds the agent's copy of the article, the other the article reader's, its
+    figure ruled out or refused. With the agent's copy on the kept row the ruling was lost,
+    and the console offered the figure to a person to confirm."""
+    from tracker import attempts
+    from tracker.conflicts import DATED_FROM, note_ruling, ruling_of
+    from tracker.upsert import DECIDED_REASONS, agent_finds
+    from tracker.webui.dataset import _nulls
+
+    rows = [
+        _project(session, "Stargate Abilene", "Crusoe"),
+        _project(session, "Stargate", "Oracle"),
+    ]
+    agents, readers = rows if agents_copy_is_kept else rows[::-1]
+    found = _agent_found(session, agents, '{"investment_usd": 64000000}')
+    if filed:  # as the agent files it since 12-23
+        found.fields, found.unconfirmed_fields = None, "investment_usd"
+        found.unconfirmed_reasons = '{"investment_usd": "agent_only"}'
+    read = _source(session, readers, "https://shared.test/", '{"investment_usd": 64000000}')
+    read.extractor = "crawl:extract-v1@f49e83e1:reader:httpx"
+    read.quotes = json.dumps({"investment_usd": "paid $64 million for the land"})
+    read.unconfirmed_fields = "investment_usd"
+    read.unconfirmed_reasons = json.dumps({"investment_usd": why})
+    ruled = why in DECIDED_REASONS
+    if ruled:
+        read.fields = "investment_usd"
+        note_ruling(read, "investment_usd", by="operator")
+    made = ruling_of(read, "investment_usd")
+    for row in rows:
+        for _ in range(2):
+            attempts.record(row, ["investment_usd"])
+    session.commit()
+
+    merge_projects(session, rows[0].id, [rows[1].id])
+
+    survivor = session.get(Project, rows[0].id)
+    (citation,) = survivor.sources
+    assert json.loads(citation.unconfirmed_reasons) == {"investment_usd": why}
+    assert citation.extractor == read.extractor and survivor.investment_usd is None
+    assert agent_finds(survivor, "investment_usd") == []
+    assert _nulls(survivor)["investment_usd"]["status"] == "not_stated"
+    # With when it was made and by whom: undated, a later report than the real day of the
+    # ruling could not be told from an earlier one.
+    assert ruling_of(citation, "investment_usd") == made
+    assert not ruled or made.on > DATED_FROM
+
+
+def test_a_lifted_ruling_does_not_make_the_agents_figure_the_campuses(session):
+    """A ruled-out claim keeps its place among the quoted ones, and lifted it is live again.
+    Not one the agent alone vouches for, on a citation that no longer says who wrote it."""
+    from tracker.conflicts import lift_ruling
+    from tracker.upsert import agent_finds, recompute_from_sources
+
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    read = _source(session, keep, "https://shared.test/", '{"mw_planned": 1000}')
+    read.fields, read.extractor = "mw_planned", "crawl:extract-v1@f49e83e1:reader:httpx"
+    found = _agent_found(session, dupe, '{"investment_usd": 25000000000}')
+    found.unconfirmed_fields = "investment_usd"
+    found.unconfirmed_reasons = '{"investment_usd": "superseded"}'
+    session.flush()
+    merge_projects(session, keep.id, [dupe.id])
+    (citation,) = session.get(Project, keep.id).sources
+    assert citation.extractor == read.extractor
+
+    assert lift_ruling(citation, "investment_usd")
+    recompute_from_sources(session, keep)
+    assert (keep.mw_planned, keep.investment_usd) == (1000, None)
+    assert agent_finds(keep, "investment_usd") == []
+
+
+@pytest.mark.parametrize(
+    ("value", "refused", "theirs_too"),
+    [
+        (25_000_000_000, None, True),
+        (25_000_000_000, "misread", True),
+        (25_000_000_000, "no_quote", False),
+        (10_000_000_000, None, False),
+    ],
+)
+def test_a_ruled_out_find_the_article_reader_quotes_too_is_not_the_agents_alone(
+    session, value, refused, theirs_too
+):
+    """The kept row's copy is the agent's, ruled out; the other is the article reader's. The
+    ruling is about the figure, so it stands. Lifted, the figure counts if the reader quoted
+    it too, and not if the reader had no sentence for it or quoted another."""
+    from tracker.conflicts import lift_ruling, note_ruling, ruling_of
+    from tracker.upsert import recompute_from_sources
+
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    found = _agent_found(session, keep, '{"investment_usd": 25000000000}')
+    found.unconfirmed_fields = "investment_usd"
+    found.unconfirmed_reasons = '{"investment_usd": "superseded"}'
+    note_ruling(found, "investment_usd", by="operator")
+    made = ruling_of(found, "investment_usd")
+    read = _source(session, dupe, "https://shared.test/", json.dumps({"investment_usd": value}))
+    read.extractor = "crawl:extract-v1@f49e83e1:reader:httpx"
+    read.fields = None if refused == "no_quote" else "investment_usd"
+    read.quotes = json.dumps({"investment_usd": "the reader's own sentence"})
+    if refused:
+        read.unconfirmed_fields = "investment_usd"
+        read.unconfirmed_reasons = json.dumps({"investment_usd": refused})
+    session.flush()
+
+    merge_projects(session, keep.id, [dupe.id])
+    (citation,) = session.get(Project, keep.id).sources
+    assert ruling_of(citation, "investment_usd") == made and keep.investment_usd is None
+    assert ("the reader's own" in (citation.quotes or "")) is theirs_too
+    assert ("agent_only" in (citation.claim_meta or "")) is not theirs_too
+
+    assert lift_ruling(citation, "investment_usd")
+    recompute_from_sources(session, keep)
+    assert keep.investment_usd == (25_000_000_000 if theirs_too else None)
+
+
+@pytest.mark.parametrize("agents_copy_is_kept", [True, False])
+@pytest.mark.parametrize(
+    ("why", "stands"), [("purchase_price", "agent_only"), ("misread", "misread")]
+)
+def test_only_a_ruling_costs_the_agents_find_of_another_figure(
+    session, agents_copy_is_kept, why, stands
+):
+    """What was paid for the land is no answer to what the campus costs, so the find is the
+    evidence worth keeping. A ruling guards the next reading of the page and is never lost."""
+    rows = [
+        _project(session, "Stargate Abilene", "Crusoe"),
+        _project(session, "Stargate", "Oracle"),
+    ]
+    agents, readers = rows if agents_copy_is_kept else rows[::-1]
+    _agent_found(session, agents, '{"investment_usd": 2500000000}')
+    read = _source(session, readers, "https://shared.test/", '{"investment_usd": 30000000}')
+    read.unconfirmed_fields = "investment_usd"
+    read.unconfirmed_reasons = json.dumps({"investment_usd": why})
+    session.flush()
+
+    merge_projects(session, rows[0].id, [rows[1].id])
+
+    survivor = session.get(Project, rows[0].id)
+    (citation,) = survivor.sources
+    assert json.loads(citation.unconfirmed_reasons) == {"investment_usd": stands}
+    held = 2500000000 if stands == "agent_only" else 30000000
+    assert json.loads(citation.claims) == {"investment_usd": held}
+    assert survivor.investment_usd is None
+
+
+def test_between_two_unquoted_readings_of_the_article_readers_the_first_stands(session):
+    """Only a find of the search agent's is weighed against what it meets. The article
+    reader's own two readings keep the rule they had: the kept row's stands."""
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    for row, why in ((keep, "no_quote"), (dupe, "purchase_price")):
+        read = _source(session, row, "https://shared.test/", '{"investment_usd": 64000000}')
+        read.unconfirmed_fields = "investment_usd"
+        read.unconfirmed_reasons = json.dumps({"investment_usd": why})
+    session.flush()
+
+    merge_projects(session, keep.id, [dupe.id])
+    (citation,) = session.get(Project, keep.id).sources
+    assert json.loads(citation.unconfirmed_reasons) == {"investment_usd": "no_quote"}
+
+
 def test_two_spellings_of_one_url_are_one_shared_citation(session):
     """Otherwise the survivor cites the article twice, as 19 rows already did."""
     keep = _project(session, "Stargate Abilene", "Crusoe")
