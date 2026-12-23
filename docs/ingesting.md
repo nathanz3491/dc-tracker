@@ -208,15 +208,17 @@ word is answered at once, it was only that call: it is tried once more and then 
 A command waits twenty minutes in all, and not past the end of the night
 (`TRACKER_NIGHT_ENDS_AT`, which the nightly loop sets). After that its calls fail as they
 come, one tried every five minutes, and the log says so; the pages it could not read come
-back [the next night](workflows/sync.md#where-the-queued-rows-come-from). Nothing waits while it holds
-the database: a dry run, which keeps its writes open to the end, fails its call instead,
-because the console could not sign anybody in meanwhile. Ctrl-C ends a wait at once.
+back [the next night](workflows/sync.md#where-the-queued-rows-come-from). Nothing waits
+while it holds the database: a dry run, which keeps its writes open to the end, fails its
+call instead, because the console could not sign anybody in meanwhile. Ctrl-C ends a wait
+at once.
 
 Why it waits: on 2026-12-01 the provider was gone for some eighteen minutes, and one step
 after another put its whole queue through in under a minute. 156 pages, 116 rule pages,
-46 obstacles and 36 findings failed, in a night that then finished seven hours early. On 12-19 the gateway answered "model not found" for twelve minutes, which
-was not even tried again: 88 pages, and 72 of the 75 rows an agent was to look into
-after their pages had been read and paid for.
+46 obstacles and 36 findings failed, in a night that then finished seven hours early. On
+12-19 the gateway answered "model not found" for twelve minutes, which was not even tried
+again: 88 pages, and 72 of the 75 rows an agent was to look into after their pages had
+been read and paid for.
 
 The console does not wait, because somebody is looking at it. After six calls in a row
 have failed it stops asking for five minutes, and the panel says the provider is not

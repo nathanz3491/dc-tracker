@@ -616,9 +616,9 @@ class LLMJsonError(ValueError):
     generic message sent a real investigation down the wrong path. A reply that
     opens `<think>` and never closes it did not "fail to return JSON" — it never
     got as far as answering, having spent the whole completion budget reasoning.
-    Retrying that verbatim reproduces it; the fix is a bigger budget or a shorter
-    prompt. Every path that parses JSON raises this, so naming the cause here
-    names it in all of them.
+    Retrying that verbatim reproduces it, and so does more room; the fix is to ask
+    again with reasoning off (:func:`complete_json`). Every path that parses JSON
+    raises this, so naming the cause here names it in all of them.
 
     `cut_off` is the third case and wants the same response: the answer had begun
     — after any reasoning and code fence its first character opens an object or a

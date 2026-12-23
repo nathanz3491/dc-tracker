@@ -144,7 +144,7 @@ class AgentResult:
     steps: list[Step] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    #: Turns that were retried at the bigger budget after being cut off.
+    #: Turns asked again, with reasoning off, after being cut off.
     escalations: int = 0
     #: Prompt tokens the provider served from its prefix cache, and those it did
     #: not. A healthy agent run is mostly hits after turn one — the loop appends
