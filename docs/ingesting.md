@@ -186,7 +186,9 @@ exactly 16,000 tokens on 2026-12-23, whatever had been asked for. It is then ask
 **once more with reasoning off**, never with more room, because a model still
 deliberating at the end of one reply deliberates to the end of the next. The question
 that still has no answer is said to have been cut off, which is not the same as an
-answer of "nothing found", and is asked again another night.
+answer of "nothing found", and is asked again another night. Only the rule reader does
+not: a page it gets no usable answer on is marked as read, with the error (11 of the 5,897
+it had read by 2026-12-23).
 
 ## When the provider stops answering
 
@@ -205,6 +207,11 @@ through a row included. One small question goes out at a time, after 10, 20 and 
 seconds and then every minute, and when one is answered everything carries on. If the
 word is answered at once, it was only that call: it is tried once more and then reported.
 
+**A word is not proof that it answers questions.** A server short of room can take a
+short prompt and refuse a long one, or take the long one and never begin. So when six
+calls in a row have failed although the word was answered, the command waits just the
+same, and what goes out at those gaps is one of its own questions, until one is answered.
+
 A command waits twenty minutes in all, and not past the end of the night
 (`TRACKER_NIGHT_ENDS_AT`, which the nightly loop sets). After that its calls fail as they
 come, one tried every five minutes, and the log says so; the pages it could not read come
@@ -214,16 +221,16 @@ call instead, because the console could not sign anybody in meanwhile. Ctrl-C en
 at once.
 
 Why it waits: on 2026-12-01 the provider was gone for some eighteen minutes, and one step
-after another put its whole queue through in under a minute. 156 pages, 116 rule pages,
-46 obstacles and 36 findings failed, in a night that then finished seven hours early. On
+after another put its whole queue through in under a minute. 156 pages, 68 rule pages,
+34 obstacles and 36 findings failed, in a night that then finished seven hours early. On
 12-19 the gateway answered "model not found" for twelve minutes, which was not even tried
-again: 88 pages, and 72 of the 75 rows an agent was to look into after their pages had
+again: 85 pages, and 72 of the 75 rows an agent was to look into after their pages had
 been read and paid for.
 
-The console does not wait, because somebody is looking at it. After six calls in a row
-have failed it stops asking for five minutes, and the panel says the provider is not
-answering. `tracker ingest crawl --check` does not wait either: an outage is what it is
-there to report.
+The console does not wait, because somebody is looking at it: a panel tries three times
+and says the provider is not answering. After six calls in a row have failed, those that
+do not stream their answer stop asking for five minutes. `tracker ingest crawl --check`
+does not wait either: an outage is what it is there to report.
 
 ## What a call costs, and when it costs double
 

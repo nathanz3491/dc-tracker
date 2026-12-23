@@ -97,7 +97,7 @@ command that spends LLM calls, against an Ollama server. See docs/ingesting.md.
 #:
 #: 520 to 530 are the gateway's own words for it: "web server is down" (521), "a timeout
 #: occurred" (524). Left out, they read as the request's fault: on 2026-12-16 a 521
-#: ended all 13 rule comparisons of a pass, and none was asked twice.
+#: ended five rule comparisons and eight duplicate pairs, and none was asked twice.
 RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504, *range(520, 531)})
 
 #: What a 404 says when it is the model that is missing, and not the address.
@@ -114,8 +114,8 @@ def providers_trouble(status: int, text: str) -> bool:
 
     A 404 is a wrong address and stays one, unless it says the *model* is missing: a
     gateway that has lost its way to a model it served a minute earlier answers so.
-    OpenKodo did for up to twelve minutes on 2026-12-19, and 94 calls of one enrich pass
-    were failed on the spot, with 88 pages and 72 of its 75 agent rows.
+    OpenKodo did for up to twelve minutes on 2026-12-19, and 166 calls of one enrich pass
+    were failed on the spot: 85 pages, nine disputes and 72 of its 75 agent rows.
     """
     return status in RETRYABLE_STATUS or (status == 404 and bool(_MODEL_MISSING.search(text)))
 
@@ -327,14 +327,14 @@ _BROKEN_CONNECTION = (
 #:
 #: Twenty minutes. On 2026-12-01 the provider was gone for some eighteen from the news
 #: read's first lost call. That step and the ones after it each put a whole queue
-#: through in under a minute: 156 pages, 116 rule pages, 46 obstacles and 36 findings
+#: through in under a minute: 156 pages, 68 rule pages, 34 obstacles and 36 findings
 #: failed, in a night that then ended seven hours early. On 12-19 it was twelve minutes.
 #: One outage since October was longer, 39 minutes on 11-02: there the next command
 #: arrives with twenty minutes of its own, and the pages the first one lost come back
 #: the next night (`discover.requeue_lost`).
 OUTAGE_PATIENCE_S: float = 1200.0
 
-#: Seconds between one word to a silent provider and the next, the last repeated.
+#: Seconds between one try at a silent provider and the next, the last repeated.
 OUTAGE_GAPS_S: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)
 
 #: How long a waiting call puts up with the database being held, in seconds. Another
@@ -342,12 +342,13 @@ OUTAGE_GAPS_S: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)
 #: one that is waiting for us.
 _HELD_S: float = 5.0
 
-#: Calls in a row that must fail, every attempt, before a caller that does not wait
-#: treats the provider as unreachable.
+#: Calls in a row that must fail, every attempt, before the provider is taken to answer
+#: no questions at all. A caller that does not wait then stops asking; one that does no
+#: longer takes a word for proof that it is there.
 OUTAGE_FAILURES: int = 6
 
-#: How long that caller does not ask an unreachable provider, in seconds, before one
-#: call tries again. Five minutes: a proxy that restarts is back well inside it, and a
+#: How long a caller that does not wait leaves such a provider alone, in seconds, before
+#: one call tries again. Five minutes: a proxy that restarts is back well inside it, and a
 #: run that waited ten minutes per call for three hours is the thing this replaces.
 OUTAGE_COOLDOWN_S: float = 300.0
 
@@ -376,17 +377,30 @@ def stop_waiting() -> None:
         _OUTAGE.turn.notify_all()
 
 
+#: One word, and the caller's own question: each asks once and says whether an answer came.
+_Probes = tuple[Callable[[], bool], Callable[[], bool]]
+
+
 class _Outage:
     """Process-wide memory of a provider that has stopped answering, and the wait for it.
 
     **A command waits** (:func:`arm_patience`). The first call to fail every attempt asks
-    the provider one word (`alive`). With no answer the whole process stops where it is:
-    one thread goes on asking, at growing gaps, the others sleep until it hears
-    something, and then each puts its own question again. So an outage costs a run its
-    length and none of its work: an agent eleven turns into a row goes on to its twelfth.
-    One small question at a time, and not the calls themselves, because one of those may
-    be what is failing. After :data:`OUTAGE_PATIENCE_S`, or when the night ends
-    (`Settings.night_ends_at`), it gives up, and calls fail as below.
+    the provider one word. With no answer the whole process stops where it is: one thread
+    goes on asking, at growing gaps, the others sleep until it hears something, and then
+    each puts its own question again. So an outage costs a run its length and none of its
+    work: an agent eleven turns into a row goes on to its twelfth. One small question at a
+    time, and not the calls themselves, because one of those may be what is failing. After
+    :data:`OUTAGE_PATIENCE_S`, or when the night ends (`Settings.night_ends_at`), it gives
+    up, and calls fail as below.
+
+    **A word is no proof that it answers questions.** A server short of room can take a
+    short prompt and refuse a long one ("prefill_cap_refused: the cell is at capacity",
+    2026-11-07), or take the long one and never begin. So once :data:`OUTAGE_FAILURES`
+    calls in a row have failed every attempt although the word was answered, what is asked
+    at those gaps is the waiting call's own question, one at a time, until one is answered.
+    Otherwise every call fails by itself, after six attempts and up to eighteen minutes:
+    the news read's 900 pages would take 45 hours over it, six at a time, past the night's
+    end and the next night's start, where this count used to stop them after six.
 
     **Anyone else is told at once**: after :data:`OUTAGE_FAILURES` calls in a row have
     each failed every attempt, calls fail unsent, an `LLMError` every caller handles per
@@ -402,11 +416,15 @@ class _Outage:
     def __init__(self) -> None:
         #: Guards the rest; notified whenever a waiter may have something to do.
         self.turn = threading.Condition()
+        #: Calls in a row that have failed every attempt. A word answered does not end the
+        #: row, unless the word itself had gone unanswered before.
         self.failures = 0
         #: When a call may next be let through, while the provider is unreachable.
         self.until = 0.0
         #: When the provider was first found gone; None while it answers.
         self.since: float | None = None
+        #: Whether it answers a word and none of its questions.
+        self.words_only = False
         #: Answers heard so far. A waiter goes on when it moves.
         self.heard = 0
         #: Whether a thread is asking the provider for all of them.
@@ -414,9 +432,13 @@ class _Outage:
         #: Seconds spent waiting in the outages already over.
         self.waited = 0.0
 
-    def check(self, alive: Callable[[], bool] | None = None, ends: Any = None) -> None:
-        """Before a call: wait out an outage already known of, or fail at once."""
-        if self.since is None or (alive is not None and self.sit_out(alive, ends)):
+    def check(self, probes: _Probes | None = None, ends: Any = None) -> None:
+        """Before a call: wait out an outage already known of, or fail at once.
+
+        `probes` are the caller's two ways to find out whether the provider is back: one
+        word, and the caller's own question. None for a caller that does not wait.
+        """
+        if self.since is None or (probes is not None and self.sit_out(probes, ends)):
             return
         with self.turn:
             now = time.monotonic()
@@ -431,18 +453,17 @@ class _Outage:
             # workers keep failing fast until it reports back.
             self.until = now + OUTAGE_COOLDOWN_S
 
-    def failed(
-        self, why: str = "", alive: Callable[[], bool] | None = None, ends: Any = None
-    ) -> str:
+    def failed(self, why: str = "", probes: _Probes | None = None, ends: Any = None) -> str:
         """After a call failed every attempt, `why`: whether to put it again.
 
         "up" when the provider answers and was there all along, "back" when it answers
         after an outage, and "" when it does not and this caller waits no longer.
         """
-        if alive is not None and (came := self.sit_out(alive, ends, why)):
-            return came
         with self.turn:
             self.failures += 1
+        if probes is not None and (came := self.sit_out(probes, ends, why)):
+            return came
+        with self.turn:
             if self.failures >= OUTAGE_FAILURES or self.since is not None:
                 now = time.monotonic()
                 if not self.until:
@@ -456,20 +477,24 @@ class _Outage:
                 self.until = now + OUTAGE_COOLDOWN_S
         return ""
 
-    def answered(self) -> None:
+    def answered(self, *, word: bool = False) -> None:
+        """The provider answered a question; with `word`, only that much is known of it."""
         with self.turn:
             if self.since is not None:
                 gone = time.monotonic() - self.since
                 self.waited += gone
                 log.warning("LLM provider answering again after %.0fs; resuming", gone)
-            self.failures = 0
+            if not word or self.since is not None:
+                self.failures = 0
             self.until = 0.0
             self.since = None
+            self.words_only = False
             self.heard += 1
             self.turn.notify_all()
 
-    def sit_out(self, alive: Callable[[], bool], ends: Any = None, why: str = "") -> str:
+    def sit_out(self, probes: _Probes, ends: Any = None, why: str = "") -> str:
         """Wait until the provider answers: "up", "back" or "", as :meth:`failed` says."""
+        word, question = probes
         began = time.monotonic()
         limits = self._limits(ends)
         with self.turn:
@@ -491,15 +516,24 @@ class _Outage:
                     log.error("not waiting for the LLM provider: %s; its calls fail", over)
                     return ""
                 away = self.since is not None
-                if self.heard == heard and alive():
-                    # A word back, or a refusal that is about us; either way it is there.
-                    self.answered()
-                if self.heard != heard:
-                    return "back" if away else "up"
+                if self.heard == heard and (question if self.words_only else word)():
+                    # An answer, or a refusal that is about us; either way it is there,
+                    # unless a word is all it has answered for a while.
+                    if away or self.failures < OUTAGE_FAILURES:
+                        self.answered(word=True)
+                    else:
+                        self.words_only = True
+                with self.turn:
+                    if self.heard != heard:
+                        return "back" if away else "up"
+                    if not away:
+                        self.since = began
                 if not away:
-                    self.since = began
                     log.error(
-                        "LLM provider unreachable, calls wait for it up to %.0f minutes: %s",
+                        "LLM provider %s, calls wait for it up to %.0f minutes: %s",
+                        "answers a word and none of its questions"
+                        if self.words_only
+                        else "unreachable",
                         (OUTAGE_PATIENCE_S - self.waited) / 60,
                         " ".join(why.split())[:200],
                     )
@@ -1998,36 +2032,53 @@ class DeepSeekExtractor:
         call that fails three times while the provider is there is usually unlucky, up to
         four times a night, and one that then fails again is itself at fault.
         """
-        alive = self._alive if _PATIENT.is_set() else None
+        #: The answer, when this question was the one that found the provider back.
+        got: list[dict[str, Any]] = []
+        probes = (self._word, lambda: self._answers(payload, got)) if _PATIENT.is_set() else None
         ends = self.settings.night_ends_at
         unlucky = False
         while True:
-            _OUTAGE.check(alive, ends)
+            _OUTAGE.check(probes, ends)
+            if got:
+                return got[0]
             try:
                 return self._ask(payload)
             except _Unanswered as exc:
-                came = _OUTAGE.failed(str(exc), alive, ends)
+                came = _OUTAGE.failed(str(exc), probes, ends)
                 if not came or (came == "up" and unlucky):
                     raise
                 unlucky = unlucky or came == "up"
 
-    def _alive(self) -> bool:
-        """Whether the provider answers one word, asked the way every call is.
+    def _word(self) -> bool:
+        """Whether the provider answers one word, asked the way every call is."""
+        quiet = without_thinking(self) or self
+        return quiet._answers(quiet._payload(**_PING, stream=False))
+
+    def _answers(self, payload: dict[str, Any], got: list[dict[str, Any]] | None = None) -> bool:
+        """Whether the provider answers this, asked once. A question's answer goes in `got`;
+        without one it is the word that is asked.
 
         A refusal that is about us, a bad key or an empty balance, is an answer: the call
         that wanted to know will be told the same, and will say so.
         """
-        quiet = without_thinking(self) or self
         try:
-            quiet._ask(quiet._payload(**_PING, stream=False), attempts=1)
+            answer = self._ask(payload, attempts=1, word=got is None)
         except _Unanswered:
             return False
         except (LLMError, LLMUnavailable):
             return True
+        if got is not None:
+            got.append(answer)
         return True
 
-    def _ask(self, payload: dict[str, Any], *, attempts: int = 3) -> dict[str, Any]:
-        """The attempts one call gets; :class:`_Unanswered` when the provider failed them all."""
+    def _ask(
+        self, payload: dict[str, Any], *, attempts: int = 3, word: bool = False
+    ) -> dict[str, Any]:
+        """The attempts one call gets; :class:`_Unanswered` when the provider failed them all.
+
+        `word`: this is the one small question of a wait, whose answer says only that the
+        provider answers small questions (:class:`_Outage`).
+        """
         last = ""
         for attempt in range(1, attempts + 1):
             # Inside the loop: another worker in this process may have moved it
@@ -2079,10 +2130,11 @@ class DeepSeekExtractor:
                     # Raises unless there is a reserve to move to. The retry is a
                     # fresh set of attempts there, not one of DeepSeek's.
                     self._fall_back(response)
-                    return self._ask(payload, attempts=attempts)
+                    return self._ask(payload, attempts=attempts, word=word)
                 if response.status_code >= 400:
                     raise self._refused(response)
-                _OUTAGE.answered()
+                if not word:
+                    _OUTAGE.answered()
                 data = streamed if streamed is not None else response.json()
                 record_spend(
                     self.settings, data, body["model"], switch=_switch(self.settings, body, data)
