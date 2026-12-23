@@ -471,6 +471,28 @@ def test_a_date_is_never_carried(session):
     assert expiry.expire(session, apply=False).echoes == []
 
 
+# --- a judge cannot rule out a verified value ----------------------------------------------
+
+
+@pytest.mark.parametrize("judge", ["model", "agent", "rule"])
+def test_a_judge_cannot_rule_out_what_a_verified_answer_calls_right(session, judge):
+    project, right, _repeat = _louisa(session)
+    _answer(session, project, "investment_usd", "11000000000", dt.datetime(2026, 11, 2))
+
+    assert not supersede(right, "investment_usd", by=judge)
+    assert ruling_of(right, "investment_usd") is None, "the claim stands"
+    tried = json.loads(right.rulings)["investment_usd"]
+    assert (tried["by"], tried["overruled"]) == (judge, "superseded"), "and the attempt is kept"
+    assert supersede(right, "investment_usd", by="operator"), "a person still can"
+
+
+def test_a_judge_still_rules_on_a_value_the_answer_calls_wrong(session):
+    project, wrong, _repeat = _louisa(session)
+    _answer(session, project, "investment_usd", "3000000000", dt.datetime(2026, 11, 2))
+
+    assert supersede(wrong, "investment_usd", by="model")
+
+
 # --- answer claims are dated --------------------------------------------------------------
 
 

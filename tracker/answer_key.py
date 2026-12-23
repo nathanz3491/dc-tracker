@@ -304,6 +304,28 @@ def answers(
     return list(session.scalars(query.order_by(AnswerKey.project_id, AnswerKey.field)))
 
 
+def calls_right(
+    session: Session, project_id: int, name: str, value: Any, precision: str | None = None
+) -> bool:
+    """Whether a standing verified answer says this value of the field is right."""
+    if value is None or name not in FIELDS:
+        return False
+    query = select(AnswerKey).where(
+        AnswerKey.project_id == project_id,
+        AnswerKey.field == name,
+        AnswerKey.status == "verified",
+        AnswerKey.reopened_on.is_(None),
+        AnswerKey.value.is_not(None),
+    )
+    for answer in session.scalars(query):
+        try:
+            if judge(answer, value, precision) == "right":
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def score(
     session: Session,
     *,

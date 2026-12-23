@@ -354,21 +354,6 @@ def reopen_rulings(session: Session, project_ids: list[int] | None = None) -> li
     return out
 
 
-def _answered_right(session: Session, project_id: int, name: str, value: Any) -> bool:
-    """Whether a standing verified answer says this figure is right for the row."""
-    from tracker import answer_key
-
-    for answer in answer_key.answers(session):
-        if answer.project_id != project_id or answer.field != name or answer.value is None:
-            continue
-        try:
-            if answer_key.judge(answer, value, None) in ("right", "imprecise"):
-                return True
-        except (TypeError, ValueError):
-            continue
-    return False
-
-
 def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
     """The day each citation's page was last read, by source id.
 
@@ -397,6 +382,7 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
     with no date cannot say which came first and reaches every repeat. One item per
     repeat, naming the earliest such ruling.
     """
+    from tracker import answer_key
     from tracker.conflicts import MISREAD, ruling_of
     from tracker.ingest.crawl import reports_change
     from tracker.upsert import _published_day, claims_by_field
@@ -446,7 +432,7 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
                 day = _published_day(claim) or read
                 if reports_change(claim.quote, claim.value, name, day.year):
                     continue
-                if _answered_right(session, project.id, name, claim.value):
+                if answer_key.calls_right(session, project.id, name, claim.value):
                     continue
                 made, other = earlier[0]
                 out.append(

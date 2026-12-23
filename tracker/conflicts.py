@@ -472,12 +472,17 @@ def ruling_of(source: Any, key: str) -> Ruling | None:
     return Ruling(reason=reason, on=on, by=entry.get("by") or None)
 
 
-def note_ruling(source: Any, key: str, *, by: str) -> None:
-    """Date a ruling just written on `key`, and name who made it."""
+def note_ruling(source: Any, key: str, *, by: str, **more: Any) -> None:
+    """Date a ruling just written on `key`, and name who made it.
+
+    `more` is kept beside them: `overruled` names the reason a judge gave for ruling out
+    a claim a verified answer kept in. That is no ruling: the reason in
+    `unconfirmed_reasons` decides whether there is one (`ruling_of`).
+    """
     from tracker.models import utcnow
 
     entries = _object(getattr(source, "rulings", None))
-    entries[key] = {"on": utcnow().date().isoformat(), "by": by}
+    entries[key] = {"on": utcnow().date().isoformat(), "by": by, **more}
     source.rulings = json.dumps(entries, sort_keys=True, ensure_ascii=False)
 
 
@@ -489,8 +494,38 @@ def _forget_ruling(source: Any, key: str) -> None:
         )
 
 
+#: Who may not rule out a claim a verified answer calls right (`tracker.answer_key`).
+#: Each of them reads a sentence and decides; the answer was researched, checked against
+#: its page and stands. From 11-14 to 12-23 the model that settles disputes ruled out 66
+#: right claims on 9 verified answers, and 3 of those were still wrong on the row for it.
+JUDGES: Final = frozenset({"model", "agent", "rule"})
+
+
+def _verified(source: Any, field: str) -> bool:
+    """Whether a standing verified answer calls this citation's claim right."""
+    from sqlalchemy.orm import object_session
+
+    from tracker import answer_key
+
+    session = object_session(source)
+    if session is None:
+        return False
+    meta = _object(getattr(source, "claim_meta", None)).get(field)
+    return answer_key.calls_right(
+        session,
+        source.project_id,
+        field,
+        _object(source.claims).get(field),
+        meta.get("date_precision") if isinstance(meta, dict) else None,
+    )
+
+
 def supersede(source: Source, field: str, *, by: str, reason: str = SUPERSEDED) -> bool:
     """Rule one citation's claim about one field out of the merge. Idempotent.
+
+    A judge (:data:`JUDGES`) cannot rule out what a verified answer calls right: the
+    claim stands, `rulings` keeps what was tried and by whom, and nothing is reported as
+    marked. A person can, and so can the rules that first reopen the answer (`expiry`).
 
     Two columns move: `unconfirmed_reasons` records *why*, and `unconfirmed_fields`
     is what `claims_by_field` reads to demote the claim out of the merge. A third,
@@ -530,6 +565,9 @@ def supersede(source: Source, field: str, *, by: str, reason: str = SUPERSEDED) 
     # finding and should replace a `superseded` mark that was standing in for it,
     # which is the correction project #14's source 2790 needs.
     if reasons.get(field) == reason:
+        return False
+    if by in JUDGES and _verified(source, field):
+        note_ruling(source, field, by=by, overruled=reason)
         return False
 
     reasons[field] = reason

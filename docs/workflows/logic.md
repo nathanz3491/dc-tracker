@@ -706,6 +706,13 @@ more than $50 billion", "delayed to 2028", or for a stage, a later stage. Then:
 - **a `misread` never lifts.** It is a fact about a sentence; it ends only when a
   re-read of that sentence claims something else (`_carried_reasons`).
 
+**A judge cannot rule out a verified value** (`conflicts.JUDGES`). The model that settles
+disputes, the agent and the automatic rules read a sentence and decide; a verified answer
+was researched and checked against its page. When one of them would rule out a claim the
+answer calls right, the claim stands and `rulings` keeps the attempt (`overruled`). From
+11-14 to 12-23 the model had struck 66 right claims on 9 verified answers. A person still
+can, and so can a change report, which reopens the answer first.
+
 **A repeat inherits a misreading** (`carry_misreads`). A ruling binds one sentence, so
 a new article printing the same figure used to put it straight back: on 2026-11-28
 Amazon's Louisa County campus took "$11 billion" — two campuses' figure — from one more
@@ -773,7 +780,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Judgement and the evidence audit | `tracker/logic.py` — `examine`, `audit_evidence`, `parse_contradictions`, `parse_evidence_findings`, `AUDIT_VERDICTS`, `auditable_fields` |
 | Actions, and which codes have none | `tracker/logic.py` — `ACTIONS`, `_stating`, `resolvable`, `free_answer`, `FREE_CODES`, `_resolve_finished_obstacles`, `_reported_after_finish`, `_drop_derived_delays`, `_drop_restated_delays`, `_clear_built`, `record_decision`; `tracker/audit.py` — `_rule_against`; `tracker/upsert.py` — `_record_slippage`, `_later_date_is_newer_news`; `tracker/delays.py` — `restates`, `period_end` |
 | Drift repair | `tracker/logic.py` — `resolve_drift`, `check_collisions`; `tracker/upsert.py` — `recompute_from_sources`, `unsupported`, `settle_capacity`, `_cap_tranche_built`, `_raise_tranche_plan`; `tracker/blocks.py` — `settled_phase`, `lifting_blocks`, `phase_after_milestones`, `MILESTONE_PHASE`, `phase_after_blocks`, `raise_phase` |
-| Contested fields, the two calls, the write | `tracker/conflicts.py` — `disputes`, `solve`, `_challenge`, `supersede`, `lift_ruling`, `apply_outcome`, `MAX_CALLS_PER_FIELD`, `MIN_CONFIDENCE`, `SUPERSEDED`, `MISREAD`; `tracker/answer_apply.py` — `plan`, `apply` |
+| Contested fields, the two calls, the write | `tracker/conflicts.py` — `disputes`, `solve`, `_challenge`, `supersede`, `JUDGES`, `lift_ruling`, `apply_outcome`, `MAX_CALLS_PER_FIELD`, `MIN_CONFIDENCE`, `SUPERSEDED`, `MISREAD`; `tracker/answer_apply.py` — `plan`, `apply` |
 | The agent path | `tracker/triage.py` — `triage_findings`, `triage`, `investigate`, `conclude`, `finding_question`, `finding_subject`, `finding_evidence`, `apply_rule_out`, `_claims_value`, `rule_out_tool`, `leave_alone_tool`, `RULEABLE_FIELDS`, `SYSTEM` |
 | One loop for every paid pass: per-item commit, failures, overlap, the money ceiling | `tracker/judged.py` — `run` (`retry_errors`), `startable`, `Done`, `RETRY_WAIT`, `BACKLOG`; `tracker/declines.py` — `split`, `pick`, `holds`, `ERROR`; `tracker/spend.py` — `ceiling_reached`, `ledger_spent`; `tracker/cli/_shared.py` — `_workers`, `_print_held`, `_print_ceiling`, `_print_tally` |
 | What one agent run may spend | `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS`, `MAX_STEPS`; `tracker/llm.py` — `without_thinking`; `tracker/ingest/search.py` — `CachedProvider` |
