@@ -17,16 +17,19 @@ billion to $18 billion", "raised the investment to more than $50 billion", "dela
 
 * **An answer reopens** when a live, first-hand, whole-campus claim dated after the
   answer was recorded reports a change to a different value (for `phase`, a later
-  stage on the build path). The answer is then not scored or applied
+  stage on the build path, or a stop that two publishers report). The answer is then not
+  scored or applied
   (`AnswerKey.reopened_on`), and its own citation is set aside as `superseded` — true
   when it was verified, restated since — so the ordinary merge decides between what
   is left. `answers load --replace` records it again. An answer that nobody had
-  published a figure reopens on the first such claim that states one, if the row did not
-  know that figure already (`_first_published`): 49 of the 220 answers say so, and until
-  2026-12-24 none of them could ever stop holding.
+  published a figure reopens on the first such claim that states one of this campus by
+  name, if the row did not know that figure already (`_first_published`): 49 of the 220
+  answers say so, and until 2026-12-24 none of them could ever stop holding.
 * **A reopening closes again** when the claim behind it falls (`close_reopenings`): it
-  has been ruled out, its page no longer says it, or its site turned out to be a
-  directory. True of 3 of the 9 answers standing reopened on 2026-12-23.
+  was a misreading, its page no longer says it, or its site turned out to be a directory.
+  Not when it was restated since, unless what stands now is the answer: $12 billion does
+  not come back because $18 billion became $25 billion. True of 3 of the 9 answers
+  standing reopened on 2026-12-23.
 * **A `superseded` ruling lifts** when such a claim, dated after the ruling, reports a
   change *to the ruled figure*: the campus went back to it, so "restated since" is no
   longer true of it. The field is decided again by the merge and the nightly checks.
@@ -50,8 +53,8 @@ to say two sentences name the same thing.
 A repeat is a claim *read* after the ruling, not a page first fetched after it. A page
 already on the row, read again by a newer prompt, writes a new claim and keeps its old
 fetch date, so until 2026-12-23 a re-read put a misread figure straight back and this
-rule looked past it. On that night's database the answer key can judge 31 such claims, and
-calls 30 of them wrong.
+rule looked past it. On that night's database the answer key can judge 30 such claims, and
+calls all of them wrong.
 
 **A repeat is the same figure, and the ruling must reach it.** Any figure within 5% used
 to count, and a misreading of $9.7 billion of economic output would have struck a $10
@@ -85,6 +88,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tracker.conflicts import _object
 from tracker.models import AnswerKey, IngestUrl, Project, Source
 
 if TYPE_CHECKING:
@@ -207,11 +211,7 @@ class ExpiryReport:
 
 
 def _claims(source: Source) -> dict:
-    try:
-        out = json.loads(source.claims or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return out if isinstance(out, dict) else {}
+    return _object(source.claims)
 
 
 def change_reports(project: Project) -> dict[str, list[Report]]:
@@ -252,9 +252,8 @@ def change_reports(project: Project) -> dict[str, list[Report]]:
 def _later_stage(new: Any, old: Any) -> bool:
     """Whether `new` is further along the build path than every stage `old` names.
 
-    Only along the path (announced → permitting → construction → operational). A stop
-    — paused, cancelled, denied — is read wrong often enough (a rezoning "denied" for
-    another site, a phase "cancelled") that it is left to the nightly checks.
+    Only along the path (announced → permitting → construction → operational). A stop —
+    paused, cancelled, denied — is :func:`_stopped`'s.
     """
     from tracker.vocab import PHASE_PROGRESSION
 
@@ -263,6 +262,28 @@ def _later_stage(new: Any, old: Any) -> bool:
     if new not in rank or not all(o in rank for o in olds):
         return False
     return all(rank[new] > rank[o] for o in olds)
+
+
+def _stopped(answer: AnswerKey, stages: list[Report]) -> Report | None:
+    """The first report since the answer that the campus has stopped, if two publishers say so.
+
+    One is read wrong often enough: a rezoning "denied" for another site, one phase
+    "cancelled". But with none ever counting, a real stop could be settled by nobody but a
+    person: Monarch (#1301), verified under construction on 10-31, was paused on 12-09 and ten
+    publishers say so, while the nightly step put "construction" back and refused the
+    judges who struck it. Of the 59 verified stages it is the one this reopens.
+    """
+    from tracker.confidence import registrable_domain
+    from tracker.vocab import PHASE_TERMINAL
+
+    since = [
+        r
+        for r in stages
+        if r.day > answer.recorded_at.date()
+        and r.value in PHASE_TERMINAL
+        and r.value not in str(answer.value).split("|")
+    ]
+    return since[0] if len({registrable_domain(r.url) for r in since}) > 1 else None
 
 
 def _answer_citations(project: Project, answer: AnswerKey) -> list[Source]:
@@ -294,8 +315,12 @@ def _first_published(project: Project, answer: AnswerKey) -> Report | None:
 
     A live, first-hand, whole-campus claim published after the answer was recorded, of a
     figure no page known by then had given: an old programme total printed again is what
-    the answer was weighed against, and is no news.
+    the answer was weighed against, and is no news. Nor is a figure ruled a misreading on
+    this row since. And its sentence names the campus, its town or its county: "TVA
+    connects the 1.2GW Colossus 2 data center" is about Memphis, and had reopened the
+    answer for Southaven.
     """
+    from tracker.ingest.enrich import names_it
     from tracker.upsert import _published_day, claims_by_field
 
     recorded = answer.recorded_at.date()
@@ -306,14 +331,18 @@ def _first_published(project: Project, answer: AnswerKey) -> Report | None:
         if value is not None and when is not None and when.date() <= recorded:
             known.append(value)
     by_url = {s.url: s for s in project.sources}
+    struck = _ruled_misread(list(project.sources), carried=False).get(answer.field, [])
+    named = names_it(project)
     found = []
     for claim in claims_by_field(list(project.sources)).get(answer.field, []):
         if claim.decided_against or not claim.confirmed or claim.part or claim.tertiary:
             continue
         day, source = _published_day(claim), by_url.get(claim.url)
-        if day is None or day <= recorded or source is None or not claim.quote:
+        if day is None or day <= recorded or source is None or not named(claim.quote or ""):
             continue
         if any(_same_value(answer.field, claim.value, v, claim.precision) for v in known):
+            continue
+        if any(_repeats(answer.field, claim.value, claim.quote, v) for v, _ruling, _at in struck):
             continue
         found.append(
             Report(source.id, claim.url, answer.field, claim.value, day, claim.precision,
@@ -322,33 +351,55 @@ def _first_published(project: Project, answer: AnswerKey) -> Report | None:
     return min(found, key=lambda r: (r.day, r.source_id), default=None)
 
 
-def close_reopenings(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
-    """Every reopened answer whose reopening report no longer stands on its row.
+def _fallen(project: Project, answer: AnswerKey, source: Source | None) -> bool:
+    """Whether the claim that reopened an answer has stopped arguing with it.
 
-    The report was a claim, and claims fall: a judge rules it a misreading, a second
-    reading of the page does not repeat it, its site joins the directory list. The answer
-    is then as true as the day it was recorded. Any other report of a change reopens it
-    in the same run (`reopen_answers` comes next).
+    Gone from the row, a directory's, a misreading, or read again as what the answer says.
+    One restated since did argue: then the answer is back only where what stands on the
+    field now is what it says.
     """
     from tracker import answer_key, confidence
+    from tracker.conflicts import MISREAD, ruling_of
+    from tracker.upsert import claims_by_field, contenders
+
+    if source is None or source.project_id != project.id or confidence.is_tertiary(source):
+        return True
+    value = _claims(source).get(answer.field)
+    ruling = ruling_of(source, answer.field)
+    if value is None or (ruling is not None and ruling.reason == MISREAD):
+        return True
+    precision = None
+    if ruling is not None:
+        live = contenders(claims_by_field(list(project.sources)).get(answer.field, []))
+        if not live:
+            return False
+        value, precision = live[0].value, live[0].precision
+    try:
+        return answer.value is not None and answer_key.judge(answer, value, precision) == "right"
+    except (TypeError, ValueError):
+        return False
+
+
+def close_reopenings(session: Session, project_ids: list[int] | None = None) -> list[Reopened]:
+    """Every reopened answer whose reopening report no longer stands on its row (`_fallen`).
+
+    The answer is then as true as the day it was recorded. Any other report of a change
+    reopens it in the same run (`reopen_answers` comes next).
+    """
+    from tracker import answer_key
     from tracker.conflicts import ruling_of
 
     out = []
     for answer in answer_key.answers(session, reopened=True):
-        if answer.reopened_on is None or answer.reopened_by is None:
+        if answer.reopened_on is None:
             continue
         if project_ids and answer.project_id not in project_ids:
             continue
         project = session.get(Project, answer.project_id)
-        source = session.get(Source, answer.reopened_by)
-        if project is None or source is None or source.project_id != project.id:
-            continue
-        value = _claims(source).get(answer.field)
-        if (
-            value is not None
-            and ruling_of(source, answer.field) is None
-            and not confidence.is_tertiary(source)
-        ):
+        # A deleted citation leaves `reopened_by` empty. Folded into another, its claim
+        # reopens the answer from there, in this same run.
+        source = session.get(Source, answer.reopened_by) if answer.reopened_by else None
+        if project is None or not _fallen(project, answer, source):
             continue
         out.append(
             Reopened(
@@ -358,7 +409,15 @@ def close_reopenings(session: Session, project_ids: list[int] | None = None) -> 
                 answer.field,
                 answer.value,
                 answer.reopened_on,
-                Report(source.id, source.url, answer.field, value, answer.reopened_on, None, ""),
+                Report(
+                    answer.reopened_by or 0,
+                    source.url if source is not None else "",
+                    answer.field,
+                    _claims(source).get(answer.field) if source is not None else None,
+                    answer.reopened_on,
+                    None,
+                    "",
+                ),
                 answer_id=answer.id,
                 set_aside=[
                     s.id
@@ -401,11 +460,13 @@ def reopen_answers(session: Session, project_ids: list[int] | None = None) -> li
         if project.id not in reports_of:
             reports_of[project.id] = change_reports(project)
         recorded = answer.recorded_at.date()
-        for report in reports_of[project.id].get(answer.field, []):
+        reports = reports_of[project.id].get(answer.field, [])
+        stop = _stopped(answer, reports) if answer.field == "phase" else None
+        for report in reports:
             if report.day <= recorded:
                 continue
             if answer.field == "phase":
-                if not _later_stage(report.value, answer.value):
+                if report != stop and not _later_stage(report.value, answer.value):
                     continue
             else:
                 try:
@@ -587,7 +648,7 @@ def unreached_repeats(session: Session, project_ids: list[int] | None = None) ->
                 listing = confidence.is_tertiary(source)
                 if not near or any(_reaches(r, o, name, listing=listing) for r, o in near):
                     continue
-                quotes = json.loads(source.quotes or "{}")
+                quotes = _object(source.quotes)
                 out.append(
                     Reopened(
                         "echo",
@@ -677,7 +738,9 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
     return out
 
 
-def date_answer_claims(session: Session, *, apply: bool) -> int:
+def date_answer_claims(
+    session: Session, *, apply: bool, project_ids: list[int] | None = None
+) -> int:
     """Give every claim an answer wrote the day the answer was recorded (`as_of`).
 
     An answer is true as of the day it was verified. Its citation used to carry no
@@ -689,19 +752,14 @@ def date_answer_claims(session: Session, *, apply: bool) -> int:
 
     dated = 0
     for answer in answer_key.answers(session, reopened=True):
-        if answer.value is None:
+        if answer.value is None or (project_ids and answer.project_id not in project_ids):
             continue
         project = session.get(Project, answer.project_id)
         if project is None:
             continue
         day = answer.recorded_at.date().isoformat()
         for source in _answer_citations(project, answer):
-            try:
-                meta = json.loads(source.claim_meta or "{}")
-            except (TypeError, ValueError):
-                meta = {}
-            if not isinstance(meta, dict):
-                meta = {}
+            meta = _object(source.claim_meta)
             entry = meta.get(answer.field)
             entry = dict(entry) if isinstance(entry, dict) else {}
             if entry.get("as_of"):
@@ -730,7 +788,7 @@ def expire(session: Session, *, apply: bool, project_ids: list[int] | None = Non
     from tracker.upsert import recompute_from_sources
 
     report = ExpiryReport()
-    report.dated = date_answer_claims(session, apply=apply)
+    report.dated = date_answer_claims(session, apply=apply, project_ids=project_ids)
     report.closed = close_reopenings(session, project_ids)
     if apply:
         for item in report.closed:

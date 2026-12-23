@@ -548,28 +548,35 @@ def test_a_date_is_never_carried(session):
 
 # --- "nobody has published one" ends when somebody does ------------------------------------
 
+HERE = "the Englewood facility will cost that much"
+
 
 @pytest.mark.parametrize(
-    ("value", "url", "published", "reopens", "left"),
+    ("value", "url", "published", "quote", "reopens", "left"),
     [
-        (662e6, "https://news.example/new", dt.datetime(2026, 11, 30), True, {662e6, 20e9}),
+        (662e6, "https://news.example/new", dt.datetime(2026, 11, 30), HERE, True,
+         {662e6, 20e9}),
         # The programme's old total, printed again: weighed when the answer was recorded.
-        (20e9, "https://news.example/again", dt.datetime(2026, 11, 30), False, {None}),
+        (20e9, "https://news.example/again", dt.datetime(2026, 11, 30), HERE, False, {None}),
         # Published before the answer, and read after it.
-        (662e6, "https://news.example/old", dt.datetime(2026, 9, 1), False, {None}),
+        (662e6, "https://news.example/old", dt.datetime(2026, 9, 1), HERE, False, {None}),
         # A directory reports nothing of its own; its line still fills the gap.
-        (662e6, "https://www.datacentermap.com/x", dt.datetime(2026, 11, 30), False, {662e6}),
+        (662e6, "https://www.datacentermap.com/x", dt.datetime(2026, 11, 30), HERE, False,
+         {662e6}),
+        # The sentence names another place, or no place: the figure is a neighbour's.
+        (662e6, "https://news.example/memphis", dt.datetime(2026, 11, 30),
+         "a $662 million data center in Memphis", False, {662e6}),
     ],
-)
+)  # fmt: skip
 def test_an_empty_answer_reopens_on_the_first_new_figure(
-    session, value, url, published, reopens, left
+    session, value, url, published, quote, reopens, left
 ):
     project = _row(
         session,
         "Campus Empty",
         ("https://news.example/programme", "investment_usd", 20e9,
          "a $20 billion program across the state", dt.datetime(2026, 6, 1)),
-        (url, "investment_usd", value, "a facility costing that much here", published),
+        (url, "investment_usd", value, quote, published),
     )  # fmt: skip
     answer = _answer(session, project, "investment_usd", None, dt.datetime(2026, 11, 1))
 
@@ -579,6 +586,151 @@ def test_an_empty_answer_reopens_on_the_first_new_figure(
     assert (answer.reopened_on is not None) is reopens
     # Unless it reopened, what the answer was weighed against is out, reprints included.
     assert project.investment_usd in left
+
+
+def test_a_figure_already_struck_and_one_buildings_do_not_reopen_an_empty_answer(session):
+    project = _row(
+        session,
+        "Campus Struck",
+        ("https://a.example/1", "investment_usd", 69e9, "a $69 billion program",
+         dt.datetime(2026, 11, 20)),
+        ("https://a.example/2", "investment_usd", 69e9, "its $69 billion program in Englewood",
+         dt.datetime(2026, 12, 20)),
+        ("https://a.example/3", "investment_usd", 2e8, "a $200 million building in Englewood",
+         dt.datetime(2026, 12, 20)),
+    )  # fmt: skip
+    _ruled(_source(project, "https://a.example/1"), "investment_usd", "misread", "2026-11-21")
+    _source(project, "https://a.example/2").fetched_at = dt.datetime(2026, 12, 20)
+    part = _source(project, "https://a.example/3")
+    part.claim_meta = json.dumps({"investment_usd": {"scope": "building"}})
+    answer = _answer(session, project, "investment_usd", None, dt.datetime(2026, 11, 1))
+    found = expiry.expire(session, apply=True)
+    assert found.answers == [] and answer.reopened_on is None
+    assert [e.report.url for e in found.echoes] == ["https://a.example/2"], "and it is struck"
+
+
+# --- a stop ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("papers", "reopens"),
+    [
+        (("https://one.example/a", "https://two.example/a"), True),
+        (("https://one.example/a", "https://one.example/b"), False),  # one publisher, twice
+        (("https://one.example/a", "https://www.datacentermap.com/x"), False),
+    ],
+)
+def test_a_verified_stage_reopens_on_a_stop_two_publishers_report(session, papers, reopens):
+    """Monarch, verified under construction, was paused six weeks later. No stop could reopen
+    an answer, so each night put "construction" back and refused the judges who struck it."""
+    project = _row(
+        session,
+        "Campus Stop",
+        ("https://a.example/works", "phase", "construction", "construction is under way",
+         dt.datetime(2026, 6, 1)),
+        *((url, "phase", "paused", "the developer paused work", dt.datetime(2026, 12, 9))
+          for url in papers),
+    )  # fmt: skip
+    answer = _answer(session, project, "phase", "construction", dt.datetime(2026, 11, 1),
+                     source_url="https://a.example/works", quote="construction is under way")  # fmt: skip
+    assert project.phase == "paused"
+    found = expiry.expire(session, apply=True)
+    assert bool(found.answers) is reopens and (answer.reopened_on is not None) is reopens
+    assert project.phase == "paused"
+
+
+# --- a reopening closes --------------------------------------------------------------------
+
+
+def _raised(session, name):
+    """$12 billion, verified, and then raised to $18 billion: the answer is reopened."""
+    project = _row(
+        session,
+        name,
+        ("https://a.example/old", "investment_usd", 12e9, "a $12 billion campus",
+         dt.datetime(2026, 5, 1)),
+        ("https://n.example/raise", "investment_usd", 18e9,
+         "the developer raised its investment to $18 billion", dt.datetime(2026, 11, 20)),
+    )  # fmt: skip
+    _source(project, "https://a.example/old").source_type = "company_filing"
+    answer = _answer(session, project, "investment_usd", "12000000000", dt.datetime(2026, 11, 1),
+                     source_url="https://a.example/old", quote="a $12 billion campus")  # fmt: skip
+    expiry.expire(session, apply=True)
+    session.commit()
+    assert answer.reopened_on is not None and project.investment_usd == 18e9
+    return project, answer, _source(project, "https://n.example/raise")
+
+
+@pytest.mark.parametrize(("latest", "closes"), [(25e9, False), (12e9, True)])
+def test_a_report_restated_since_brings_the_answer_back_only_if_it_agrees(session, latest, closes):
+    project, answer, raised = _raised(session, "Campus Restated")
+    session.add(Source(project_id=project.id, url="https://n.example/latest",
+                       source_type="trade_press", fetched_at=dt.datetime(2026, 12, 20),
+                       published_at=dt.datetime(2026, 12, 20), fields="investment_usd",
+                       claims=json.dumps({"investment_usd": latest}),
+                       quotes=json.dumps({"investment_usd": f"the ${latest / 1e9:g} billion campus"})))  # fmt: skip
+    supersede(raised, "investment_usd", by="model")
+    session.commit()
+    session.refresh(project)
+    recompute_from_sources(session, project)
+    assert project.investment_usd == latest
+    found = expiry.expire(session, apply=True)
+    assert bool(found.closed) is closes and (answer.reopened_on is None) is closes
+    assert project.investment_usd == latest
+
+
+@pytest.mark.parametrize("fate", ["read again", "deleted", "moved", "a directory"])
+def test_a_reopening_closes_when_its_report_is_gone(session, fate, monkeypatch):
+    from tracker import confidence
+
+    project, answer, raised = _raised(session, "Campus Gone")
+    if fate == "read again":
+        raised.claims = json.dumps({"investment_usd": 12e9})
+        raised.quotes = json.dumps({"investment_usd": "the $12 billion campus"})
+    elif fate == "deleted":
+        session.delete(raised)
+    elif fate == "moved":
+        other = _row(session, "Campus Other", ("https://z.example/z", "mw_planned", 5.0, "5 MW",
+                                               None))  # fmt: skip
+        raised.project_id = other.id
+    else:
+        was = confidence.is_tertiary
+        monkeypatch.setattr(confidence, "is_tertiary", lambda s: "n.example" in s.url or was(s))
+    session.commit()
+    session.expire_all()
+    recompute_from_sources(session, project)
+    assert len(expiry.expire(session, apply=True).closed) == 1
+    assert answer.reopened_on is None and project.investment_usd == 12e9
+    old = _source(project, "https://a.example/old")
+    assert ruling_of(old, "investment_usd") is None, "its own sentence is back in the merge"
+
+
+def test_asked_about_one_campus_it_dates_no_others(session):
+    one = _row(session, "Campus X", ("https://a.example/x", "mw_planned", 300.0, "300 MW", None))
+    two = _row(session, "Campus Y", ("https://a.example/y", "mw_planned", 400.0, "400 MW", None))
+    for project, value in ((one, "300"), (two, "400")):
+        _answer(session, project, "mw_planned", value, dt.datetime(2026, 11, 1),
+                source_url=project.sources[0].url, quote=f"{value} MW")  # fmt: skip
+    assert expiry.expire(session, apply=True, project_ids=[one.id]).dated == 1
+    assert "as_of" not in (two.sources[0].claim_meta or "")
+
+
+def test_the_preview_lists_what_applying_does_and_writes_nothing(session, db_path):
+    from typer.testing import CliRunner
+
+    from tracker.cli import app
+
+    _project, answer, raised = _raised(session, "Campus Preview")
+    raised.claims = json.dumps({"investment_usd": 12e9})
+    raised.quotes = json.dumps({"investment_usd": "the $12 billion campus"})
+    session.commit()
+    shown = CliRunner().invoke(app, ["--db", str(db_path), "--json", "logic", "expire"])
+    assert shown.exit_code == 0, shown.output
+    told = json.loads(shown.output)
+    session.expire_all()
+    assert not told["applied"] and answer.reopened_on is not None
+    done = expiry.expire(session, apply=True).as_json()
+    assert told == {"applied": False, **done} and done["answers_closed"]
 
 
 def test_a_reopening_closes_when_its_report_is_struck(session):

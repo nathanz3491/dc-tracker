@@ -39,30 +39,33 @@ runs `hold` (from `tracker logic expire`). It rules out only claims whose page w
 published, or first read when it carries no date, by the day the answer was recorded, and
 a later page that only prints one of those megawatt or dollar figures again. The answer
 was researched against that evidence; a figure, a date or a stage nobody had given then
-is not touched, so a real change can never be struck by it (the objection that kept this
-from running nightly since 11-13). A year on (`HOLDS_FOR`) an answer is one more claim
-among the others.
+is not touched. A year on (`answer_key.HOLDS_FOR`) an answer is one more claim among the
+others.
+
+**What that does and does not promise.** It takes back what re-reads and judges wear off,
+and does not stop a newer report from winning. A replay of what arrived from 12-01 to
+12-23, with no judge at work, ends with 194 of 214 answers held with this step and 162 of
+220 without, after starting from 219 of 224. A later report with another figure stands
+beside the answer and is settled like any dispute (`conflicts.disputes`). Two real changes
+would be missed: a page updated under its old date, and a campus that grows to exactly the
+figure an old article had wrong.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from tracker import answer_key
-from tracker.conflicts import note_ruling, ruling_of
+from tracker.answer_key import HOLDS_FOR
+from tracker.conflicts import _object, note_ruling, ruling_of
 from tracker.models import AnswerKey, Project
 
 NUMBERS = ("mw_planned", "investment_usd")
 DATES = ("expected_online", "first_announced")
-
-#: How long a verified answer is put back every night. After a year without a report of a
-#: change it is a year-old answer, which the merge already weighs as one (`STALE_AFTER`).
-HOLDS_FOR = dt.timedelta(days=365)
 
 #: Who a correction is recorded as.
 BY = "answer key"
@@ -91,19 +94,17 @@ class Outcome:
 
 
 def _claims(source: Any) -> dict:
-    try:
-        return json.loads(source.claims or "{}")
-    except ValueError:
-        return {}
+    return _object(source.claims)
 
 
-def _decided(source: Any, name: str) -> bool:
-    from tracker.upsert import DECIDED_REASONS
+def _taking_part(project: Project) -> dict[str, set[str]]:
+    """Per field, the pages whose claim the merge would use: quoted, and not left out."""
+    from tracker.upsert import claims_by_field
 
-    try:
-        return json.loads(source.unconfirmed_reasons or "{}").get(name) in DECIDED_REASONS
-    except ValueError:
-        return False
+    return {
+        name: {c.url for c in claims if c.confirmed and not c.decided_against}
+        for name, claims in claims_by_field(list(project.sources)).items()
+    }
 
 
 def _shown(answer: AnswerKey) -> str:
@@ -124,10 +125,7 @@ def _claim_value(answer: AnswerKey) -> Any:
 
 def _precision(source: Any, name: str) -> str | None:
     """How coarsely this citation's sentence states the date, if it is one."""
-    try:
-        entry = json.loads(source.claim_meta or "{}").get(name)
-    except (AttributeError, ValueError):
-        return None
+    entry = _object(source.claim_meta).get(name)
     return entry.get("date_precision") if isinstance(entry, dict) else None
 
 
@@ -139,8 +137,13 @@ def _by_person(source: Any, name: str) -> bool:
 def _known(source: Any, answer: AnswerKey) -> bool:
     """Whether this page was there to be weighed when the answer was recorded.
 
-    By its publication date, or for a page with none by the day it was first read.
+    By its publication date, or for a page with none by the day it was first read. The
+    answer's own page always was: many joined the row only when the answer was applied.
     """
+    from tracker.normalize import url_identity
+
+    if answer.source_url and url_identity(source.url) == url_identity(answer.source_url):
+        return True
     when = source.published_at or source.fetched_at
     return when is not None and when.date() <= answer.recorded_at.date()
 
@@ -160,10 +163,7 @@ def _echo(source: Any, answer: AnswerKey, known: list[Any]) -> bool:
     value = _claims(source).get(answer.field)
     if not any(_same_claim(value, old) for old in known):
         return False
-    try:
-        quote = json.loads(source.quotes or "{}").get(answer.field)
-    except (AttributeError, ValueError):
-        return False
+    quote = _object(source.quotes).get(answer.field)
     when = source.published_at or source.fetched_at
     return not reports_change(quote or "", value, answer.field, when.year if when else None)
 
@@ -174,14 +174,20 @@ def plan(
     """Every verified answer the row does not hold, with what correcting it takes.
 
     Not held is wrong, or empty or coarser than the answer where its own sentence can be
-    cited. `nightly` is the part that is safe to repeat without anyone looking: only
-    claims known when the answer was recorded are ruled out (`_known`) and later repeats
-    of their figures (`_echo`), its sentence is cited only when nothing right stands, and
-    an answer over a year old is left out.
+    cited. `nightly` is the part that is safe to repeat without anyone looking:
+
+    * only claims known when the answer was recorded are ruled out (`_known`), later
+      repeats of their figures (`_echo`), and only where they take part: a claim nobody
+      quoted, or a stage the answer is already past, is left as it was found;
+    * the answer's sentence is cited only when no claim the merge would use says the same;
+    * a field where a person ruled out what the answer says is left alone, and so is an
+      answer over a year old.
     """
+    from tracker.expiry import _later_stage
     from tracker.models import utcnow
 
     fixes = []
+    parts: dict[int, dict[str, set[str]]] = {}
     for answer in answer_key.answers(session):
         if project_ids and answer.project_id not in project_ids:
             continue
@@ -195,33 +201,43 @@ def plan(
         quoted = answer.value is not None and bool(answer.source_url and answer.quote)
         if outcome == "right" or (outcome != "wrong" and not quoted):
             continue
+        if project.id not in parts:
+            parts[project.id] = _taking_part(project)
+        taking_part = parts[project.id].get(answer.field, set())
         refuted, lifted, since = [], [], []
         known: list[Any] = []
-        backing_inside = False
+        backing_inside = persons = False
         for source in project.sources:
             claims = _claims(source)
             if answer.field not in claims:
                 continue
+            value = claims[answer.field]
             try:
-                verdict = answer_key.judge(
-                    answer, claims[answer.field], _precision(source, answer.field)
-                )
+                verdict = answer_key.judge(answer, value, _precision(source, answer.field))
             except (TypeError, ValueError):
                 continue
-            if _decided(source, answer.field):
-                # A person's ruling is theirs to undo, by running this by hand.
-                if verdict == "right" and not (nightly and _by_person(source, answer.field)):
+            if ruling_of(source, answer.field) is not None:
+                if verdict == "right" and nightly and _by_person(source, answer.field):
+                    persons = True  # theirs to undo, by running this by hand
+                elif verdict == "right":
                     lifted.append(source.id)
                     backing_inside = True
+                elif verdict == "wrong" and _known(source, answer):
+                    known.append(value)  # struck on an earlier night, as its repeats still are
                 continue
-            if verdict == "wrong":
+            if verdict == "right":
+                backing_inside = backing_inside or source.url in taking_part
+            elif verdict == "wrong":
+                if nightly and (
+                    source.url not in taking_part
+                    or (answer.field == "phase" and _later_stage(answer.value, value))
+                ):
+                    continue
                 if not nightly or _known(source, answer):
                     refuted.append(source.id)
-                    known.append(claims[answer.field])
+                    known.append(value)
                 else:
                     since.append(source)
-            elif verdict in ("right", "imprecise"):
-                backing_inside = True
         refuted += [source.id for source in since if _echo(source, answer, known)]
         point = answer.value is not None
         cite = quoted and not (nightly and backing_inside)
@@ -230,7 +246,7 @@ def plan(
             refuted, note = [], "range answer and no claim inside it: left for a reader"
         elif point and not quoted and not backing_inside:
             refuted, note = [], "no cited sentence to stand in for what would be ruled out"
-        if nightly and (note or not (refuted or lifted or cite)):
+        if nightly and (persons or note or not (refuted or lifted or cite)):
             continue
         fixes.append(
             Fix(
@@ -280,7 +296,7 @@ def _cite(session: Session, project: Project, answer: AnswerKey, now: dt.datetim
         if answer.field in _withheld(cited):
             # The search agent's page: its writer may not set this field, and the key may.
             cited.extractor = BY
-        note_ruling(cited, answer.field, by=BY, wrote=True, was=was)
+        note_ruling(cited, answer.field, by=BY, wrote=True, said=answer.quote, was=was)
         return
     upsert_record(
         session,
@@ -304,27 +320,43 @@ def _said(source: Any, name: str) -> dict[str, Any] | None:
     """
 
     def held(column: str) -> Any:
-        try:
-            return json.loads(getattr(source, column) or "{}").get(name)
-        except (AttributeError, ValueError):
-            return None
+        return _object(getattr(source, column)).get(name)
 
-    entry = held("rulings")
-    if isinstance(entry, dict) and entry.get("wrote") and held("quotes") == entry.get("quote"):
-        return entry.get("was")
-    value = held("claims")
-    if value is None:
+    if wrote(source, name):
+        return held("rulings").get("was")
+    if held("claims") is None:
         return None
     return {
-        "claim": value,
+        "claim": held("claims"),
         "quote": held("quotes"),
         "meta": held("claim_meta"),
         "reason": held("unconfirmed_reasons"),
+        "ruling": held("rulings"),
     }
 
 
-def apply(session: Session, fixes: list[Fix], *, now: dt.datetime | None = None) -> list[Outcome]:
-    """Make each fix and judge the row again. The caller commits."""
+def wrote(source: Any, name: str) -> bool:
+    """Whether the claim this citation makes of a field is the one the key wrote there."""
+    entry = _object(source.rulings).get(name)
+    return (
+        isinstance(entry, dict)
+        and bool(entry.get("wrote"))
+        and entry.get("said") == _object(source.quotes).get(name)
+    )
+
+
+def apply(
+    session: Session,
+    fixes: list[Fix],
+    *,
+    now: dt.datetime | None = None,
+    nightly: bool = False,
+) -> list[Outcome]:
+    """Make each fix and judge the row again. The caller commits.
+
+    Each goes into the row's notes, except on a night (`nightly`) that moved nothing, or
+    did again what the notes already tell.
+    """
     from tracker import logic as logic_mod
     from tracker.audit import fmt_value
     from tracker.conflicts import lift_ruling, supersede
@@ -370,13 +402,15 @@ def apply(session: Session, fixes: list[Fix], *, now: dt.datetime | None = None)
             + ("; its sentence cited" if fix.cite else "")
             + ")"
         )
-        logic_mod.record_decision(
-            project, "answer_key_corrected", what, by=BY, detail=answer.source_url or ""
-        )
+        if not nightly or (before != after and what not in (project.notes or "")):
+            logic_mod.record_decision(
+                project, "answer_key_corrected", what, by=BY, detail=answer.source_url or ""
+            )
         session.flush()
         held, precision = answer_key.held_values(project)[fix.field]
         out.append(Outcome(fix, before, after, answer_key.judge(answer, held, precision)))
-    recompute_confidence(session)
+    if out:
+        recompute_confidence(session)
     return out
 
 
@@ -384,8 +418,8 @@ def hold(session: Session, project_ids: list[int] | None = None, *, apply_: bool
     """What the nightly free step puts back, and with `apply_` does so. The caller commits."""
     fixes = plan(session, project_ids, nightly=True)
     if apply_:
-        return apply(session, fixes)
+        return apply(session, fixes, nightly=True)
     return [Outcome(f, f.held, None, "") for f in fixes]
 
 
-__all__ = ["BY", "HOLDS_FOR", "Fix", "Outcome", "apply", "hold", "plan"]
+__all__ = ["BY", "Fix", "Outcome", "apply", "hold", "plan", "wrote"]

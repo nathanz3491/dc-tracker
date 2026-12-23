@@ -304,10 +304,18 @@ def answers(
     return list(session.scalars(query.order_by(AnswerKey.project_id, AnswerKey.field)))
 
 
+#: How long a verified answer is put back on its row every night, and keeps judges from
+#: ruling it out. After a year without a report of a change it is a year-old answer, which
+#: the merge already weighs as one (`upsert.STALE_AFTER`).
+HOLDS_FOR = dt.timedelta(days=365)
+
+
 def calls_right(
     session: Session, project_id: int, name: str, value: Any, precision: str | None = None
 ) -> bool:
-    """Whether a standing verified answer says this value of the field is right."""
+    """Whether a standing verified answer, less than a year old, says this value is right."""
+    from tracker.models import utcnow
+
     if value is None or name not in FIELDS:
         return False
     query = select(AnswerKey).where(
@@ -316,6 +324,7 @@ def calls_right(
         AnswerKey.status == "verified",
         AnswerKey.reopened_on.is_(None),
         AnswerKey.value.is_not(None),
+        AnswerKey.recorded_at >= utcnow() - HOLDS_FOR,
     )
     for answer in session.scalars(query):
         try:

@@ -45,13 +45,15 @@ def _object(text: str | None) -> dict[str, Any]:
 
 
 def _put(source: Source, name: str, said: dict[str, Any] | None) -> None:
-    """Make a citation say of one field what it said before the key, or nothing."""
+    """Make a citation say of one field what it said before the key, or nothing: the claim,
+    its sentence, and any ruling somebody else had made on it."""
     said = said or {}
     for column, key in (
         ("claims", "claim"),
         ("quotes", "quote"),
         ("claim_meta", "meta"),
         ("unconfirmed_reasons", "reason"),
+        ("rulings", "ruling"),
     ):
         held = _object(getattr(source, column))
         held.pop(name, None)
@@ -69,7 +71,7 @@ def _put(source: Source, name: str, said: dict[str, Any] | None) -> None:
 
 def take_back(project: Project, answer: AnswerKey) -> bool:
     """Undo what the key did to this row's field. Returns whether it had done anything."""
-    from tracker.answer_apply import BY
+    from tracker.answer_apply import BY, wrote
     from tracker.conflicts import MISREAD, lift_ruling, ruling_of, supersede
     from tracker.expiry import BY_ECHO
 
@@ -77,14 +79,14 @@ def take_back(project: Project, answer: AnswerKey) -> bool:
     for source in project.sources:
         if name not in _object(source.claims):
             continue
-        entry = _object(source.rulings).get(name)
-        entry = entry if isinstance(entry, dict) else {}
-        if entry.get("wrote") and _object(source.quotes).get(name) == answer.quote:
-            _put(source, name, entry.get("was"))
+        if wrote(source, name):
+            _put(source, name, _object(source.rulings)[name].get("was"))
             touched = True
         elif source.extractor == BY:
             _put(source, name, None)
             touched = True
+        entry = _object(source.rulings).get(name)
+        entry = entry if isinstance(entry, dict) else {}
         ruling = ruling_of(source, name)
         if ruling is not None and (
             ruling.by in (BY, BY_ECHO) or (ruling.reason == MISREAD and ruling.on is None)

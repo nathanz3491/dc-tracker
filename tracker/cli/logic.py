@@ -1455,19 +1455,25 @@ def logic_expire(
 
     Also dates every claim an answer wrote with the day the answer was recorded, so it
     ages like any other. The night runs this with `--apply` before re-deriving.
+
+    The preview does all of it on a copy in memory: each step acts on what the one before
+    it wrote, so what it lists is what `--apply` would do.
     """
     from tracker import expiry
+    from tracker.db import memory_copy
 
-    engine, _ = init_db(_db_path())
     if apply:
+        engine, _ = init_db(_db_path())
         try:
             release = acquire_write_lock(_db_path(), command="logic expire")
         except AlreadyRunning as exc:
             _fail(str(exc))
             raise
         atexit.register(release)
+    else:
+        engine = memory_copy(_db_path())
     with _explain_db_locks(), session_scope(engine, commit=apply) as session:
-        found = expiry.expire(session, apply=apply, project_ids=project or None)
+        found = expiry.expire(session, apply=True, project_ids=project or None)
     if json_mode():
         emit({"applied": apply, **found.as_json()})
         return

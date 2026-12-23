@@ -122,19 +122,27 @@ def test_an_identity_field_is_never_a_dispute(session):
 def test_a_field_a_verified_answer_settles_is_not_a_dispute(session):
     """Nothing to ask: a decision against the right option would be refused, and the
     question asked again every night."""
-    from tracker.models import AnswerKey
+    from tracker.models import AnswerKey, utcnow
 
     project = _contested(session)
     (dispute,) = conflicts.disputes(project)
+    stored = getattr(project, dispute.field)
+    other = next(o.value for o in dispute.options if o.value != stored)
     answer = AnswerKey(project_id=project.id, field=dispute.field, status="verified",
-                       method="test", value=str(dispute.options[0].value))  # fmt: skip
+                       method="test", value=str(stored))  # fmt: skip
     session.add(answer)
     session.commit()
     assert conflicts.disputes(project) == []
 
-    answer.value = "123"  # an answer none of the options is
+    answer.value = str(other)
     session.commit()
-    assert len(conflicts.disputes(project)) == 1
+    assert len(conflicts.disputes(project)) == 1, "a later report pushed the answer off the row"
+
+    answer.value, answer.recorded_at = str(stored), utcnow() - dt.timedelta(days=400)
+    session.commit()
+    assert len(conflicts.disputes(project)) == 1, "a year on it settles nothing"
+    source = next(s for s in project.sources if str(stored) in (s.claims or ""))
+    assert conflicts.supersede(source, dispute.field, by="model"), "nor keeps a judge from it"
 
 
 def test_an_unquoted_rival_is_not_a_dispute(session):

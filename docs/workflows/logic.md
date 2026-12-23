@@ -211,9 +211,10 @@ help with:
 * **never an identity field.** "Hyperion" against "Richland Parish Data Center" is
   two names for one campus, and ruling against a claim would not even move the
   value. Measured: 174 of 666 contested fields were `name` or `company`.
-- **Not a field a verified answer settles.** When the answer key calls one of the options
-  right there is nothing to ask, and a decision against it would be refused and asked
-  again every night: 53 of the 60 contested fields with an answer on 2026-12-23.
+- **Not a field that holds what a verified answer says.** There is nothing to ask, and a
+  decision against it would be refused and asked again every night. When a later report has
+  pushed the answer off the row there is, and the field is put to the model like any other;
+  so is one whose answer is over a year old.
 
 44 claims on one investment figure group down to 5 distinct values, which is what
 the model sees — each with its stored quote, publisher and date. **It cannot type a
@@ -697,18 +698,21 @@ report can reopen it.
 **What reopens one is a report that the figure changed** — a live, first-hand claim for
 the whole campus, dated after the decision, whose sentence says the figure moved:
 "increasing its investment from $12 billion to $18 billion", "raised the investment to
-more than $50 billion", "delayed to 2028", or for a stage, a later stage. Then:
+more than $50 billion", "delayed to 2028", or for a stage, a later stage, or a stop that
+two publishers report. Then:
 
 - **an answer reopens.** It stops being scored, applied or used for training
   (`answer_key.reopened_on`), its own citation is set aside as `superseded` — true when
   verified, restated since — and the merge decides between what is left.
   `answers load --replace` records it again, which is the re-check;
   `answers show` lists it as reopened. An answer that nobody had published a figure
-  reopens on the first claim that states one, if the row did not know that figure
-  already (`_first_published`).
-- **a reopening closes again** when the claim behind it falls: it was ruled out, its page
-  no longer says it, or its site turned out to be a directory (`close_reopenings`). Three
-  of the nine answers standing reopened on 2026-12-23.
+  reopens on the first claim that states one of this campus by name, if the row did not
+  know that figure already and nobody has ruled it a misreading (`_first_published`).
+- **a reopening closes again** when the claim behind it falls (`close_reopenings`): it was a
+  misreading, its page no longer says it or has left the row, or its site turned out to be a
+  directory. Three of the nine answers standing reopened on 2026-12-23. One restated since
+  did argue with the answer, so then it closes only if what stands now is the answer: $12
+  billion does not come back because $18 billion became $25 billion.
 - **a `superseded` ruling lifts** when the report goes back to its figure: "restated
   since" is no longer true of it.
 - **a `misread` never lifts.** It is a fact about a sentence; it ends only when a
@@ -718,8 +722,10 @@ more than $50 billion", "delayed to 2028", or for a stage, a later stage. Then:
 disputes, the agent and the automatic rules read a sentence and decide; a verified answer
 was researched and checked against its page. When one of them would rule out a claim the
 answer calls right, the claim stands and `rulings` keeps the attempt (`overruled`). From
-11-14 to 12-23 the model had struck 66 right claims on 9 verified answers. A person still
-can, and so can a change report, which reopens the answer first.
+11-14 to 12-23 the model had struck 66 right claims on 9 verified answers. (Seven of them
+were right to go: Monarch had been paused since, which is why two reports of a stop now
+reopen a stage.) A person still can, and so can a change report, which reopens the answer
+first. After a year the answer no longer keeps anyone out.
 
 **A repeat inherits a misreading** (`carry_misreads`). A ruling binds one sentence, so
 a new article printing the same figure used to put it straight back: on 2026-11-28
@@ -743,7 +749,7 @@ answer key went from 193 to 201 right and lost none, and `logic check` found the
 already on the row, read again by a newer prompt, writes a new claim and keeps its old
 fetch date, so until 2026-12-23 every re-read could put a misread figure back and this rule
 looked past it. A ruling with no date reaches every repeat: nothing says the page came
-first. Of the 31 claims this adds that the answer key can judge, it calls 30 wrong. On the
+first. Of the 30 claims this adds that the answer key can judge, it calls all wrong. On the
 2026-12-23 database it rules out 40 repeats on 24 campuses and lets 7 back in; the answer
 key goes from 166 to 176 right and loses none.
 
@@ -751,18 +757,27 @@ key goes from 166 to 176 right and loses none.
 step). A correction wears off: applied on 11-01 and 11-13, the key read 204 of 220 right
 on 11-13 and 166 on 12-23. Now each night
 
-- a judge's ruling on a claim the answer calls right is lifted (never a person's);
+- a judge's ruling on a claim the answer calls right is lifted. A person's never is, and a
+  field where a person struck what the answer says is left alone altogether;
 - claims the answer refutes are ruled out **if they were there to be weighed when it was
   recorded**: their page was published by then, or first read by then when it carries no
-  date, or it only prints one of those megawatt or dollar figures again;
-- the answer's own sentence is cited again if nothing right stands on the row, in place of
-  that one field on a page the row already cites.
+  date, or is the answer's own, or it only prints one of those megawatt or dollar figures
+  again. Only claims the merge would use: one nobody quoted keeps the reason it was left out
+  for, and a stage the answer is already past is no rival;
+- the answer's own sentence is cited again if no claim the merge would use says the same, in
+  place of that one field on a page the row already cites.
 
-A figure, date or stage nobody had given then is not touched, so a real change can never be
-struck by it; that was the objection to running `answers apply` nightly since 11-13. After
-a year an answer is one more claim among the others. On the 2026-12-23 copy the whole of
-`logic expire` takes the key from 166 of 220 right to 193 of 218, loses none, and moves
-five values off the key's own fields.
+A figure, date or stage nobody had given then is not touched, which was the objection to
+running `answers apply` nightly since 11-13. Two real changes would still be missed: a page
+updated under its old date, and a campus that grows to exactly the figure an old article had
+wrong. After a year an answer is one more claim among the others.
+
+On the 2026-12-23 copy the whole of `logic expire` takes the key from 166 of 220 right to 201
+of 218 and loses none; a second run changes nothing. **It does not stop answers from slipping
+off as news arrives.** Replaying what arrived from 12-01 to 12-23, with no judge at work, 219
+of 224 held at the start and 194 of 214 at the end, against 162 of 220 without the step. A
+later report with another figure stands beside the answer, and the dispute is put to the
+model.
 
 Every answer's claim is also dated with the day the answer was recorded (`as_of`), so
 it grows stale like any other source.

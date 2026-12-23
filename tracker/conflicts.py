@@ -303,7 +303,7 @@ def disputes(project: Project) -> list[Dispute]:
         ]
         if len(options) < 2:
             continue
-        if any(_settled_by_answer(project, name, group[0]) for group, quote in quoted if quote):
+        if _settled_by_answer(project, name):
             continue
         out.append(
             Dispute(
@@ -317,15 +317,23 @@ def disputes(project: Project) -> list[Dispute]:
     return out
 
 
-def _settled_by_answer(project: Project, name: str, claim: Any) -> bool:
-    """Whether a standing verified answer calls this claim's value right."""
+def _settled_by_answer(project: Project, name: str) -> bool:
+    """Whether the row holds what a standing verified answer says of this field.
+
+    While it does there is nothing to ask. When a later report has pushed the answer off
+    the row there is: whether the figure changed, or the report is about something else.
+    """
     from sqlalchemy.orm import object_session
 
     from tracker import answer_key
 
     session = object_session(project)
     return session is not None and answer_key.calls_right(
-        session, project.id, name, claim.value, claim.precision
+        session,
+        project.id,
+        name,
+        getattr(project, name, None),
+        getattr(project, f"{name}_precision", None),
     )
 
 
@@ -588,7 +596,16 @@ def supersede(source: Source, field: str, *, by: str, reason: str = SUPERSEDED) 
     if reasons.get(field) == reason:
         return False
     if by in JUDGES and _verified(source, field):
-        note_ruling(source, field, by=by, overruled=reason)
+        entry = _object(source.rulings).get(field)
+        kept = entry if isinstance(entry, dict) and entry.get("wrote") else {}
+        # On a claim the key wrote itself, what the page was read to say stays on record.
+        note_ruling(
+            source,
+            field,
+            by=by,
+            overruled=reason,
+            **{k: v for k, v in kept.items() if k in ("wrote", "said", "was")},
+        )
         return False
 
     reasons[field] = reason

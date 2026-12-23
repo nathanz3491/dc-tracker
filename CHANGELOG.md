@@ -56,17 +56,21 @@ initial build of the v1 PRD.
   out on 24 campuses, the answer key 166 to 176 right of 220, none lost.
   (`tracker/expiry.py` — `carry_misreads`, `last_reads`, `unreached_repeats`;
   `tracker/check_registry.py`; `docs/workflows/logic.md`)
-- **A verified answer stays on its row until somebody reports a change.** Corrections made from
+- **Verified answers that wore off their rows are put back every night.** Corrections made from
   the answer key wore off at about one a night: pages were read again, judges struck the right
-  claim, old figures were printed again. The nightly free step now puts each answer back, only
-  against evidence that existed when it was recorded, so a report published since is never
-  struck. With it: an answer that no figure was published reopens on the first new one (49 of
-  the 220, which until now could never stop holding), and a reopening closes when the claim
-  behind it is itself ruled out (3 of 9). With the repeat rule above, the key goes from 166 of
-  220 right to 193 of 218 on the 12-23 copy, none lost. Stored investment falls from $3.94
-  trillion to $3.77 trillion, because most of what leaves are programme totals and other
-  figures the key says are not that campus's. (`tracker/answer_apply.py` — `hold`;
-  `tracker/expiry.py` — `close_reopenings`; `tracker logic expire`)
+  claim, old figures were printed again. The nightly free step now puts each answer back, but
+  only against evidence that existed when it was recorded, and never over a person's ruling. A
+  report published since still wins or loses like any other. With it: an answer that no figure
+  was published reopens on the first new one that names the campus (49 of the 220, which until
+  now could never stop holding), a verified stage reopens when two publishers report a stop
+  (Monarch, paused on 12-09, was the one case), and a reopening closes when the claim behind it
+  turns out a misreading or leaves the row (3 of 9). With the repeat rule above, the key goes
+  from 166 of 220 right to 201 of 218 on the 12-23 copy, none lost. Stored investment falls
+  from $3.94 trillion to $3.77 trillion, because most of what leaves are programme totals and
+  other figures the key says are not that campus's. `tracker logic expire` without `--apply`
+  now runs on a copy in memory and lists exactly what applying would do.
+  (`tracker/answer_apply.py` — `hold`; `tracker/expiry.py` — `_stopped`, `_fallen`,
+  `close_reopenings`; `tracker/cli/logic.py`)
 - **The answer key's score no longer hides behind its own corrections.** `tracker answers
   --own` scores the rows as they would be had the key corrected nothing: 135 of 220 on 12-23
   against 141 on 12-01, so the slide from 189 to 166 was corrections wearing off and not the
@@ -92,9 +96,10 @@ initial build of the v1 PRD.
   a finer date on the 12-23 copy; the sentence shown under one says *dated by its article*. (`tracker/ingest/dateline.py`; `tracker/upsert.py` —
   `_only_where_undated`)
 - **The model that settles disputes can no longer rule out a verified value.** Nor can the
-  agent or the automatic rules: the claim stands and the attempt is recorded. The model had
-  struck 66 right claims on 9 verified answers since 11-14. A contested field a verified
-  answer settles is no longer put to the model at all (53 of 60 such fields).
+  agent or the automatic rules, for a year after the answer was recorded: the claim stands and
+  the attempt is recorded. The model had struck 66 right claims on 9 verified answers since
+  11-14. A contested field whose row holds what a verified answer says is no longer put to the
+  model at all.
   (`tracker/conflicts.py` — `JUDGES`, `disputes`; `tracker/answer_key.py` — `calls_right`;
   `tracker/triage.py`)
 - **A figure that would replace a stored one can be asked to wait for a second report.** 1,528

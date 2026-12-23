@@ -482,22 +482,30 @@ def _repeat(c: Claim, ctx: Context, p: Mapping[str, Any]) -> bool:
     """The figure was ruled out on another of the row's citations, and is printed again.
 
     As `expiry.carry_misreads` reads a repeat, less its answer-key exemption, which
-    would let the key score a rule it helped decide.
+    would let the key score a rule it helped decide: the same number, or one its sentence
+    rounds, and not on an agent's word about a directory's line.
     """
     if c.number is None:
         return False
+    from tracker import confidence
     from tracker.conflicts import ruling_of
-    from tracker.upsert import _same_figure
+    from tracker.expiry import _reaches, _repeats
 
+    listing = c.source is not None and confidence.is_tertiary(c.source)
     reasons = _listed(p["reasons"])
     read = ctx.read_on(c.source) if c.source is not None else None
     for other in ctx.statements(c.project.id, c.field):
         if other.tier != "ruled_out" or other.reason not in reasons:
             continue
-        if other.source_id == c.fact.source_id or not _same_figure(other.value, c.value):
+        if other.source_id == c.fact.source_id:
+            continue
+        if not _repeats(c.field, c.number, c.quote, other.number):
+            continue
+        ruled = ctx.source(other.source_id)
+        ruling = ruling_of(ruled, c.field)
+        if ruling is not None and not _reaches(ruling, ruled, c.field, listing=listing):
             continue
         if p["after_ruling"]:
-            ruling = ruling_of(ctx.source(other.source_id), c.field)
             if ruling is None or read is None:
                 continue
             if ruling.on is not None and not ruling.on < read:
