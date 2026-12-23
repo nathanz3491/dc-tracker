@@ -75,10 +75,10 @@ FILLABLE_FIELDS: frozenset[str] = frozenset(
 #: rows whose only gap it could not ask (60 of 75 picks asked nothing on 12-17).
 #:
 #: So it is asked again, and what it finds is kept as evidence on the citation and
-#: never set: it goes on 待确认, `agent_only`, and `upsert.WITHHELD` keeps this path's
-#: investment claims out of the merge. Two looks that set nothing make the field
-#: searched out, which the console shows as "No investment stated", or as a found
-#: figure nobody has confirmed.
+#: never set: it goes on 待确认, `agent_only` or what its own sentence says it is instead (a
+#: purchase price, a loan), and `upsert.WITHHELD` keeps this path's investment claims out
+#: of the merge. Two looks that set nothing make the field searched out, which the
+#: console shows as "No investment stated", or as a found figure nobody has confirmed.
 AGENT_WITHHELD: frozenset[str] = frozenset({"investment_usd"})
 
 #: A quote shorter than this is not evidence. "250 MW" appears in every article
@@ -92,15 +92,15 @@ class Filled:
     """What one gap-filling run found and what was stored."""
 
     #: "filled" — at least one citation was attached and the row re-derived.
-    #: "kept" — all it found was a figure it may not set (:data:`AGENT_WITHHELD`), now
-    #: evidence on its citation: an answer that changed no value.
+    #: "kept" — all it found was a figure it may not set (:data:`AGENT_WITHHELD`), left as
+    #: evidence (:func:`_standing`): an answer that changed no value.
     #: "nothing" — the model looked and reported that it found nothing.
     #: "unusable" — it reported facts and none could be used.
     #: "error" — the run never reached an answer.
     verdict: str
     note: str = ""
     stored: list[str] = dc_field(default_factory=list)
-    #: The figures it may not set, each with how it now stands on its citation.
+    #: The figures it may not set, each with what became of it.
     kept: list[str] = dc_field(default_factory=list)
     refused: list[str] = dc_field(default_factory=list)
     steps: list[str] = dc_field(default_factory=list)
@@ -369,22 +369,35 @@ class Applied:
     unproven: set[str] = dc_field(default_factory=set)
 
 
-def _standing(project: Any, url: str, name: str) -> str:
-    """How a figure this path may not set now stands on the article's citation.
+def _standing(project: Any, url: str, name: str, value: Any, filed: str) -> str:
+    """What became of a figure this path may not set, read off the article's citation.
 
-    Usually as the evidence just put there. On an article the row already cites, what
-    the first reading made of its figure stands instead: of the 16 such articles from
-    2026-12-18 to 12-22, 14 held one already, ruled out or refused.
+    Usually it is there as evidence, for the reason it was `filed` under. On an article the
+    row already cites, something older may stand instead (`upsert.fold_reading`): of the 34
+    finds in such an article from 2026-12-18 to 12-22, 24 were of a figure ruled out or
+    refused there. One was of another figure than the one ruled out, Project Jupiter's $50
+    billion beside $165 billion. A citation holds one figure a field, and a ruling is never
+    the one to go, so that find is only in the row's notes, and the report says so.
     """
     from tracker.agent import _json_dict
+    from tracker.audit import fmt_value
     from tracker.normalize import url_identity
+    from tracker.upsert import _same_claim
     from tracker.vocab import AGENT_ONLY
 
-    for source in project.sources:
-        if url_identity(source.url) == url_identity(url):
-            why = _json_dict(source.unconfirmed_reasons).get(name)
-            if why not in (None, AGENT_ONLY):
-                return f"already on that citation and refused there ({why}), not set"
+    cited = next(s for s in project.sources if url_identity(s.url) == url_identity(url))
+    held = _json_dict(cited.claims).get(name)
+    why = _json_dict(cited.unconfirmed_reasons).get(name)
+    if not _same_claim(held, value):
+        return (
+            f"not kept: that citation already holds {fmt_value(held)} ({why or 'quoted'}), and "
+            "this figure is only in the row's notes"
+        )
+    if why != filed:
+        there = f"refused there ({why})" if why else "quoted there"
+        return f"already on that citation and {there}, not set"
+    if filed != AGENT_ONLY:
+        return f"kept as evidence, not set, and refused by its own sentence ({filed})"
     return "kept as evidence, not set"
 
 
@@ -406,6 +419,7 @@ def apply_facts(
     like three sources agreeing.
     """
     from tracker.agent import verbatim
+    from tracker.backfill import _reading
     from tracker.ingest.crawl import _stated_in as stated_in
     from tracker.ingest.crawl import classify_source_type
     from tracker.ingest.records import IngestRecord, SourceRecord
@@ -467,10 +481,18 @@ def apply_facts(
         by_url.setdefault(url, {})[name] = (value, accepted)
 
     for url, facts in by_url.items():
-        withheld = sorted(AGENT_WITHHELD & facts.keys())
-        note = f"agent found {', '.join(sorted(facts))} at {url}"
-        if withheld:
-            note += f"; {', '.join(withheld)} kept as evidence, not set"
+        # Why each figure it may not set is 待确认: what its own sentence says it is, the
+        # price of the land or a loan, or only that nobody else vouches for it.
+        filed = {
+            name: _reading(name, facts[name][1], facts[name][0]) or AGENT_ONLY
+            for name in sorted(AGENT_WITHHELD & facts.keys())
+        }
+        # With its figure, because the citation may already hold another (`_standing`),
+        # and then this note is where it is.
+        found = [
+            f"{name} = {facts[name][0]} (which it may not set)" if name in filed else name
+            for name in sorted(facts)
+        ]
         record = IngestRecord(
             project={
                 "company": project.company,
@@ -491,8 +513,8 @@ def apply_facts(
                     # Evidence on whoever's citation it lands: folded into one the
                     # article reader wrote, a claim is out of the merge for being
                     # unconfirmed, never for who found it (`upsert.WITHHELD`).
-                    unconfirmed=frozenset(withheld),
-                    unconfirmed_reasons=tuple((name, AGENT_ONLY) for name in withheld),
+                    unconfirmed=frozenset(filed),
+                    unconfirmed_reasons=tuple(filed.items()),
                     # Which kind of megawatt, and whether the figure is one
                     # building's, on the same terms as the crawl path.
                     #
@@ -507,7 +529,7 @@ def apply_facts(
                     extractor="gapfill-agent-v1",
                 )
             ],
-            notes=[note],
+            notes=[f"agent found {', '.join(found)} at {url}"],
         )
         # `existing_only` and `route_to` together: this may only ever add citations
         # to the row it was asked about, never create one. `reading` because the
@@ -529,11 +551,12 @@ def apply_facts(
             continue
         for name in sorted(facts):
             out.found.add(name)
-            line = f"{name} = {facts[name][0]} ({url})"
-            if name in withheld:
+            value = facts[name][0]
+            line = f"{name} = {value} ({url})"
+            if name in filed:
                 # Never the row's value: still a gap, and the attempt is recorded as
                 # one that set nothing.
-                out.kept.append(f"{_standing(project, url, name)}: {line}")
+                out.kept.append(f"{_standing(project, url, name, value, filed[name])}: {line}")
                 continue
             out.stored.append(line)
             gaps.discard(name)

@@ -31,7 +31,7 @@ from tracker.gaps import worst as worst_gaps
 from tracker.models import IngestUrl
 from tracker.supply import delay_risk, still_to_come
 from tracker.tracks import RISK_TRACK, TRACK_LABELS, TRACK_MILESTONES, TRACKS
-from tracker.upsert import agent_finds, blocker_rationale
+from tracker.upsert import agent_finds, any_claim, blocker_rationale
 from tracker.vocab import (
     EVENT_TYPES,
     PHASES,
@@ -107,8 +107,12 @@ def _not_stated(project, field: str) -> dict[str, Any]:
     is text, and formatting it as money raised on the first page's tenth row.
 
     A find is on the agent's own citation or, when the row cited the article already, on
-    the article reader's; `upsert.agent_finds` knows both, and leaves out one a ruling
-    has since refused.
+    the article reader's; `upsert.agent_finds` knows both, and leaves out a figure this row
+    has ruled out or refused anywhere.
+
+    **"No source published one" is said only when none did.** On 2026-12-23 it was said of
+    1,037 empty fields, and on 177 of them a citation on the row did give a value: on DOE's
+    Paducah campus 34 give an investment, every one ruled out or refused.
     """
     seen = agent_finds(project, field)
     if seen:
@@ -120,9 +124,15 @@ def _not_stated(project, field: str) -> dict[str, Any]:
             "confirm it is this campus's cost.",
         }
     what = "investment" if field == "investment_usd" else field.replace("_", " ")
+    came_to = (
+        "what its sources give was set aside: ruled out, out of date, about something else, "
+        "or with no sentence behind it"
+        if any_claim(project, field)
+        else "no source published one"
+    )
     return {
         "status": "not_stated",
-        "reason": f"No {what} stated. Searched for twice, and no source published one.",
+        "reason": f"No {what} stated. Searched for twice, and {came_to}.",
     }
 
 

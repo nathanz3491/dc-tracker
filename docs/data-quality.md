@@ -537,7 +537,8 @@ figure was never read for 12, and the research agent's investment figures were 0
 5 right against the article reader's 18 of 25. So the agent never sets investment
 (`gapfill.AGENT_WITHHELD`), and the figures it had set are left out of the merge
 (`upsert.WITHHELD`); its citations stay as evidence. Since 2026-12-18 it looks for
-investment again, and what it finds is 待确认 on its citation, `agent_only`.
+investment again, and what it finds is 待确认 on its citation: `agent_only`, or what its
+own sentence says it is instead, a purchase price or a loan.
 
 **`try` weighs a check before it is built**, on the key and on the whole database.
 The key alone is not enough: refusing any sentence with a hedge word fixed 7 of 13

@@ -18,7 +18,9 @@ The tracker goes looking for missing figures: it searches for and reads further 
 
 This is common for private developers, who often never publish capacity or investment, and for dates nobody has committed to.
 
-The cell reads **not stated**. An investment can read **found, unconfirmed** instead: the search did find a figure, but figures found that way have too often been something else, such as a whole programme's budget or the price of the land. So it is kept with its source and not used until a person, or the tracker's own reading of the article, confirms it is this campus's cost. Hovering the cell shows the figure.
+The cell reads **not stated**. Hovering it says which of two things that means: no source published one, or what the sources give was set aside because it was ruled out, is out of date, is about something else or has no sentence behind it.
+
+An investment can read **found, unconfirmed** instead: the search did find a figure, but figures found that way have too often been something else, such as a whole programme's budget or the price of the land. So it is kept with its source and not used until a person, or the tracker's own reading of the article, confirms it is this campus's cost. Hovering the cell shows the figure. A figure already ruled out for this campus is not offered again this way, wherever it is found.
 
 ## Empty because the only figure was ruled out
 

@@ -57,7 +57,9 @@ from tracker.vocab import (
     OPEN_RISK_STATUS,
     PHASE_PROGRESSION,
     PHASE_TERMINAL,
+    READING_REFUSALS,
     TRACKED_FIELDS,
+    UNQUOTED_REASONS,
     WRITABLE_FIELDS,
     risk_precedence,
 )
@@ -374,22 +376,49 @@ def _withheld(row: Any) -> frozenset[str]:
     return frozenset()
 
 
+def _answered(field: str, why: str | None) -> bool:
+    """Whether a claim's reason says what its figure is: ruled out, another kind of figure
+    by its own sentence, or too large for the site. A missing sentence says nothing of the
+    figure, and neither does `agent_only`."""
+    return why in DECIDED_REASONS or why in READING_REFUSALS.get(field, ()) or why == "out_of_scale"
+
+
+def _claimed(source: Any, field: str) -> Any:
+    """What a citation claims for one field, or None. Parses only a citation that names it:
+    the console asks this of every citation behind a thousand empty cells."""
+    if f'"{field}"' not in (source.claims or ""):
+        return None
+    return _json_object(source.claims).get(field)
+
+
 def agent_finds(project: Any, field: str) -> list[Any]:
     """The figures for `field` that only the search agent vouches for, smallest first.
 
     On a citation of its own (:data:`WITHHELD`), or `agent_only` on one another step
-    wrote. Leads for a person, so not one a ruling or its own sentence has since refused:
-    that figure has been answered, and offering it would put back what was removed.
+    wrote. Leads for a person, so not one this row has already answered (:func:`_answered`)
+    on **any** of its citations: the agent finds a struck figure again on a page nobody had
+    read, and offering it would put back what was removed. Of the 13 campuses the finds of
+    2026-12-18 to 12-22 would have marked "found, unconfirmed", 4 showed such a figure:
+    Kansas City's $1 billion was struck on eight citations on 12-20.
     """
-    found = set()
+    found: list[Any] = []
+    answered: list[Any] = []
     for source in project.sources:
-        value = _json_object(source.claims).get(field)
+        value = _claimed(source, field)
         if value is None:
             continue
         why = _json_object(source.unconfirmed_reasons).get(field)
         if why == AGENT_ONLY or (why is None and field in _withheld(source)):
-            found.add(value)
-    return sorted(found)
+            found.append(value)
+        elif _answered(field, why):
+            answered.append(value)
+    return sorted({v for v in found if not any(_same_claim(v, a) for a in answered)})
+
+
+def any_claim(project: Any, field: str) -> bool:
+    """Whether any citation gives a value for `field`, used or not: what tells "nobody
+    published one" from "what was published was set aside"."""
+    return any(_claimed(source, field) is not None for source in project.sources)
 
 
 def _not_this_figure(row: Source) -> frozenset[str]:
@@ -404,8 +433,6 @@ def _not_this_figure(row: Source) -> frozenset[str]:
     financing rounds into campus investment. It now leaves the merge as a ruled-out
     claim does, and stays on the row as evidence with its reason.
     """
-    from tracker.vocab import READING_REFUSALS
-
     try:
         reasons = json.loads(row.unconfirmed_reasons or "{}")
     except (TypeError, ValueError):
@@ -1747,6 +1774,42 @@ _NOT_A_RIVALRY: frozenset[str] = frozenset(
 )
 
 
+def _agents(meta: dict[str, Any], name: str) -> bool:
+    """Whether a claim's envelope says only the search agent vouches for it."""
+    entry = meta.get(name)
+    return isinstance(entry, dict) and bool(entry.get(AGENT_ONLY))
+
+
+def _mark_agents(meta: dict[str, Any], name: str) -> None:
+    """Say so on the envelope, where it outlives the citation's writer and the reason."""
+    entry = meta.get(name)
+    meta[name] = {**(entry if isinstance(entry, dict) else {}), AGENT_ONLY: True}
+
+
+def _footing(why: str | None) -> int:
+    """What an unconfirmed claim has behind it: 0 no usable sentence, 1 one only the search
+    agent vouches for, 2 one that says what else its figure is, 3 a ruling."""
+    if why in DECIDED_REASONS:
+        return 3
+    if why == AGENT_ONLY:
+        return 1
+    return 0 if why is None or why in UNQUOTED_REASONS else 2
+
+
+def _beside_a_find(held: Any, value: Any, why: str | None, other: str | None) -> bool:
+    """Whether the second of two unconfirmed claims is kept, one of them the agent's.
+
+    Neither sets the field, so what is asked is which evidence is worth keeping: the one
+    with more behind it (:func:`_footing`). Except that a refusal answers for its own
+    figure only: against a find of another figure it is the find that is kept, whichever
+    was read first. The price of the land says nothing of what the campus costs.
+    """
+    mine, theirs = _footing(why), _footing(other)
+    if {mine, theirs} == {1, 2} and not _same_claim(held, value):
+        return theirs == 1
+    return theirs > mine
+
+
 def fold_reading(
     claims: dict[str, Any],
     unconfirmed: dict[str, str | None],
@@ -1779,6 +1842,12 @@ def fold_reading(
     ruling about this citation's claim, and a second project arriving with a quote is
     not new evidence against it.
 
+    **A figure only the search agent vouches for** gives way to a ruling and to a refusal
+    of that same figure, which have answered it, and takes the place of a claim nothing
+    was quoted for (:func:`_beside_a_find`). Until 2026-12-23 the first reading stood
+    here too: a merge lost the ruling, and the sentence the agent brought for a claim that
+    lacked only a sentence was thrown away.
+
     Returns `(rivals, taken)`: `(field, kept, rival)` for every tracked fact the two
     readings disagree on, and the fields the second reading supplied. `unconfirmed`
     maps a field to its reason, or None where none was recorded.
@@ -1791,7 +1860,13 @@ def fold_reading(
         held = claims.get(name)
         decided = unconfirmed.get(name) in DECIDED_REASONS
         takes = not decided and (
-            held is None or (name in unconfirmed and name not in extra_unconfirmed)
+            held is None
+            or (name in unconfirmed and name not in extra_unconfirmed)
+            or (
+                name in unconfirmed
+                and (_agents(meta, name) or _agents(extra_meta, name))
+                and _beside_a_find(held, value, unconfirmed[name], extra_unconfirmed[name])
+            )
         )
         if not takes:
             if held is not None and not _same(held, value) and name not in _NOT_A_RIVALRY:
@@ -1856,11 +1931,20 @@ _SIBLING = "another project this article names that resolved to this row"
 _AGENT_READING = "this row when the search agent read it"
 
 
-def rival_note(field_name: str, kept: Any, rival: Any, *, given_by: str = _SIBLING) -> str:
-    """The disclosure for a figure a second reading of the same article gave."""
+def rival_note(
+    field_name: str,
+    kept: Any,
+    rival: Any,
+    *,
+    given_by: str = _SIBLING,
+    why: str | None = None,
+) -> str:
+    """The disclosure for a figure a second reading of the same article gave. `why` is the
+    reason the kept one is 待确认 or ruled out, when it is: "kept" is not "in use"."""
+    standing = f" ({why})" if why else ""
     return (
         f"this article also gave {field_name} = {rival!r} for {given_by}; "
-        f"the first reading's {kept!r} was kept on the citation"
+        f"the first reading's {kept!r}{standing} was kept on the citation"
     )
 
 
@@ -1900,6 +1984,9 @@ class _Citation:
     `agent_only` from the start: a claim leaves its writer behind when it is folded into
     another's citation. It has to be done here for the citations written before the agent
     filed its own finds that way, which a row merge would otherwise turn into the value.
+    Such a claim's envelope is marked too, because the reason alone does not last: a find
+    whose sentence is a purchase price is filed under that, and the day the rule stops
+    reading the sentence so, the nightly re-gate would hand the figure back as quoted.
     """
 
     claims: dict[str, Any]
@@ -1911,12 +1998,23 @@ class _Citation:
     parties: list[Any]
     excerpt: str | None
     extractor: str | None
+    #: When each ruling was made and by whom (`conflicts.note_ruling`). It goes with the
+    #: claim it is about: undated, a ruling counts as made on `conflicts.DATED_FROM`, and
+    #: any report since could lift it.
+    rulings: dict[str, Any] = dc_field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in _withheld(self):
-            if self.claims.get(name) is not None and name not in self.unconfirmed:
-                self.unconfirmed[name] = AGENT_ONLY
+        withheld = _withheld(self)
+        for name, value in self.claims.items():
+            if value is None:
+                continue
+            if name in withheld:
+                # Not quoted even when it is ruled out, or lifting the ruling would leave
+                # a live figure behind (`conflicts.lift_ruling`).
                 self.quoted.discard(name)
+                self.unconfirmed[name] = self.unconfirmed.get(name) or AGENT_ONLY
+            if self.unconfirmed.get(name) == AGENT_ONLY or name in withheld:
+                _mark_agents(self.meta, name)
 
     @classmethod
     def of_row(cls, row: Source) -> _Citation:
@@ -1935,6 +2033,8 @@ class _Citation:
             parties=_json_array(row.parties),
             excerpt=row.excerpt,
             extractor=row.extractor,
+            # `losses` reads a snapshot's citations without it.
+            rulings=_json_object(getattr(row, "rulings", None)),
         )
 
     @classmethod
@@ -1953,6 +2053,26 @@ class _Citation:
             extractor=sr.extractor,
         )
 
+    def finds(self) -> _Citation:
+        """The claims on it only the search agent vouches for, as a reading of their own."""
+        mine = {name for name in self.claims if _agents(self.meta, name)}
+
+        def part(mapping: dict[str, Any]) -> dict[str, Any]:
+            return {name: value for name, value in mapping.items() if name in mine}
+
+        return _Citation(
+            claims=part(self.claims),
+            unconfirmed=part(self.unconfirmed),
+            quoted=self.quoted & mine,
+            quotes=part(self.quotes),
+            meta=part(self.meta),
+            blocks=[],
+            parties=[],
+            excerpt=None,
+            extractor=self.extractor,
+            rulings=part(self.rulings),
+        )
+
     def absorb(self, other: _Citation) -> tuple[list[tuple[str, Any, Any]], set[str]]:
         """Fold `other` in by `fold_reading`'s rule. Returns (rivals, fields taken)."""
         rivals, taken = fold_reading(
@@ -1966,6 +2086,10 @@ class _Citation:
             extra_meta=other.meta,
         )
         self.quoted = {f for f in self.quoted if f not in taken} | (taken & other.quoted)
+        for name in taken:
+            self.rulings.pop(name, None)
+            if name in other.rulings:
+                self.rulings[name] = other.rulings[name]
         self.blocks = union_blocks(self.blocks, other.blocks)
         self.parties = union_parties(self.parties, other.parties)
         self.excerpt = self.excerpt or other.excerpt
@@ -1975,6 +2099,13 @@ class _Citation:
             # would be withheld with the agent's own.
             self.extractor = other.extractor
         return rivals, taken
+
+    def disclose(self, rivals: list[tuple[str, Any, Any]], *, given_by: str) -> list[str]:
+        """The note lines for the rival figures an `absorb` left out."""
+        return [
+            rival_note(name, kept, rival, given_by=given_by, why=self.unconfirmed.get(name))
+            for name, kept, rival in rivals
+        ]
 
     def write(self, row: Source) -> None:
         """Store it back, sorted exactly as `upsert_record` writes a citation."""
@@ -1996,6 +2127,7 @@ class _Citation:
         row.unconfirmed_reasons = dumped(
             {k: r for k, r in self.unconfirmed.items() if r}, RULED_OUT
         )
+        row.rulings = dumped(self.rulings, RULED_OUT)
         row.extractor = self.extractor
         row.quotes = dumped(self.quotes)
         row.claim_meta = dumped(self.meta)
@@ -2026,7 +2158,7 @@ def _fold_into_row(row: Source, sr: Any, claims: dict[str, Any]) -> list[str]:
     rivals, _taken = citation.absorb(_Citation.of_record(sr, claims))
     citation.write(row)
     given_by = _AGENT_READING if _withheld(sr) else _SIBLING
-    return [rival_note(name, kept, rival, given_by=given_by) for name, kept, rival in rivals]
+    return citation.disclose(rivals, given_by=given_by)
 
 
 def fold_source(into: Source, other: Source, *, given_by: str) -> tuple[list[str], int]:
@@ -2045,8 +2177,7 @@ def fold_source(into: Source, other: Source, *, given_by: str) -> tuple[list[str
     citation = _Citation.of_row(into)
     rivals, taken = citation.absorb(_Citation.of_row(other))
     citation.write(into)
-    notes = [rival_note(name, kept, rival, given_by=given_by) for name, kept, rival in rivals]
-    return notes, len(taken)
+    return citation.disclose(rivals, given_by=given_by), len(taken)
 
 
 # --- Putting back a claim a later reading dropped --------------------------------
@@ -2060,17 +2191,18 @@ def fold_source(into: Source, other: Source, *, given_by: str) -> tuple[list[str
 # rows on 11-17, several were a projection or an estimate, and a kept value never shows as a change, so
 # no review saw it. A dropped value now shows in `tracker changes` and can be drawn
 # for the spot check; `reinstate` remains for `tracker losses --restore`, run by a
-# person who has read the list.
+# person who has read the list, and for what only the search agent found
+# (`_carry_finds`), which sets no value either way.
 
 
 def reinstate(row: Source, earlier: _Citation, names: list[str]) -> list[str]:
     """Put each of `names` back on `row` exactly as `earlier` held it.
 
-    The value, the sentence, the envelope, and a ruling (`superseded`, `misread`) if
-    one was made: a claim set aside stays set aside, so this restores evidence, never a
-    figure somebody rejected. Patched into the JSON columns rather than through
-    `_Citation.write`, which would rewrite the fields not named too. Returns the names
-    it wrote.
+    The value, the sentence, the envelope, and the reason it was set aside (a ruling,
+    `agent_only`) if it was: a claim set aside stays set aside, so this restores
+    evidence, never a figure somebody rejected. Patched into the JSON columns rather
+    than through `_Citation.write`, which would rewrite the fields not named too.
+    Returns the names it wrote.
     """
     names = [n for n in names if earlier.claims.get(n) is not None]
     if not names:
@@ -2089,14 +2221,16 @@ def reinstate(row: Source, earlier: _Citation, names: list[str]) -> list[str]:
             meta[name] = earlier.meta[name]
         else:
             meta.pop(name, None)
-        quoted.add(name)
-        ruling = earlier.unconfirmed.get(name)
-        if ruling in DECIDED_REASONS:
-            reasons[name] = ruling
-            flagged.add(name)
+        for listed, held in ((quoted, earlier.quoted), (flagged, earlier.unconfirmed)):
+            if name in held:
+                listed.add(name)
+            else:
+                listed.discard(name)
+        why = earlier.unconfirmed.get(name)
+        if why:
+            reasons[name] = why
         else:
             reasons.pop(name, None)
-            flagged.discard(name)
 
     def dumped(mapping: dict[str, Any]) -> str | None:
         return json.dumps(mapping, sort_keys=True, ensure_ascii=False) if mapping else None
@@ -2108,6 +2242,21 @@ def reinstate(row: Source, earlier: _Citation, names: list[str]) -> list[str]:
     row.fields = derive_fields({k: v for k, v in claims.items() if k in quoted})
     row.unconfirmed_fields = derive_fields({k: v for k, v in claims.items() if k in flagged})
     return names
+
+
+def _carry_finds(row: Source, finds: _Citation) -> None:
+    """Keep what only the search agent found on a page through a new reading of it.
+
+    A row's own pages are read again before the agent is asked its second time, the page
+    it cited among them, and a reading replaces the citation. With the find gone, a second
+    look that comes back empty (8 of the 25 rows asked again after a find from 2026-12-18
+    to 12-22) leaves the console saying that no source published one. Unlike a value
+    (above) a find sets nothing, so keeping it hides no change: it waits for a person
+    either way. Folded into the new reading by `fold_reading`'s rule, so it yields to a
+    figure that reading quotes, a ruling and its own refusal.
+    """
+    _rivals, taken = _Citation.of_row(row).absorb(finds)
+    reinstate(row, finds, sorted(taken))
 
 
 def upsert_record(
@@ -2386,6 +2535,7 @@ def upsert_record(
             reading.add((project.id, row.url))
         # What the rulings on this citation were made against (`_carried_reasons`).
         claimed_before = _json_object(row.claims)
+        finds = _Citation.of_row(row).finds()
         row.source_type = sr.source_type
         row.excerpt = sr.excerpt
         row.claims = blob
@@ -2453,6 +2603,8 @@ def upsert_record(
             else None
         )
         row.extractor = sr.extractor
+        if finds.claims:
+            _carry_finds(row, finds)
         # fetched_at is only advanced, never rewound: a cached re-read must not
         # make an old citation look newer than a genuinely newer one.
         if row.fetched_at is None or sr.fetched_at > row.fetched_at:

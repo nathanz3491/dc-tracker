@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tracker.models import Project, Source
-from tracker.vocab import READING_REFUSALS
+from tracker.vocab import AGENT_ONLY, READING_REFUSALS
 
 log = logging.getLogger(__name__)
 
@@ -592,7 +592,7 @@ def regate_scope(
                     json.dumps(meta, sort_keys=True, ensure_ascii=False) if meta else None
                 )
             _regate_power(source, claims, quotes, report, apply=apply)
-            _regate_money(source, claims, quotes, report, apply=apply)
+            _regate_money(source, claims, quotes, meta, report, apply=apply)
         if articles is not None:
             for source in project.sources:
                 _regate_announced(project, source, names, articles, report, apply=apply)
@@ -699,7 +699,7 @@ def _reading(name: str, quote: str, value: Any) -> str | None:
 
 
 def _regate_money(
-    source: Any, claims: dict, quotes: dict, report: ScopeReport, *, apply: bool
+    source: Any, claims: dict, quotes: dict, meta: dict, report: ScopeReport, *, apply: bool
 ) -> None:
     """Mark a quoted figure whose sentence says it is not this campus's.
 
@@ -708,8 +708,16 @@ def _regate_money(
     read before a rule existed are held to it the same night. Only a quoted claim is
     marked, and only a mark these rules made (`vocab.READING_REFUSALS`) is ever
     changed or taken back — a figure refused for another reason stays refused.
+
+    **The search agent's finds are quoted claims too**, 待确认 only for who found them, so
+    `agent_only` becomes the more exact reason when the sentence gives one: passed over,
+    the $63.5 million paid for a building at NTT Hillsboro would be offered as the campus's
+    possible cost for good. Taking such a mark back makes it `agent_only` again, never a
+    quoted figure, on whoever's citation it was folded into.
     """
     import json
+
+    from tracker.upsert import _agents, _mark_agents, _withheld
 
     for name, owned in READING_REFUSALS.items():
         value, quote = claims.get(name), quotes.get(name)
@@ -725,16 +733,24 @@ def _regate_money(
         kind = _reading(name, quote, value)
         held = reasons.get(name)
         fields = [f.strip() for f in (source.fields or "").split(",") if f.strip()]
-        if kind and (name not in unconfirmed or (held in owned and held != kind)):
+        if kind and (
+            name not in unconfirmed or held == AGENT_ONLY or (held in owned and held != kind)
+        ):
             report.money_marked[kind] = report.money_marked.get(kind, 0) + 1
             if apply:
+                if held == AGENT_ONLY:
+                    _mark_agents(meta, name)
+                    source.claim_meta = json.dumps(meta, sort_keys=True, ensure_ascii=False)
                 reasons[name] = kind
                 source.unconfirmed_fields = ",".join(sorted({*unconfirmed, name}))
                 source.unconfirmed_reasons = json.dumps(reasons, sort_keys=True)
                 source.fields = ",".join(f for f in fields if f != name) or None
         elif not kind and held in owned:
             report.money_restored += 1
-            if apply:
+            if apply and (name in _withheld(source) or _agents(meta, name)):
+                reasons[name] = AGENT_ONLY
+                source.unconfirmed_reasons = json.dumps(reasons, sort_keys=True)
+            elif apply:
                 reasons.pop(name, None)
                 source.unconfirmed_fields = ",".join(f for f in unconfirmed if f != name) or None
                 source.unconfirmed_reasons = (

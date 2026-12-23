@@ -263,7 +263,8 @@ class Source(Base):
     #: is verified against that sentence by `crawl.axis_gate` and degrades to a
     #: neutral value rather than rejecting the figure. NULL on every source written
     #: before migration 0015, and not backfillable: the axes are facts about how an
-    #: article was worded, recoverable only by re-reading it.
+    #: article was worded, recoverable only by re-reading it. `agent_only: true` beside
+    #: them says only the search agent vouches for the claim (`vocab.AGENT_ONLY`).
     claim_meta: Mapped[str | None] = mapped_column(Text)
     #: JSON array of the parties this source named: `[{name, role, quote}, ...]`.
     #: A sibling column for the same reason `blocks` is one — see its comment

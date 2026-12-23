@@ -498,12 +498,23 @@ UNCONFIRMED_REASONS: Final[tuple[str, ...]] = (
     #: Quoted and verified, and vouched for by nobody but the search agent, which may
     #: look for this field and never set it (`upsert.WITHHELD`). Kept as evidence until
     #: a person or the article reader confirms it is this campus's (:data:`AGENT_ONLY`).
+    #: A find whose own sentence says it is a purchase price or a loan is filed under
+    #: that instead (`gapfill.apply_facts`).
     "agent_only",
 )
 
 #: The reason above, by name: the agent files a find under it, a fold keeps it, and the
-#: console and `tracker clean` read it back as a figure nobody has confirmed.
+#: console and `tracker clean` read it back as a figure nobody has confirmed. Also the
+#: mark on such a claim's envelope (`claim_meta`), which stays when the reason becomes a
+#: more exact one, so a claim never loses that only the agent vouches for it.
 AGENT_ONLY: Final[str] = "agent_only"
+
+#: The refusals that ask only for a usable sentence: none was offered, the one offered is
+#: not in the article, or it does not state the value. They say nothing about the figure;
+#: every other reason but `agent_only` does.
+UNQUOTED_REASONS: Final[frozenset[str]] = frozenset(
+    {"no_quote", "quote_unverified", "quote_off_target"}
+)
 
 #: The `investment_usd` refusals that keep a figure out of the campus's investment
 #: altogether (`upsert.claims_by_field`), not merely out of Capex. Each is a real

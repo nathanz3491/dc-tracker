@@ -53,6 +53,7 @@ from tracker.models import Event, Project, Risk, Source
 from tracker.vocab import (
     OPEN_RISK_STATUS,
     PHASE_TERMINAL,
+    UNQUOTED_REASONS,
     severity_rank,
 )
 
@@ -1024,7 +1025,7 @@ def _demoted_investment(session: Session) -> tuple[set[int], set[int]]:
         # never stores one (`upsert._not_this_figure`), so this only meets them on a
         # row not re-derived since. `agent_only` likewise: only the search agent found
         # it, and a figure it alone vouches for is never the campus's.
-        if why in {"no_quote", "quote_unverified", "quote_off_target"}:
+        if why in UNQUOTED_REASONS:
             unquoted.add(pid)
         else:  # out_of_scale, READING_REFUSALS, agent_only, misread, superseded, pre-0013
             out_of_scale.add(pid)

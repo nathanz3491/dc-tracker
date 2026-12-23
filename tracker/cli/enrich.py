@@ -848,7 +848,7 @@ def _gapfill_batch(
             tally["errored"] += 1
             console.print(f"  {head}  [yellow]{out.verdict}[/yellow]")
         for line in out.kept:
-            console.print(f"      [dim]{escape(line[:160])}[/dim]")
+            console.print(f"      [dim]{escape(line[:240])}[/dim]")
         # Printed even on success: a refusal is the evidence gate working, and a
         # run that quietly dropped four of five facts should look different from
         # one that stored them all.
