@@ -898,9 +898,8 @@ _LEDGER_LOCK = threading.Lock()
 #: can run several paid stages — `enrich` reads articles, settles disputes and runs
 #: an agent — and with only the command name the morning report could say that
 #: enrich cost ¥14 but not which of the three it was. A process-wide value rather
-#: than a context variable, because extraction runs on worker threads
-#: (`parallel.map_ordered`) that a context variable set on the main thread would not
-#: reach, and one process runs its stages one after another.
+#: than a context variable, because a pass's worker threads (`judged.run`) do not see
+#: one set on the main thread, and one process runs its stages one after another.
 _STAGE: list[str] = [""]
 
 
@@ -915,22 +914,30 @@ def spend_stage(name: str) -> Iterator[None]:
         _STAGE[0] = previous
 
 
-#: What this thread's calls are about, for the ledger's last column (:func:`spend_about`).
-#: A context variable where the stage is not: a pass has one stage at a time, and six
-#: pages or campuses at once, each named on the thread that asks about it.
-_ABOUT: contextvars.ContextVar[str] = contextvars.ContextVar("spend_about", default="")
+#: The page and the campus this thread's calls are about, for the ledger's last column
+#: (:func:`spend_about`). A context variable where the stage is not: a pass has one stage
+#: at a time, and six pages or campuses at once, each named on the thread that asks.
+_ABOUT: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
+    "spend_about", default=("", "")
+)
 
 
 @contextmanager
 def spend_about(*, url: str = "", projects: Iterable[int] = ()) -> Iterator[None]:
-    """Name the page, or the campus, that this thread's paid calls are about in this block.
+    """Name the page, or the campus, that the paid calls inside this block are about.
 
     A page by the first twelve digits of its address's sha1, the name its saved text goes
-    by (`fetch.cache_path`); a campus as `#12`, a pair as `#12#34`. Given neither, what was
-    named around the block stands.
+    by (`fetch.cache_path`); a campus as `#12`, a pair as `#12#34`. Whichever a block does
+    not name stands as the block around it had it, so a page enrich reads for a campus is
+    both, `0f1e2d3c4b5a#12`. Reading those pages is 71% of what enrich spends (¥8.68 of
+    ¥12.18 a night in the week to 2026-12-22), so without the second half most of what a
+    campus cost would be on lines that do not say so.
     """
-    page = hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:12] if url else ""
-    before = _ABOUT.set(page or "".join(f"#{n}" for n in projects) or _ABOUT.get())
+    page, campuses = _ABOUT.get()
+    if url:
+        page = hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+    campuses = "".join(f"#{n}" for n in projects) or campuses
+    before = _ABOUT.set((page, campuses))
     try:
         yield
     finally:
@@ -1079,7 +1086,7 @@ def _write_ledger(
         *(count or 0 for count in counts),
         stage or "-",
     ]
-    if about := _ABOUT.get():
+    if about := "".join(_ABOUT.get()):
         fields += [switch or "-", about]
     elif switch:
         fields.append(switch)

@@ -3,8 +3,9 @@
 The ledger said what a call cost and which step made it, and the 152,554 calls recorded
 by 2026-12-23 say no more. What one page or one campus cost could only be guessed from
 the clock, which tied 1,356 of 7,536 readings to a line. What these pin: every place that
-reads a page, asks about a campus or judges a pair names it, on the thread that asks; and
-whatever reads the ledger takes the lines of every age.
+reads a page, asks about a campus or judges a pair names it, on the thread that asks; a
+page read for a campus names both; and whatever reads the ledger takes the lines of every
+age.
 """
 
 from __future__ import annotations
@@ -31,6 +32,11 @@ def _page(url: str) -> str:
     return cache_path(url, Path()).stem[:12]
 
 
+def _about() -> str:
+    """What a line written now, on this thread, would end with."""
+    return "".join(llm._ABOUT.get())
+
+
 class Noting:
     """A model that answers `reply` and notes what each call was said to be about."""
 
@@ -41,11 +47,11 @@ class Noting:
         self.about: list[str] = []
 
     def complete(self, *, system, user, max_tokens=None):
-        self.about.append(llm._ABOUT.get())
+        self.about.append(_about())
         return llm.LLMReply(self.reply, "stop")
 
     def converse(self, *, system, messages, tools=None, max_tokens=None):
-        self.about.append(llm._ABOUT.get())
+        self.about.append(_about())
         return llm.LLMReply("nothing to say", "stop")
 
 
@@ -76,6 +82,8 @@ def test_a_line_ends_with_what_the_call_was_about(ledger):
             quiet.complete(system="s", user="u")
         with llm.spend_about(projects=[12]):
             thinking.complete(system="s", user="u")
+            with llm.spend_about(url=URL):  # a page read for the campus
+                thinking.complete(system="s", user="u")
             llm.record_search(get_settings(), "search")
         with llm.spend_about(projects=[12, 34]):
             thinking.complete(system="s", user="u")
@@ -85,6 +93,7 @@ def test_a_line_ends_with_what_the_call_was_about(ledger):
     assert [line[8:] for line in lines] == [
         ["-", "off", _page(URL)],
         ["-", "-", "#12"],
+        ["-", "-", f"{_page(URL)}#12"],
         ["search", "-", "#12"],
         ["-", "-", "#12#34"],
         ["-"],
@@ -92,7 +101,8 @@ def test_a_line_ends_with_what_the_call_was_about(ledger):
     ]
     read = spend.read(ledger)
     assert [(call.switch, call.about) for call in read] == [
-        ("off", _page(URL)), ("", "#12"), ("", "#12"), ("", "#12#34"), ("", ""), ("off", ""),
+        ("off", _page(URL)), ("", "#12"), ("", f"{_page(URL)}#12"), ("", "#12"), ("", "#12#34"),
+        ("", ""), ("off", ""),
     ]  # fmt: skip
 
 
@@ -134,7 +144,7 @@ def test_each_thread_names_its_own(ledger):
     def read(url: str) -> None:
         with llm.spend_about(url=url):
             together.wait(5)
-            seen[url] = llm._ABOUT.get()
+            seen[url] = _about()
             together.wait(5)
 
     threads = [threading.Thread(target=read, args=(f"https://a.test/{n}",)) for n in range(2)]
@@ -143,7 +153,7 @@ def test_each_thread_names_its_own(ledger):
     for thread in threads:
         thread.join()
     assert seen == {url: _page(url) for url in ("https://a.test/0", "https://a.test/1")}
-    assert llm._ABOUT.get() == ""
+    assert _about() == ""
 
 
 # --- the places ------------------------------------------------------------------------------
@@ -229,20 +239,37 @@ def test_asking_whether_an_article_is_a_campus_we_hold_is_part_of_reading_it(ses
     assert routed is None and model.about == [_page(URL)]
 
 
-def test_a_campus_searched_for_is_named(monkeypatch, session):
-    """Enrich's searches, and an agent's, are made for one campus."""
+def test_what_enrich_spends_on_a_campus_names_it(monkeypatch, session):
+    """Its searches, and the pages it reads for the campus, two at a time as on the host.
+    Those pages are 71% of its bill, and on a page's own line nothing else says whose they
+    were."""
+    from tests.test_enrich import FakeFetcher
     from tracker.ingest import enrich
+    from tracker.ingest.search import SearchHit
 
-    project = _campus(session)
-    seen: list[str] = []
+    monkeypatch.setenv("TRACKER_LLM_CONCURRENCY", "2")
+    get_settings.cache_clear()
+    pages = ["https://a.test/co-waco-campus", "https://b.test/co-waco-campus"]
+    searches: list[str] = []
 
-    def harvest_search(*_args, **_kw):
-        seen.append(llm._ABOUT.get())
-        return enrich.Harvest("search", [])
+    class Provider:
+        def search(self, query, *, limit=10):
+            searches.append(_about())
+            return [SearchHit(url=url, title="Co in Waco") for url in pages]
 
-    monkeypatch.setattr(enrich, "harvest_search", harvest_search)
-    enrich.run(session, project.id, skip_archive=True, skip_settle=True, extractor=Noting())
-    assert seen == [f"#{project.id}"]
+    project, model = _campus(session), Noting('{"projects": []}')
+    enrich.run(
+        session,
+        project.id,
+        search_provider=Provider(),
+        fetcher=FakeFetcher(),
+        extractor=model,
+        skip_archive=True,
+        skip_settle=True,
+    )
+    assert searches and set(searches) == {f"#{project.id}"}
+    assert sorted(model.about) == sorted(f"{_page(url)}#{project.id}" for url in pages)
+    assert _about() == ""
 
 
 @respx.mock

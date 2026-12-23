@@ -514,8 +514,9 @@ class Call:
     #: that asked for reasoning, and for every line before 2026-12-23.
     switch: str = ""
     #: What the call was about: a page, by the first twelve digits of its address's sha1;
-    #: a campus, `#12`; a pair, `#12#34` (`llm.spend_about`). "" for a call about neither
-    #: (a batch of headlines, the rules of one place), and for every line before 12-24.
+    #: a campus, `#12`; a pair, `#12#34`; a page read for a campus, both, the page first
+    #: (`llm.spend_about`). "" for a call about neither (a batch of headlines, the rules
+    #: of one place), and for every line before 12-24.
     about: str = ""
 
     @property

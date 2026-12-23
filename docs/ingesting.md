@@ -240,12 +240,15 @@ spend ledger line by line; update it there when the pricing page changes.
 | 5-8 | tokens: the prompt, the reply, the part of the prompt served from the cache, the part that was not |
 | 9 | which part of the command asked (`extract`, `settle`, `agent`), or `-` |
 | 10, when there is something to say | for a call sent with reasoning switched off: `off`, or `ignored` when the provider reasoned all the same |
-| 11, when the call was about one | the page, by the first twelve digits of the sha1 of its address, which its saved text is named by; a campus as `#12`; a pair as `#12#34` |
+| 11, when the call was about one | the page, by the first twelve digits of the sha1 of its address, which its saved text is named by; a campus as `#12`; a pair as `#12#34`; a page enrich read for a campus as both, `0f1e2d3c4b5a#12` |
 
-The last says what one page or one campus cost, its second tries and its identity check
-included. Before 2026-12-24 that could only be guessed from the clock. A column is left
-off when nothing after it is set and is `-` when something is, so lines have nine to
-eleven of them; `tracker.spend.parse` reads every length.
+The last says what one page or one campus cost, second tries and identity checks
+included. A campus's lines hold the pages read for it, because those are most of what
+looking for its missing values costs: 71% of enrich's bill in the week to 2026-12-22.
+Until then either could only be guessed from the clock. The news watch's searches name
+nothing here; what each was for is on the pages it queued (`ingest_url.feed`,
+`watch:#12`). A column is left off when nothing after it is set and is `-` when something
+is, so lines have nine to eleven of them; `tracker.spend.parse` reads every length.
 
 Between 09:00 and 12:00 and 14:00 and 18:00 Beijing time, Monday to Friday, every
 price doubles. **A command that spends will not start in those hours**: building a

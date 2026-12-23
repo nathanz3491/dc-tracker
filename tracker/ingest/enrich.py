@@ -561,7 +561,8 @@ def harvest_search(
             reused += 1
         else:
             try:
-                hits = provider.search(query, limit=settings.search_results_per_query)
+                with spend_about(projects=[project.id]):
+                    hits = provider.search(query, limit=settings.search_results_per_query)
             except QuotaExhausted as exc:
                 log.warning("%s", exc)
                 note = f"quota exhausted after {ran} quer(ies): {exc}"
@@ -870,18 +871,17 @@ def run(
             skip_fields = set(attempts.exhausted(project, max_attempts=max_attempts))
             if want_fields is not None:
                 skip_fields |= {s.field for s in gaps if s.field not in want_fields}
-            with spend_about(projects=[project_id]):
-                current.harvests.append(
-                    harvest_search(
-                        session,
-                        project,
-                        gaps,
-                        settings=settings,
-                        provider=search_provider,
-                        skip=skip_fields,
-                        memo=searched,
-                    )
+            current.harvests.append(
+                harvest_search(
+                    session,
+                    project,
+                    gaps,
+                    settings=settings,
+                    provider=search_provider,
+                    skip=skip_fields,
+                    memo=searched,
                 )
+            )
         if number == 1:
             current.harvests.append(harvest_refresh(session, project_id))
 
@@ -917,7 +917,7 @@ def run(
             report.stopped_because = "dry run — harvested only, nothing fetched or extracted"
             break
 
-        with spend_stage("extract"):
+        with spend_stage("extract"), spend_about(projects=[project_id]):
             ingest = crawl.run(
                 session,
                 batch,

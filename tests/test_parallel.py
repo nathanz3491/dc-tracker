@@ -7,6 +7,7 @@ failure stops paying for work nobody will read.
 
 from __future__ import annotations
 
+import contextvars
 import threading
 import time
 
@@ -83,6 +84,22 @@ def test_a_single_item_runs_inline_whatever_the_limit():
 
 def test_nothing_in_nothing_out():
     assert list(map_ordered([], lambda item: item, limit=4)) == []
+
+
+def test_a_worker_sees_the_callers_context_variables():
+    """As a call run inline does: what the caller says its work is for has to reach the
+    line a worker writes in the spend ledger (`llm.spend_about`). One copy a call, so what
+    one of them sets stays its own."""
+    said: contextvars.ContextVar[str] = contextvars.ContextVar("said", default="")
+
+    def hear(item: int) -> str:
+        heard = said.get()
+        said.set(f"item {item}")
+        return heard
+
+    said.set("for #12")
+    assert [heard for _, heard in map_ordered(range(6), hear, limit=3)] == ["for #12"] * 6
+    assert said.get() == "for #12"
 
 
 def test_an_exception_surfaces_at_the_item_that_raised():

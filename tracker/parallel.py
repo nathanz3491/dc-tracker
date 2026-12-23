@@ -33,6 +33,7 @@ call.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -75,6 +76,9 @@ def map_ordered(
     an error. Callers pass plain values — `crawl.extract_one` takes a `FetchResult`
     and returns an `ExtractionOutcome`, neither of which knows a database exists.
 
+    Each call sees the caller's context variables, on a worker as inline, so what the
+    caller said its work is for (`llm.spend_about`) holds there too.
+
     `stop`, asked before each result is handed over, ends the run **without
     throwing away what is already paid for**: every task not yet started is
     cancelled, and the ones already running or finished are still yielded, in
@@ -94,7 +98,8 @@ def map_ordered(
     workers = min(limit, len(ordered))
     log.info("%s: %d item(s), %d at a time", label, len(ordered), workers)
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"tracker-{label}") as pool:
-        futures = [pool.submit(fn, item) for item in ordered]
+        # A copy each: one context cannot be entered by two threads at once.
+        futures = [pool.submit(contextvars.copy_context().run, fn, item) for item in ordered]
         try:
             stopped = False
             for item, future in zip(ordered, futures, strict=True):
