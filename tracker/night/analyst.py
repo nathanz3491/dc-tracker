@@ -152,6 +152,11 @@ _NIGHT_FILE: Final = re.compile(r"^analyst-(\d{8}-\d{6})\.json$")
 #: The night's first snapshot is taken minutes after it starts; one this far after is
 #: another night's.
 _FIRST_WITHIN: Final = dt.timedelta(hours=12)
+#: A page visited this long after its first download was visited again; sooner, it is the
+#: end of the first visit, which fetches a batch before it reads it. Of the 25,617 read
+#: citations on 12-23, 12,170 were last visited within three hours of their download, 59
+#: between three and twelve, and 11,989 later.
+_VISITED_AGAIN: Final = dt.timedelta(hours=12)
 
 _NUDGE: Final = (
     "Text alone is not an answer. Call flag_values, propose if you have a proposal, and "
@@ -641,7 +646,7 @@ class Reader:
         # A page read again from its saved copy keeps its first date, and the later
         # reading may be the one that wrote what it says now.
         again = last.get(source.id)
-        if again is not None and again > source.fetched_at:
+        if again is not None and again - source.fetched_at > _VISITED_AGAIN:
             read += f", last visited {self._reading(again)}"
         try:
             where = urlsplit(source.url).hostname or source.url

@@ -326,10 +326,12 @@ download, which a page read again from its saved copy keeps: of the ten answers 
 stopped being right between 12-16 and 12-23 it could put two to a step, and this puts all
 ten. The second half matters because a search pass visits every citation of the rows it
 works and most are found unchanged; without it the pass would be blamed for what a ruling
-did to those rows.
+did to those rows. For the same reason a page first fetched tonight goes by that time, not
+by a later visit, and an answer keeps the reading it had when a round's check first found
+it moved (`Night.checked`): a pass cannot lose an answer that was lost before it began.
 
 **A search pass that loses an answer is paused for the rest of the night**, in both test
 groups (`Night.watch_accuracy`), on the same attribution. A field the key says to leave
-empty does not count: such an answer holds only until a source states the field, and
-nothing reopens it when one does, so a filled one may be the key out of date rather than
-the fill wrong. It is still counted and listed.
+empty does not count: such an answer holds only until a source states the field, and the
+check cannot tell whether one just has, so a filled one may be the key out of date rather
+than the fill wrong. It is still counted and listed.

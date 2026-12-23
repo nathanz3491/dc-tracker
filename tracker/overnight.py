@@ -1079,6 +1079,9 @@ class Night:
         self.guard_items: list[str] = []
         #: The latest check's answers lost net, the one number a hand-back is decided on.
         self.guard_net: int | None = None
+        #: (row, field, kind) -> when the page behind each item of the latest check was read,
+        #: as the check that first found it tonight said (`checked`).
+        self.first_read: dict[tuple[int, str, str], dt.datetime | None] = {}
         self.placed = False
         #: Records already told to the director.
         self.reported = 0
@@ -1885,12 +1888,29 @@ class Night:
         rows = [f"r{r.round} {record_line(r)}" for r in self.records] or ["nothing has run yet"]
         return "\n".join([*rows, self.limits_text()])
 
+    def checked(self) -> Any:
+        """The accuracy check against the night's first snapshot, each item with the reading
+        it had when a check first found it tonight.
+
+        It runs after every round, and a page's last read moves whenever a search pass visits
+        the rows that cite it, changed or not. So an answer the re-read of round 1 lost would
+        be put to round 2's pass, and pause it, for a page it only looked at.
+        """
+        found = self.guard(self.first_snapshot)
+        seen = {}
+        for i, item in enumerate(found.items):
+            key = (item.project_id, item.field, item.kind)
+            seen[key] = self.first_read.get(key, item.read_at)
+            found.items[i] = dataclasses.replace(item, read_at=seen[key])
+        self.first_read = seen
+        return found
+
     def check_accuracy(self) -> None:
         """The accuracy check after a directed round; a net loss hands the night back."""
         if self.guard is None or self.first_snapshot is None:
             return
         try:
-            found = self.guard(self.first_snapshot)
+            found = self.checked()
         except Exception as exc:
             self.log.line(f"{ACCURACY_LINE}could not be checked: {exc}")
             return
@@ -1969,14 +1989,14 @@ class Night:
         saved copy included: that kind of pass does not run again tonight, in either test
         group. On 12-02 an investment fill put a wrong $15.3 billion on a campus, and the
         reaction then was to stop those fills; this makes that reaction a rule. A field the
-        key says to leave empty does not count, since nothing reopens such an answer when
-        a source does state it (`guard`). The other steps are left alone: their readings
-        are the news and the rulings, which every night needs.
+        key says to leave empty does not count: a source may have just stated it, which
+        makes the key out of date and not the fill wrong (`guard`). The other steps are left
+        alone: their readings are the news and the rulings, which every night needs.
         """
         if self.guard is None or self.first_snapshot is None:
             return
         try:
-            found = self.guard(self.first_snapshot)
+            found = self.checked()
         except Exception as exc:
             self.log.line(f"{ACCURACY_LINE}could not be checked: {exc}")
             return
@@ -2174,7 +2194,7 @@ class Night:
             )
         if self.guard is not None and self.first_snapshot is not None:
             try:
-                found = self.guard(self.first_snapshot)
+                found = self.checked()
                 out.append(f"{ACCURACY_LINE}{found.summary()}")
                 lines = [self.attribute(i) for i in getattr(found, "items", ())] or found.detail
                 out += [f"      {line}" for line in lines[:12]]

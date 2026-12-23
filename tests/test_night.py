@@ -986,8 +986,27 @@ def test_a_page_visited_and_found_unchanged_did_not_move_the_value(tmp_path, mig
     assert [i.read_at for i in found.items if i.kind == "lost"] == [None]
 
 
+def test_a_page_first_fetched_tonight_names_that_step_not_a_later_visit(tmp_path, migrated_copy):
+    """The news reads a new article; an hour later a search pass visits every citation of the
+    row and finds it unchanged. Named by the visit, the pass was paused for the news' loss."""
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    read = dt.datetime(2026, 11, 6, 10, 5)
+
+    def tonight(s):
+        _cite(s, "a", 900)
+        s.flush()
+        s.scalar(select(Source)).fetched_at = read
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: None, tonight)
+    assert [i.read_at for i in found.items if i.kind == "lost"] == [read]
+
+
 def test_a_field_the_key_says_to_leave_empty_is_filled_not_lost(tmp_path, migrated_copy):
-    """The answer holds until a source states the field, and nothing reopens it then."""
+    """The answer holds until a source states the field, and one may just have."""
 
     def tonight(s):
         _cite(s, "a", 900)

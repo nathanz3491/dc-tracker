@@ -33,14 +33,16 @@ goes by the same time (`overnight.Night.watch_accuracy`) and was as blind. **And
 the statement is new**: a visit that finds a page unchanged moves the same clock and
 writes nothing, and a search pass visits every citation of the rows it works, so it would
 be blamed for what a ruling did to them. Of the 531 values that changed that week with a
-page behind them, 31 were like that.
+page behind them, 31 were like that. **A page first fetched tonight goes by that time**:
+its first reading wrote what it says, and a later step that only visits it moves the last
+read alone. Of the 20 new citations two steps touched from 12-20 to 12-22, the step that
+fetched the page had written 18, six of them the news with a search pass coming by after.
 
 **A field the key says to leave empty that is filled is not a lost answer** (`Item.kind`
-`filled`). Such an answer holds only until some source states the field, and nothing
-reopens it when one does (`expiry.reopen_answers` needs a value to compare), so it may be
-the fill that is wrong or the key that is out of date. It is counted and listed like any
-other, but it does not pause a search pass: six of the ten were of this kind, and one of
-them, a 2029 online date for #1427, is probably real.
+`filled`). Such an answer holds only until some source states the field, and this check
+cannot tell whether one just has: the fill may be wrong, or the key out of date. It is
+counted and listed like any other, but it does not pause a search pass: six of the ten
+were of this kind, and one of them, a 2029 online date for #1427, is probably real.
 """
 
 from __future__ import annotations
@@ -162,8 +164,9 @@ def _statement(source: Any, field_name: str) -> tuple[Any, Any, Any]:
 def _read_at(
     session: Any, then: Any, project_id: int, field_name: str, since: dt.datetime | None
 ) -> dt.datetime | None:
-    """When the page now behind a value was last read, if that was at or after `since` and
-    it did not already say the same in `then`, the database as the night began."""
+    """When the page now behind a value was read, if that was at or after `since` and it did
+    not already say the same in `then`, the database as the night began: its first download
+    when that was tonight too, else its last read."""
     from sqlalchemy import select
 
     from tracker import changes, expiry
@@ -186,6 +189,8 @@ def _read_at(
     ).first()
     if before is not None and _statement(before, field_name) == _statement(source, field_name):
         return None
+    if since is not None and source.fetched_at >= since:
+        return source.fetched_at
     return read
 
 

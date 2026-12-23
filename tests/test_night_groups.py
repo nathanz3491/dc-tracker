@@ -273,13 +273,37 @@ def test_a_search_pass_that_lost_an_answer_does_not_run_again_tonight(tmp_path):
 )
 def test_what_does_not_pause_a_search_pass(tmp_path, kind, what):
     """The news is needed every night; and an answer that no source states a field may be
-    out of date, not wrong: nothing reopens it when one does."""
+    out of date, not wrong: a source may have just stated it."""
     run = make(tmp_path)
     run.night.guard = _losing(run, kind, what)
     go(run)
     assert "paused for the rest of the night" not in run.text
     assert len([c for c in run.stub.calls if "--t2" in c]) == 2
     assert run.night.lost == ([("news", "", 42)] if what == "lost" else [])
+
+
+def test_an_answer_lost_before_a_pass_began_is_not_put_to_it(tmp_path):
+    """The re-read of round 1 loses an answer. Round 2's pass visits every citation of the
+    rows it works, that page too, and finds it unchanged: its last read is now the pass's."""
+    from tracker.night.guard import GuardResult, Item
+
+    run = make(tmp_path)
+    run.night.record_path = tmp_path / "steps.jsonl"
+
+    def guard(_first):
+        last = [r for r in run.night.records if r.kind in ("reread", "enrich")][-1]
+        start = dt.datetime.fromisoformat(last.started) + dt.timedelta(seconds=30)
+        found = GuardResult(stopped_right=1, answers=200)
+        read = start.astimezone(dt.UTC).replace(tzinfo=None)
+        found.add(Item(42, "mw_planned", "lost", "#42 mw_planned: was right", read))
+        return found
+
+    run.night.guard = guard
+    go(run)
+    assert [r.round for r in run.night.records if r.kind == "enrich"] == [1, 2]
+    assert run.night.lost == [("reread", "", 42)]
+    assert "paused for the rest of the night" not in run.text
+    assert "#42 mw_planned: was right — read by the reread step, round 1" in run.text
 
 
 def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):

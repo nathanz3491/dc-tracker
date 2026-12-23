@@ -273,9 +273,10 @@ def test_a_values_history_shows_each_night_and_each_citation_with_the_step_that_
 
     db, runs, first = _night_on_disk(tmp_path, migrated_copy)
     engine = make_engine(db)
-    with session_scope(engine) as s:  # the news step read #1's older page again
-        s.add(IngestUrl(url=s.get(Source, 11).url, run_id="t", status="ok",
-                        last_tried_at=dt.datetime(2026, 12, 20, 10, 40)))  # fmt: skip
+    with session_scope(engine) as s:  # the news step read #1's older page again, and a new
+        for source, minute in ((11, 40), (12, 41)):  # page eleven minutes after fetching it
+            s.add(IngestUrl(url=s.get(Source, source).url, run_id="t", status="ok",
+                            last_tried_at=dt.datetime(2026, 12, 20, 10, minute)))  # fmt: skip
     engine.dispose()
     reader = _reader(db, records=record_mod.read(runs / record_mod.FILENAME), snapshots=[first])
     text = reader.row_history(1, "mw_planned")
