@@ -142,7 +142,7 @@ def swaps_cmd(
     from tracker import changes, spotcheck, swapcheck
     from tracker.cli._shared import _db_path
 
-    if not against.is_file():
+    if snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
         return
     night = spotcheck.night_of(against) or dt.date.today()

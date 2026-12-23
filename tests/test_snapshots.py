@@ -207,7 +207,8 @@ def test_every_reader_reads_a_compressed_snapshot_as_it_read_the_plain_one(night
 def test_the_commands_take_a_snapshot_by_its_old_name(night, few):
     _taken(night.folder, 0)
     snapshots.pack_old(night.folder, NOW)
-    for command in (["changes"], ["losses"], ["answers"], ["director", "guard"]):
+    commands = (["changes"], ["losses"], ["answers"], ["director", "guard"], ["checks", "swaps"])
+    for command in commands:
         done = runner.invoke(
             app, ["--db", str(night.db), *command, "--against", str(night.snapshot)]
         )

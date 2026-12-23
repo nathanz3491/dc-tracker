@@ -212,6 +212,14 @@ def check(
     `since` is when the night began (naive UTC): a page read after it is tonight's.
     Without it, every page behind a moved value counts as tonight's.
     """
+    from tracker import snapshots
+
+    with snapshots.opened(before) as start:
+        return _check(db, start, week, since)
+
+
+def _check(db: Path, before: Path, week: Path | None, since: dt.datetime | None) -> GuardResult:
+    """:func:`check`, on a snapshot SQLite can open."""
     from sqlalchemy import select
 
     from tracker import answer_key, changes
