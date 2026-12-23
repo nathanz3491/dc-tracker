@@ -138,8 +138,8 @@ def enrich(
             "--max-attempts",
             help=(
                 "Stop asking about a field after this many fruitless attempts, "
-                "until the row gains a citation published since the last one. "
-                "0 asks every time."
+                "until a wait of a month or more is over and the row has gained a "
+                "citation published since the last one. 0 asks every time."
             ),
         ),
     ] = attempts_mod.DEFAULT_MAX_ATTEMPTS,
@@ -448,6 +448,25 @@ def enrich(
         def keep(project_id: int) -> bool:
             return group_of(project_id, draw) == group
 
+    # Which fields a query may be sent for. The same narrowing the agent pass gets, one
+    # rung earlier: a query is an API call and every hit it returns is an article to
+    # read, so a field nobody has published costs money every round until it stops being
+    # asked about.
+    want_fields = (
+        tuple(clean_mod.BASIC_FIELDS)
+        if basics
+        else enrich_mod.PIPELINE_FIELDS
+        if pipeline
+        else None
+    )
+    # A run that chose its own rows is a run to search for them: it passes over a row owed
+    # no look that has nothing new to search for, and stops once no search can be sent.
+    searching = bool(select or enrich_all) and not skip_search
+
+    def searchable(project) -> bool:
+        new = enrich_mod.new_queries(project, want_fields=want_fields, max_attempts=max_attempts)
+        return new != 0  # None: nothing can say, so the row is taken
+
     # The kind of search pass this is, as the outcome log knows it
     # (`tracker.night.outcomes`); None for a run that chose its rows another way.
     kind = "pipeline" if pipeline else "enrich" if t2 else "rows" if project_ids else None
@@ -482,6 +501,7 @@ def enrich(
                     max_attempts=max_attempts,
                     skip_asked_since=asked_since,
                     keep=keep,
+                    searchable=searchable if searching else None,
                 )
                 if rank:
                     chosen, picks = _ranked(
@@ -521,6 +541,7 @@ def enrich(
                     toward_t2=t2,
                     skip_asked_since=asked_since,
                     keep=keep,
+                    searchable=searchable if searching else None,
                 )
                 if rank:
                     chosen, picks = _ranked(
@@ -577,17 +598,8 @@ def enrich(
                 skip_archive=skip_archive,
                 skip_settle=skip_settle,
                 dry_run=dry_run,
-                # The same narrowing the agent pass gets, one rung earlier: a
-                # query is an API call and every hit it returns is an article to
-                # read, so a field nobody has published costs money every round
-                # until it stops being asked about.
-                want_fields=(
-                    tuple(clean_mod.BASIC_FIELDS)
-                    if basics
-                    else enrich_mod.PIPELINE_FIELDS
-                    if pipeline
-                    else None
-                ),
+                needs_search=searching,
+                want_fields=want_fields,
                 max_attempts=max_attempts,
                 reread=reread,
                 focus=focus,
@@ -606,7 +618,14 @@ def enrich(
             f"{len(wanted) - len(batch.reports)} project(s) not started, everything "
             "before them kept.[/dim]"
         )
-    if agent and not dry_run and not batch.ceiling:
+    if batch.unsearched:
+        # The agent looks for pages too, so its pass is not started either.
+        console.print(
+            f"[yellow]stopped: {escape(batch.unsearched)}[/yellow] [dim]— a search pass "
+            f"without searches finds almost nothing; {len(wanted) - len(batch.reports)} "
+            "project(s) not started, everything before them kept.[/dim]"
+        )
+    if agent and not dry_run and not batch.ceiling and not batch.unsearched:
         # After the cheap rung, not instead of it. `_FIELD_QUERIES` finds the
         # fields somebody wrote a query template for, and finds them for a few
         # hundred tokens; the agent costs ~77,000 a row. So it is pointed only at
@@ -823,6 +842,7 @@ def _gapfill_batch(
       is here to prevent rather than a way to prevent it.
     """
     from tracker import gapfill
+    from tracker.ingest.search import out_of_searches
     from tracker.judged import Tokens
     from tracker.llm import LLMUnavailable, agent_extractor
 
@@ -910,7 +930,13 @@ def _gapfill_batch(
             f"  [dim]{tally['asked_nothing']} row(s) asked nothing — every field either "
             f"filled or already looked for {max_attempts}x without success[/dim]"
         )
-    if got.stopped:
+    unsearched = out_of_searches() if got.stopped else ""
+    if unsearched:
+        console.print(
+            f"[yellow]stopped: {escape(unsearched)}[/yellow] — {len(got.unreached)} row(s) "
+            "not reached, and nothing recorded about them"
+        )
+    elif got.stopped:
         console.print(
             f"[yellow]token budget spent[/yellow] — {len(got.unreached)} row(s) not "
             f"reached. Raise --token-budget to continue."

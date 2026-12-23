@@ -1400,6 +1400,60 @@ def test_enrich_keeps_the_articles_it_reads(seeded: Path, monkeypatch):
     assert seen["cache_dir"].name == "articles"
 
 
+def test_enrich_stops_at_once_when_no_web_search_can_be_sent(seeded: Path, monkeypatch):
+    """A pass that chose its own rows to search for them: without a search it found next
+    to nothing, and on 2026-12-22 took 53 minutes to. The agent searches too."""
+    from tracker.cli import enrich as cli_enrich
+    from tracker.ingest import search
+
+    monkeypatch.setattr(
+        search, "out_of_searches", lambda settings=None: "the night's 1,700 web searches are spent"
+    )
+    monkeypatch.setattr(cli_enrich, "_gapfill_batch", lambda *a, **k: pytest.fail("agent started"))
+
+    result = invoke(seeded, "enrich", "--all")
+
+    assert result.exit_code == 0, result.output
+    said = " ".join(result.output.split())
+    assert "stopped: the night's 1,700 web searches are spent" in said
+    assert "not started, everything before them kept" in said
+
+
+@pytest.mark.parametrize(
+    ("args", "needs"),
+    [(("--all",), True), (("--all", "--skip-search"), False), (("1",), False)],
+    ids=["chose its rows", "told not to search", "rows named by a person"],
+)
+def test_enrich_needs_searches_only_when_it_chose_its_rows_to_search_for_them(
+    seeded: Path, monkeypatch, args, needs
+):
+    from tracker.ingest import enrich as enrich_mod
+
+    seen: dict[str, object] = {}
+
+    def spy(session, project_ids, **kwargs):
+        seen.update(kwargs)
+        return enrich_mod.BatchReport()
+
+    monkeypatch.setattr(enrich_mod, "run_many", spy)
+    assert invoke(seeded, "enrich", *args).exit_code == 0
+    assert seen["needs_search"] is needs
+
+
+@pytest.mark.parametrize("way", ["--t2", "--pipeline"])
+def test_enrich_asks_whether_a_row_has_anything_new_to_search(seeded: Path, monkeypatch, way):
+    from tracker.ingest import enrich as enrich_mod
+
+    given = {}
+    chooser = "select_projects" if way == "--t2" else "select_pipeline"
+    monkeypatch.setattr(enrich_mod, chooser, lambda *a, **kwargs: given.update(kwargs) or [])
+
+    assert invoke(seeded, "enrich", "--select", "3", way).exit_code == 0
+    for new, taken in ((0, False), (3, True), (None, True)):
+        monkeypatch.setattr(enrich_mod, "new_queries", lambda project, new=new, **kwargs: new)
+        assert given["searchable"](object()) is taken, "None: nothing can say, so it is taken"
+
+
 # --- prompt-vintage selection -----------------------------------------------
 #
 # `stale_sources` asks whether the article may have changed. These ask whether

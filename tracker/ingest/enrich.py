@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
@@ -300,6 +300,48 @@ def search_queries(
             if candidate not in queries:
                 queries.append(candidate)
     return queries[:limit]
+
+
+def _unasked(
+    project: Project,
+    gaps: list[FieldState],
+    want_fields: Iterable[str] | None,
+    max_attempts: int,
+) -> set[str]:
+    """The fields a harvest sends no query for: ones already looked for without success on
+    a row that has gained no news since, and ones the run was not asked about."""
+    skip = set(attempts.exhausted(project, max_attempts=max_attempts))
+    if want_fields is not None:
+        skip |= {s.field for s in gaps if s.field not in want_fields}
+    return skip
+
+
+def new_queries(
+    project: Project,
+    *,
+    want_fields: Iterable[str] | None = None,
+    max_attempts: int,
+    settings: Settings | None = None,
+) -> int | None:
+    """Fixed queries this row's harvest would send that the week's result cache cannot
+    already answer, or None when nothing can say. Sends nothing.
+
+    Only the queries built from the row's own gaps, which are known before a pass starts;
+    what the agent will search for is its own choice, mid-pass.
+    """
+    from tracker.ingest.search import CachedProvider, SearchError, build_provider, cached
+
+    settings = settings or get_settings()
+    try:
+        provider = cached(build_provider(settings), settings)
+    except SearchError:
+        return None
+    if not isinstance(provider, CachedProvider):
+        return None
+    gaps = for_project(project)
+    queries = search_queries(project, gaps, skip=_unasked(project, gaps, want_fields, max_attempts))
+    limit = settings.search_results_per_query
+    return sum(1 for query in queries if not provider.holds(query, limit=limit))
 
 
 def focus_route(project: Project):
@@ -864,12 +906,8 @@ def run(
                 )
             )
         if not skip_search:
-            # Fields not worth a query: ones this run was not asked about, and ones
-            # already looked for without success on a row that has gained no
-            # citation since. Recomputed each round because a round can add one.
-            skip_fields = set(attempts.exhausted(project, max_attempts=max_attempts))
-            if want_fields is not None:
-                skip_fields |= {s.field for s in gaps if s.field not in want_fields}
+            # Fields not worth a query. Recomputed each round because a round can add
+            # the citation that reopens one.
             current.harvests.append(
                 harvest_search(
                     session,
@@ -877,7 +915,7 @@ def run(
                     gaps,
                     settings=settings,
                     provider=search_provider,
-                    skip=skip_fields,
+                    skip=_unasked(project, gaps, want_fields, max_attempts),
                     memo=searched,
                 )
             )
@@ -1014,6 +1052,8 @@ class BatchReport:
     budget_exhausted: bool = False
     #: Why the night's money stopped the batch before every project ran, or "".
     ceiling: str = ""
+    #: Why no search could be sent any more, when that stopped it, or "".
+    unsearched: str = ""
 
     @property
     def articles_read(self) -> int:
@@ -1041,6 +1081,7 @@ def select_projects(
     toward_t2: bool = False,
     skip_asked_since: dt.date | None = None,
     keep: Callable[[int], bool] | None = None,
+    searchable: Callable[[Project], bool] | None = None,
 ) -> list[int]:
     """The projects worth spending a bounded budget on, best first.
 
@@ -1073,10 +1114,9 @@ def select_projects(
     fields nobody has published. The agent pass already stops asking about those
     (`tracker.attempts`), but the harvest ran first, every round, re-reading the
     row's own citations at full extraction cost to find the same nothing. A row
-    whose every empty fillable field is exhausted — asked `max_attempts` times with
-    nothing published since — is skipped, and the limit goes to the next row. It
-    comes back the moment it gains a citation published since the last search, which
-    is also what reopens its fields (`attempts.published_since`).
+    whose every empty fillable field is exhausted — asked `max_attempts` times, its wait
+    not over or nothing published since — is skipped, and the limit goes to the next
+    row. It comes back when its fields reopen (`attempts.exhausted`).
 
     **And so are rows with no fillable field empty at all.** The check above used to
     fire only when at least one fillable field was empty, so a row short of the
@@ -1093,10 +1133,11 @@ def select_projects(
 
     **`keep` restricts the choice to the rows it accepts**: the overnight loop's test
     groups (`tracker.night.groups`), so each group's pass takes the best of its own rows.
+
+    **`searchable` says whether a row owed no look has anything new to search for**
+    (`worth_a_pass`); None asks nobody and takes every row that is pursuable.
     """
     from sqlalchemy import case, desc
-
-    from tracker import attempts
 
     def fresh(project: Project) -> bool:
         return skip_asked_since is None or not attempts.asked_since(project, skip_asked_since)
@@ -1123,7 +1164,11 @@ def select_projects(
         for project_id in ranked:
             project = session.get(Project, project_id)
             short = t2_gaps(project)
-            if short and pursuable(project, max_attempts=cap, fields=short) and fresh(project):
+            if (
+                short
+                and fresh(project)
+                and worth_a_pass(project, max_attempts=cap, fields=short, searchable=searchable)
+            ):
                 missing[project_id] = len(short)
         ordered = sorted(missing, key=lambda pid: missing[pid])
         return ordered if limit is None else ordered[:limit]
@@ -1133,7 +1178,7 @@ def select_projects(
         if limit is not None and len(chosen) >= limit:
             break
         project = session.get(Project, project_id)
-        if cap > 0 and not pursuable(project, max_attempts=cap):
+        if cap > 0 and not worth_a_pass(project, max_attempts=cap, searchable=searchable):
             continue
         if not fresh(project):
             continue
@@ -1156,6 +1201,7 @@ def select_pipeline(
     max_attempts: int | None = None,
     skip_asked_since: dt.date | None = None,
     keep: Callable[[int], bool] | None = None,
+    searchable: Callable[[Project], bool] | None = None,
 ) -> list[int]:
     """Campuses being built or permitted that lack an online date or planned capacity.
 
@@ -1168,10 +1214,10 @@ def select_pipeline(
 
     The largest first, then those whose size is unknown: a gigawatt campus missing
     its date moves the forward views more than a 20 MW one. A campus is skipped when
-    both of its missing fields have been asked about to the limit with nothing
-    published since (`pursuable`), and comes back the moment it gains a citation that
-    was. `skip_asked_since` passes over campuses asked about since that day, and `keep`
-    restricts the choice to a test group's rows, as in `select_projects`.
+    both of its missing fields have been asked about to the limit (`pursuable`), and comes
+    back when they reopen. `skip_asked_since` passes over campuses asked about since that
+    day, `keep` restricts the choice to a test group's rows, and `searchable` passes over
+    a campus owed no look that has nothing new to search for, as in `select_projects`.
     """
     from sqlalchemy import desc, or_
 
@@ -1190,7 +1236,9 @@ def select_pipeline(
             break
         project = session.get(Project, project_id)
         short = {name for name in PIPELINE_FIELDS if getattr(project, name) is None}
-        if cap > 0 and not pursuable(project, max_attempts=cap, fields=short):
+        if cap > 0 and not worth_a_pass(
+            project, max_attempts=cap, fields=short, searchable=searchable
+        ):
             continue
         if skip_asked_since is not None and attempts.asked_since(project, skip_asked_since):
             continue
@@ -1215,11 +1263,9 @@ def pursuable(
     """Empty fields a run could still go after on this row: fillable, and not given up on.
 
     `fields` narrows the question (the T2 gaps, say); by default it is every gap.
-    Empty means there is nothing left worth a harvest or an agent call until the row
-    gains a citation published since the last search, which is what reopens a field
-    `tracker.attempts` retired.
+    Empty means there is nothing left worth a harvest or an agent call until a field
+    `tracker.attempts` retired reopens (`attempts.exhausted`).
     """
-    from tracker import attempts
     from tracker.gapfill import FILLABLE_FIELDS
 
     if project is None:
@@ -1229,6 +1275,31 @@ def pursuable(
     if max_attempts > 0:
         open_ -= attempts.exhausted(project, max_attempts=max_attempts)
     return open_
+
+
+def worth_a_pass(
+    project: Project | None,
+    *,
+    max_attempts: int,
+    fields: set[str] | None = None,
+    searchable: Callable[[Project], bool] | None = None,
+) -> bool:
+    """Whether a search pass on this row can pay: something is left to go after
+    (`pursuable`), and it is owed a look or has something new to search for.
+
+    **A row owed one of its looks always goes through**, whatever it would search for: two
+    empty looks settle a field as not stated and lift the row's tier, by design. A row
+    owed none has waited since its last look (`attempts.Attempt.waiting`), so its queries
+    have left the week's cache — unless a pass has worked on it in the last few days and
+    recorded no look, because the agent's run failed. The next night then paid for the
+    same answers off the disk: 37 row passes from 11-06 to 12-22, which found nothing.
+    """
+    open_ = pursuable(project, max_attempts=max_attempts, fields=fields)
+    if not open_ or project is None:
+        return False
+    if searchable is None or max_attempts <= 0:
+        return True
+    return bool(attempts.owed(project, open_, max_attempts=max_attempts)) or searchable(project)
 
 
 def run_many(
@@ -1243,6 +1314,7 @@ def run_many(
     skip_archive: bool = False,
     skip_settle: bool = False,
     dry_run: bool = False,
+    needs_search: bool = False,
     **kwargs,
 ) -> BatchReport:
     """Enrich several projects under one shared article budget.
@@ -1253,7 +1325,13 @@ def run_many(
 
     `max_articles` is the budget for the whole batch, not per project, so one
     obscure project cannot consume a run aimed at thirty.
+
+    `needs_search` stops the batch before a project once no search can be sent any more
+    (`search.out_of_searches`): for a run that chose its own rows to look for values on.
+    Rows a person named are worked with whatever harvesters are left.
     """
+    from tracker.ingest.search import out_of_searches
+
     settings = settings or get_settings()
     batch = BatchReport()
 
@@ -1266,7 +1344,7 @@ def run_many(
     # budget of zero does not: the loop below spends it before the first project,
     # so nothing would ever read what the sweep found.
     sweep = None
-    if not skip_archive:
+    if not skip_archive and not (needs_search and out_of_searches(settings)):
         if max_articles <= 0:
             batch.sweep_note = "not swept — the article budget is zero"
         elif any(
@@ -1300,6 +1378,10 @@ def run_many(
         if why:
             batch.ceiling = why
             log.warning("%s (%s): %d project(s) never ran", CEILING_REACHED, why, len(unreached))
+            break
+        batch.unsearched = out_of_searches(settings) if needs_search else ""
+        if batch.unsearched:
+            log.warning("%s: %d project(s) never ran", batch.unsearched, len(unreached))
             break
         remaining = max_articles - spent
         if remaining <= 0:
@@ -1380,6 +1462,7 @@ __all__ = [
     "harvest_refresh",
     "harvest_retry",
     "harvest_search",
+    "new_queries",
     "project_urls",
     "report_score",
     "run",
@@ -1389,4 +1472,5 @@ __all__ = [
     "select_projects",
     "sweep_archives",
     "will_harvest",
+    "worth_a_pass",
 ]

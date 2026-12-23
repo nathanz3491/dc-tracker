@@ -29,7 +29,7 @@ T1 is the tracker's minimum bar, because it publishes sums. A campus is sound wh
 ## T2 — Complete
 
 - The measurable fields are filled, or do not apply (running capacity before anything is built counts as filled). Tenant and biggest obstacle are not required: empty is often right for both.
-- A field that has been **searched for twice with nothing found** counts as answered, and is listed as *published nowhere* rather than missing. It reopens automatically when the campus gains a new source.
+- A field that has been **searched for twice with nothing found** counts as answered, and is listed as *published nowhere* rather than missing. It reopens automatically when the campus has a newer source, a month after the last search at the earliest ([why](empty-fields)).
 - No value is presented as confirmed without a quote. 待确认 values are allowed: the row is honest about them.
 
 So T2 means "complete as far as anything has been published", with the unknowns still listed.

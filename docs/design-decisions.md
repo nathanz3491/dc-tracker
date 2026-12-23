@@ -461,6 +461,12 @@ because the facts missing were ones nobody publishes:
   first pick for the same search. An article that was there to be found, and that the
   extractor has since read without finding the figure, is not new evidence about it.
 
+  And not before a wait that grows with every empty look, from 2026-12-24
+  (`attempts.WAIT_DAYS`): 30 days after the second, 60 after the third, never more than
+  half a year. The next article about a busy campus is a few nights away, has been read,
+  and is silent on the field; searching again on the strength of it found a third as much
+  as other searches did ([enrich](workflows/enrich.md)).
+
 The definition is calibrated rather than asserted: a test says that if a
 fully-answered row cannot score T3, the definition is wrong and `clean.py` changes —
 not the row.

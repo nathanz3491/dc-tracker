@@ -14,7 +14,7 @@ Some fields cannot have a value yet. **Running capacity** on a campus that is an
 
 ## Empty because it was searched for and not published
 
-The tracker goes looking for missing figures: it searches for and reads further articles about a campus. When a field has been **searched for twice and nothing has been published**, it stops spending effort on it and records it as *published nowhere*. The field stays empty — no figure is invented — and it reopens automatically as soon as the campus gains a new source.
+The tracker goes looking for missing figures: it searches for and reads further articles about a campus. When a field has been **searched for twice and nothing has been published**, it stops spending effort on it and records it as *published nowhere*. The field stays empty — no figure is invented. It reopens automatically when the campus has a newer source, a month after the last search at the earliest; each further search that finds nothing adds a month, up to half a year.
 
 This is common for private developers, who often never publish capacity or investment, and for dates nobody has committed to.
 

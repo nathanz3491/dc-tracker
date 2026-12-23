@@ -8,6 +8,9 @@ carry the design:
 * :func:`test_an_old_article_attached_later_does_not_reopen_a_field` — the escape
   hatch opens on news, not on the crawler reaching back: an article already out
   there when the search gave up is not a reason to search again.
+* :func:`test_news_does_not_reopen_a_field_before_its_wait_is_over` — nor on every
+  piece of news: a busy campus has some every few nights, and one was searched thirty
+  times in 47.
 * :func:`test_the_record_survives_beside_an_operator_note` — it lives in the same
   prose channel `logic.record_decision` uses, which re-ingest never erases.
 """
@@ -15,6 +18,8 @@ carry the design:
 from __future__ import annotations
 
 import datetime as dt
+
+import pytest
 
 from tracker import attempts
 from tracker.models import Project, Source, utcnow
@@ -88,9 +93,44 @@ def test_an_attempt_expires_when_the_row_gains_a_citation(session):
 
     _source(session, project, "https://trade.example/two", published_at=utcnow())
     session.refresh(project)
-    assert attempts.exhausted(project, max_attempts=2) == set(), (
-        "a newly published citation must reopen the question"
+    after = utcnow().date() + dt.timedelta(days=attempts.WAIT_DAYS)
+    assert attempts.exhausted(project, max_attempts=2, today=after) == set(), (
+        "once the wait is over, a newly published citation must reopen the question"
     )
+
+
+@pytest.mark.parametrize(
+    ("looks", "days"),
+    [(2, 30), (3, 60), (4, 90), (7, 180), (30, 180)],
+    ids=["two looks", "three", "four", "seven", "thirty, at most half a year"],
+)
+def test_news_does_not_reopen_a_field_before_its_wait_is_over(session, looks, days):
+    """1,050 row passes of 3,448 went to campuses like this from 11-06 to 12-22 and found
+    0.07 values each, against 0.21 for the rest."""
+    project = _project(session)
+    project.notes = (
+        f"2026-10-20 agent found nothing for `mw_built`: attempt {looks}, 0 citation(s) at the time"
+    )
+    _source(session, project, "https://trade.example/new", published_at=dt.datetime(2026, 10, 21))
+    asked = dt.date(2026, 10, 20)
+
+    def left_alone(after: int) -> bool:
+        today = asked + dt.timedelta(days=after)
+        return attempts.exhausted(project, max_attempts=2, today=today) == {"mw_built"}
+
+    assert left_alone(1) and left_alone(days - 1)
+    assert not left_alone(days)
+
+
+def test_a_field_owed_one_of_its_looks_never_waits(session):
+    """The second empty look settles a field as not stated and lifts the row's tier."""
+    project = _project(session)
+    attempts.record(project, ["mw_built"])
+    assert attempts.exhausted(project) == set()
+    assert attempts.owed(project, {"mw_built", "investment_usd"}) == {"mw_built", "investment_usd"}
+    attempts.record(project, ["mw_built"])
+    assert attempts.exhausted(project) == {"mw_built"}
+    assert attempts.owed(project, {"mw_built", "investment_usd"}) == {"investment_usd"}
 
 
 def test_an_old_article_attached_later_does_not_reopen_a_field(session):

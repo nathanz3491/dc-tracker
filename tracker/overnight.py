@@ -170,6 +170,13 @@ priced at the 90th percentile of its recent price per unit, and the pass's comma
 get a ceiling that much lower (`Night.reserve`); with nothing left over, the pass does
 not run. The night's own ceiling is unchanged.
 
+NO SEARCHES, NO SEARCH PASS, since 2026-12-24. Once the night's search cap is spent, or
+Serper has said its credit is, a search pass is not run, with one line saying why
+(`Night.no_search`), and one already running stops before its next row
+(`search.out_of_searches`). On 12-22 the third round's pass started after the last
+search: 53 minutes and ¥2.57 for nothing. Without this every search pass would be like
+that one from the night the credit runs out until it is topped up, up to ¥12 a night.
+
 TEST GROUPS, since 2026-12-20. Each search pass runs once per group of rows, A and B,
 on half its rows and articles (`tracker.night.groups`). A change to a pass runs on A
 while B keeps today's rule, and the morning report compares the two on values found
@@ -1050,6 +1057,8 @@ class Night:
     #: The rows' test groups (`groups.Draw`): each search pass runs once per group.
     #: None: every pass runs over every row, as before 2026-12-20.
     draw: groups_mod.Draw | None = None
+    #: Why no web search can be sent now, or "" while one can (`search.out_of_searches`).
+    no_search: Callable[[], str] = lambda: ""
     night_id: str = ""
     version: str = ""
 
@@ -1090,6 +1099,8 @@ class Night:
         self.paused: dict[str, str] = {}
         #: What the night held back from its search passes for upkeep, one line each.
         self.kept: list[str] = []
+        #: The search passes not run because no search was left, one line each.
+        self.unsearched: list[str] = []
         #: The counts when the night began, for the morning's summary.
         self.first_metrics: record_mod.Metrics | None = None
         #: (step kind, group, row) for each verified answer lost tonight, by the step
@@ -1584,7 +1595,8 @@ class Night:
 
         A search pass may spend only what the upkeep after it in the round does not need
         (`reserve`): its commands are held to a lower ceiling, and it is not run at all
-        when nothing is left over. The night's own ceiling is unchanged.
+        when nothing is left over. Nor is it run when no web search can be sent any more
+        (`no_search`). The night's own ceiling is unchanged.
         """
         for i, step in enumerate(plan):
             if self.shadow is not None and i % CHECK_IN_EVERY == 0:
@@ -1594,6 +1606,13 @@ class Night:
                 who = f"{step.kind} {step.group}".strip()
                 self.log.line(f"    {who}: not run — paused tonight: {self.paused[step.kind]}")
                 continue
+            if step.kind in steps_mod.FILL and not step.skip_search:
+                why_not = self.no_search()
+                if why_not:
+                    who = f"{step.kind} {step.group}".strip()
+                    self.log.line(f"    {who}: not run — {why_not}")
+                    self.unsearched.append(f"{who} in round {number}: {why_not}")
+                    continue
             if step.kind in steps_mod.FILL:
                 kept, kinds = self.reserve(plan[i + 1 :])
                 if kept > 0:
@@ -2008,6 +2027,7 @@ class Night:
                 f"({last.below - first.below:+d})"
             )
         out += [f"    kept for upkeep: {line}" for line in self.kept]
+        out += [f"    not run: {line}" for line in self.unsearched]
         out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
         changes = self.changes()
         if changes:
@@ -2280,6 +2300,7 @@ def build(o: Options, stream: BinaryIO) -> Night:
     """The real night: phases as processes, counts and snapshots on the configured DB."""
     from tracker import __version__
     from tracker.config import get_settings
+    from tracker.ingest.search import out_of_searches
     from tracker.night import guard as guard_mod
 
     settings = get_settings()
@@ -2313,6 +2334,10 @@ def build(o: Options, stream: BinaryIO) -> Night:
         rules_read=lambda since: record_mod.rules_tonight(db, since),
         prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
         draw=groups_mod.load(ledger.parent, started.date()),
+        # This process is not under the settings it gives its commands (`night_env`).
+        no_search=lambda: out_of_searches(
+            settings.model_copy(update={"search_cap": o.search_cap, "spend_ledger": ledger})
+        ),
         night_id=f"{started:%Y%m%d-%H%M%S}",
         version=__version__,
     )

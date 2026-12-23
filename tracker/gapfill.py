@@ -731,10 +731,13 @@ def fill_rows(
     `token_budget` stops the pass between rows, never mid-row: aborting a run in
     flight would spend the tokens and store nothing. With several workers a wave
     starts only as many rows as the budget still has room for, at what a row has
-    cost so far.
+    cost so far. The pass stops the same way once no web search can be sent any more
+    (`search.out_of_searches`): a run whose searches are refused never looked, so
+    `conclude` throws its answer away, and its cost with it.
     """
     from tracker import attempts as attempts_mod
     from tracker import judged
+    from tracker.ingest.search import out_of_searches
     from tracker.models import Project
 
     spent = {"tokens": 0, "called": 0}
@@ -790,6 +793,8 @@ def fill_rows(
         return Row(project_id, project.name if project is not None else "", error=str(error))
 
     def room() -> int | None:
+        if out_of_searches():
+            return 0
         if not token_budget:
             return None
         # `expected` is what a row has actually cost this run; the constant only

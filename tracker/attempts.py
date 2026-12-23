@@ -38,6 +38,17 @@ would have chosen that night.
 An undated citation counts by the day it was fetched, so a page nobody can date still
 reopens a field rather than being ignored; so does any line written without a day.
 
+**And not before a wait that grows with every empty look**, since 2026-12-24
+(:data:`WAIT_DAYS`). A busy campus gets a new article every few nights, so a new
+article alone reopened it every few nights: one was searched thirty times in 47
+nights. Of the 3,448 row passes the night's two search passes made from 11-06 to
+12-22, 1,050 went to campuses whose every open field had already been looked for twice
+and was inside this wait. They found 0.07 values each against 0.21 for the rest, and
+the 178 that only the growing half of the wait holds back found 3 values between them.
+The article that reopened the field had been read, and was silent on it. A field with
+fewer than two looks never waits, so a row still owed one is always asked: the second
+empty look is what settles a field as not stated (`gaps.unpublished`).
+
 Placeholder and derived citations are excluded deliberately. A Census row confirming a
 county is not new testimony about a campus, and a placeholder seed URL is not
 testimony at all — counting either would reopen a field on the strength of nothing,
@@ -57,6 +68,13 @@ from typing import Any, Final
 #: second is cheap insurance against a single bad search. Three buys nothing — by
 #: then the answer is that nobody has published it.
 DEFAULT_MAX_ATTEMPTS: Final[int] = 2
+
+#: Days a field is left alone after its second empty look, whatever is published
+#: meanwhile, and as many again for each empty look after that: 30, 60, 90 and on.
+WAIT_DAYS: Final[int] = 30
+#: The longest wait. Half a year, so a field looked for ten times is still asked about
+#: twice a year rather than never: a cap that never lifts is the trap described above.
+MAX_WAIT_DAYS: Final[int] = 180
 
 #: The line this module writes and reads. Shaped after the `resolved \`code\`:` line
 #: `logic.record_decision` writes, so the notes block reads as one register of
@@ -81,6 +99,18 @@ class Attempt:
     #: The day of the latest attempt, or None for a line that does not say. A citation
     #: published on or after it is what reopens the field (`exhausted`).
     day: dt.date | None = None
+
+    def waiting(self, today: dt.date, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> bool:
+        """Whether it is too soon to look again, however much was published since.
+
+        :data:`WAIT_DAYS` after the look that reached `max_attempts`, longer by as much
+        for each empty look since, and at most :data:`MAX_WAIT_DAYS`. A line that does
+        not say when it was written never waits.
+        """
+        if self.day is None:
+            return False
+        empty_past = self.attempts - max_attempts + 1
+        return (today - self.day).days < min(WAIT_DAYS * empty_past, MAX_WAIT_DAYS)
 
 
 def _evidence(project: Any) -> Iterator[Any]:
@@ -155,24 +185,43 @@ def attempts(project: Any) -> dict[str, Attempt]:
     return out
 
 
-def exhausted(project: Any, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> set[str]:
+def exhausted(
+    project: Any, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS, today: dt.date | None = None
+) -> set[str]:
     """Fields not worth spending another call on *yet*.
 
     A field is exhausted once it has been asked about `max_attempts` times, and it
-    stays so until the row gains a citation **published on or after** the day of the
-    last attempt. That keeps this a cap on waste rather than a permanent blind spot,
-    without letting an old article — attached later by the news watch, read by the
-    extractor and found silent on the field — undo a search that already looked.
+    stays so until its wait is over (`Attempt.waiting`) **and** the row has gained a
+    citation published on or after the day of the last attempt. That keeps this a cap on
+    waste rather than a permanent blind spot, without letting an old article — attached
+    later by the news watch, read by the extractor and found silent on the field — undo a
+    search that already looked, or a busy campus's next article buy the same look again.
     """
     if max_attempts <= 0:
         return set()
+    seen = attempts(project)
+    if not seen:
+        return set()
+    from tracker.models import utcnow
+
+    today = today or utcnow().date()
     now = evidence_count(project)
     return {
         field
-        for field, attempt in attempts(project).items()
+        for field, attempt in seen.items()
         if attempt.attempts >= max_attempts
-        and (now <= attempt.citations or not published_since(project, attempt.day))
+        and (
+            attempt.waiting(today, max_attempts=max_attempts)
+            or now <= attempt.citations
+            or not published_since(project, attempt.day)
+        )
     }
+
+
+def owed(project: Any, fields: set[str], *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> set[str]:
+    """Those of `fields` that have not yet had their `max_attempts` looks."""
+    seen = attempts(project)
+    return {f for f in fields if f not in seen or seen[f].attempts < max_attempts}
 
 
 def asked_since(project: Any, day: dt.date) -> bool:
@@ -225,11 +274,14 @@ def _line_field(line: str) -> str | None:
 
 __all__ = [
     "DEFAULT_MAX_ATTEMPTS",
+    "MAX_WAIT_DAYS",
+    "WAIT_DAYS",
     "Attempt",
     "asked_since",
     "attempts",
     "evidence_count",
     "exhausted",
+    "owed",
     "published_since",
     "record",
 ]

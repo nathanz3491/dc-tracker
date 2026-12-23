@@ -185,6 +185,54 @@ def test_a_night_with_a_draw_runs_each_pass_per_group(tmp_path):
     assert all(c[c.index("--draw") + 1] == "s4lt" for c in pipeline)
 
 
+# --- no search pass without searches ------------------------------------------------------
+
+
+def test_a_search_pass_is_not_run_once_no_search_can_be_sent(tmp_path):
+    """12-22: the third round's pass started after the night's last search, 53 minutes
+    and ¥2.57 for nothing. The upkeep, which searches nothing, still runs."""
+    run = make(tmp_path)
+    run.night.draw = groups.Draw(salt="s4lt", drawn="2026-10-29")
+    asked = iter(["", ""])  # both groups' first passes; every one after them is refused
+    spent = "the night's 1,700 web searches are spent"
+    run.night.no_search = lambda: next(asked, spent)
+    go(run)
+
+    passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select")]
+    assert len(passes) == 2 and all("--pipeline" in c for c in passes)
+    first, second = groups.order(dt.date(2026, 10, 29))
+    assert f"    enrich {first}: not run — {spent}\n" in run.text
+    assert ("ingest", "reread") in {c[:2] for c in run.stub.calls}
+    brief = run.text.split("the night in brief", 1)[1]
+    assert f"not run: enrich {second} in round 1: {spent}" in brief
+
+
+def test_the_night_asks_with_its_own_cap_and_ledger(tmp_path, monkeypatch):
+    """This process is not under the settings it gives its commands."""
+    import io
+
+    from tracker import overnight
+    from tracker.config import get_settings
+    from tracker.ingest import search
+
+    ledger = tmp_path / "overnight-20261224-180100.spend"
+    monkeypatch.setenv("TRACKER_SPEND_LEDGER", str(ledger))
+    monkeypatch.setenv("TRACKER_DB", str(tmp_path / "tracker.db"))
+    get_settings.cache_clear()
+    seen = {}
+
+    def out_of_searches(settings):
+        seen.update(cap=settings.search_cap, ledger=settings.spend_ledger)
+        return "spent"
+
+    monkeypatch.setattr(search, "out_of_searches", out_of_searches)
+    options = overnight.parse_options(["--search-cap", "900", "--repo", str(tmp_path)])
+    night = overnight.build(options, io.BytesIO())
+    assert night.no_search() == "spent"
+    assert seen == {"cap": 900, "ledger": ledger}
+    get_settings.cache_clear()
+
+
 # --- the pause, and the night in brief ----------------------------------------------------
 
 
