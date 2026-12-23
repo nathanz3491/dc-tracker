@@ -510,6 +510,56 @@ def test_where_both_copies_disagree_the_survivors_stands_and_the_rival_is_named(
     assert "1200" in (survivor.notes or ""), "the folded copy's figure vanished without a word"
 
 
+def _agent_found(session, project, claims: str) -> Source:
+    """The search agent's citation of the shared article, as it was written until 12-23."""
+    source = _source(session, project, "https://shared.test/", claims, fields="investment_usd")
+    source.extractor = "gapfill-agent-v1"
+    session.flush()
+    return source
+
+
+def test_a_figure_only_the_search_agent_found_does_not_become_the_value_in_a_merge(session):
+    """It may not set investment, a rule kept by who wrote the citation. Folded into the
+    kept row's copy of the article, its figure left that behind and became the campus's."""
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    _source(
+        session, keep, "https://shared.test/", claims='{"mw_planned": 1000}', fields="mw_planned"
+    )
+    _agent_found(session, dupe, '{"investment_usd": 25000000000}')
+
+    merge_projects(session, keep.id, [dupe.id])
+
+    survivor = session.get(Project, keep.id)
+    (citation,) = survivor.sources
+    assert (survivor.mw_planned, survivor.investment_usd) == (1000, None)
+    assert json.loads(citation.claims)["investment_usd"] == 25_000_000_000, "kept as evidence"
+    assert json.loads(citation.unconfirmed_reasons) == {"investment_usd": "agent_only"}
+
+
+def test_a_quoted_figure_survives_landing_on_the_search_agents_citation(session):
+    """The other way round: the kept row's copy is the agent's, and the article reader's
+    copy brings a figure it may set. Under the agent's name it would be withheld too."""
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle", investment_usd=15_000_000_000)
+    _agent_found(session, keep, '{"investment_usd": 25000000000}')
+    read = _source(
+        session,
+        dupe,
+        "https://shared.test/",
+        claims='{"investment_usd": 15000000000}',
+        fields="investment_usd",
+    )
+    read.extractor = "crawl:extract-v1@f49e83e1:reader:httpx"
+    session.flush()
+
+    merge_projects(session, keep.id, [dupe.id])
+
+    survivor = session.get(Project, keep.id)
+    assert survivor.investment_usd == 15_000_000_000
+    assert survivor.sources[0].extractor == read.extractor
+
+
 def test_two_spellings_of_one_url_are_one_shared_citation(session):
     """Otherwise the survivor cites the article twice, as 19 rows already did."""
     keep = _project(session, "Stargate Abilene", "Crusoe")

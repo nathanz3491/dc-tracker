@@ -495,7 +495,15 @@ UNCONFIRMED_REASONS: Final[tuple[str, ...]] = (
     #: scheduled for completion by June 2036" became Homer City's online date on
     #: 2026-11-13 (`crawl.online_kind`).
     "build_out",
+    #: Quoted and verified, and vouched for by nobody but the search agent, which may
+    #: look for this field and never set it (`upsert.WITHHELD`). Kept as evidence until
+    #: a person or the article reader confirms it is this campus's (:data:`AGENT_ONLY`).
+    "agent_only",
 )
+
+#: The reason above, by name: the agent files a find under it, a fold keeps it, and the
+#: console and `tracker clean` read it back as a figure nobody has confirmed.
+AGENT_ONLY: Final[str] = "agent_only"
 
 #: The `investment_usd` refusals that keep a figure out of the campus's investment
 #: altogether (`upsert.claims_by_field`), not merely out of Capex. Each is a real

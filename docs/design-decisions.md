@@ -345,6 +345,12 @@ seven fields a campus's value must come from a citation it now does only the fir
 (`upsert.unsupported`): 403 values on 363 campuses moved on the day it shipped, 386 of
 them to empty. See `docs/data-quality.md`, "A value no sentence states is not stored".
 
+`agent_only` is the one reason that is about who found the figure rather than what the
+sentence says. The search agent may look for investment and never set it, and a rule
+kept by the citation's writer is lost the moment the figure is folded into somebody
+else's citation, by an article the row already cites or by a row merge. Filed as 待确认,
+the figure carries the rule with it.
+
 `listing_date` is the same kind of case for a date. Directory and tracker pages
 print dates of their own — "Canceled · first reported Oct 7, 2026", "Data updated
 Oct 2026", "Last updated: September 2026", "(accessed October 19, 2026)" — and the

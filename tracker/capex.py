@@ -1022,10 +1022,11 @@ def _demoted_investment(session: Session) -> tuple[set[int], set[int]]:
         # what a customer will pay over years, a figure for more than the campus —
         # quoted and still not this site's capital spending. Since 2026-11-11 the merge
         # never stores one (`upsert._not_this_figure`), so this only meets them on a
-        # row not re-derived since.
+        # row not re-derived since. `agent_only` likewise: only the search agent found
+        # it, and a figure it alone vouches for is never the campus's.
         if why in {"no_quote", "quote_unverified", "quote_off_target"}:
             unquoted.add(pid)
-        else:  # out_of_scale, READING_REFUSALS, misread, superseded, pre-0013
+        else:  # out_of_scale, READING_REFUSALS, agent_only, misread, superseded, pre-0013
             out_of_scale.add(pid)
     return out_of_scale - confirmed, unquoted - confirmed - out_of_scale
 

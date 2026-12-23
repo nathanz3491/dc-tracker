@@ -282,6 +282,16 @@ def _abilene() -> IngestRecord:
         claims={"company": "Crusoe", "state": "TX", "city": "Abilene", "mw_built": 300.0},
         quotes={"mw_built": "300 MW built"},
     )
+    # The search agent may look for investment and never set it (`upsert.WITHHELD`).
+    searched = SourceRecord(
+        url="https://blog.example.test/abilene-cost",
+        source_type="trade_press",
+        fetched_at=T0 + dt.timedelta(days=90),
+        excerpt="Total investment is estimated to exceed $25 billion.",
+        claims={"investment_usd": 25_000_000_000},
+        quotes={"investment_usd": "Total investment is estimated to exceed $25 billion."},
+        extractor="gapfill-agent-v1",
+    )
     census = SourceRecord(
         url="census:place/4801000",
         source_type="government_doc",
@@ -291,7 +301,7 @@ def _abilene() -> IngestRecord:
     )
     return IngestRecord(
         project={"company": "Crusoe", "name": "Abilene", "city": "Abilene", "state": "TX"},
-        sources=[first_hand, unquoted, one_building, directory, census],
+        sources=[first_hand, unquoted, one_building, directory, searched, census],
         events=[
             EventRecord(
                 event_date=dt.date(2025, 9, 30),
@@ -426,6 +436,11 @@ def test_the_fleet_exercises_what_the_comparison_is_for(session):
         (1000, False, False, "superseded"),
         (200.0, True, True, None),
     }
+    money = export.to_json_object(abilene)["claims_by_field"]["investment_usd"]["claims"]
+    assert [(c["value"], c["is_winner"]) for c in money] == [
+        (15_000_000_000, True),
+        (25_000_000_000, False),
+    ]
     assert export.to_json_object(abilene)["prov"]["county"]["tier"] == "derived"
     raw = json.dumps(export.to_json_object(fairwater)["claims_by_field"]["mw_planned"])
     assert '"value": 300,' in raw and '"value": 320.5,' in raw

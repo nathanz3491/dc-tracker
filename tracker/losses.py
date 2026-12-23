@@ -84,6 +84,7 @@ _SOURCE_COLUMNS = (
     "blocks",
     "parties",
     "excerpt",
+    "extractor",
 )
 
 

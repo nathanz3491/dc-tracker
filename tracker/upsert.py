@@ -52,6 +52,7 @@ from tracker.models import Event, Project, ProjectAlias, ProjectLead, Risk, Sour
 from tracker.normalize import url_identity
 from tracker.pairs import is_parked
 from tracker.vocab import (
+    AGENT_ONLY,
     DEFAULT_PHASE,
     OPEN_RISK_STATUS,
     PHASE_PROGRESSION,
@@ -353,16 +354,42 @@ def _decided_against(row: Source) -> frozenset[str]:
 #: verified answers on 2026-11-11, each a real figure that was not the campus's
 #: data-center investment; its citations stay on the row as evidence, and its
 #: investment claim is left out of the merge as a ruled-out one is.
+#:
+#: **The rule goes with the claim, not only with the citation.** 34 of the 85 figures
+#: the agent found from 2026-12-18 to 12-22 were in an article the row already cited, so
+#: they are folded into a citation the article reader wrote — where a rule that asks
+#: only who wrote the citation lets the figure set the field, over the reader's own
+#: refusal of it as a purchase price. So such a claim is 待确认, `agent_only`
+#: (`vocab.AGENT_ONLY`), and an unconfirmed claim sets none of these fields on
+#: anybody's citation (:func:`unsupported`).
 WITHHELD: dict[str, frozenset[str]] = {"gapfill-agent": frozenset({"investment_usd"})}
 
 
-def _withheld(row: Source) -> frozenset[str]:
+def _withheld(row: Any) -> frozenset[str]:
     """Fields this citation's writer is not trusted to set (:data:`WITHHELD`)."""
     extractor = row.extractor or ""
     for prefix, fields in WITHHELD.items():
         if extractor.startswith(prefix):
             return fields
     return frozenset()
+
+
+def agent_finds(project: Any, field: str) -> list[Any]:
+    """The figures for `field` that only the search agent vouches for, smallest first.
+
+    On a citation of its own (:data:`WITHHELD`), or `agent_only` on one another step
+    wrote. Leads for a person, so not one a ruling or its own sentence has since refused:
+    that figure has been answered, and offering it would put back what was removed.
+    """
+    found = set()
+    for source in project.sources:
+        value = _json_object(source.claims).get(field)
+        if value is None:
+            continue
+        why = _json_object(source.unconfirmed_reasons).get(field)
+        if why == AGENT_ONLY or (why is None and field in _withheld(source)):
+            found.add(value)
+    return sorted(found)
 
 
 def _not_this_figure(row: Source) -> frozenset[str]:
@@ -1825,6 +1852,8 @@ def union_parties(first: list[Any], second: list[Any]) -> list[Any]:
 
 #: Who gave the rival figure, in the default disclosure.
 _SIBLING = "another project this article names that resolved to this row"
+#: The same for the search agent's facts, which are about this row and no other.
+_AGENT_READING = "this row when the search agent read it"
 
 
 def rival_note(field_name: str, kept: Any, rival: Any, *, given_by: str = _SIBLING) -> str:
@@ -1866,6 +1895,11 @@ class _Citation:
     `quoted` is its own fact rather than "claimed and not flagged": a superseded
     figure keeps its place in `source.fields` because its quote is still real — see
     `conflicts.supersede` — so it has to be carried, not re-derived.
+
+    `extractor` is who wrote it, and what that writer may not set (:data:`WITHHELD`) is
+    `agent_only` from the start: a claim leaves its writer behind when it is folded into
+    another's citation. It has to be done here for the citations written before the agent
+    filed its own finds that way, which a row merge would otherwise turn into the value.
     """
 
     claims: dict[str, Any]
@@ -1876,6 +1910,13 @@ class _Citation:
     blocks: list[Any]
     parties: list[Any]
     excerpt: str | None
+    extractor: str | None
+
+    def __post_init__(self) -> None:
+        for name in _withheld(self):
+            if self.claims.get(name) is not None and name not in self.unconfirmed:
+                self.unconfirmed[name] = AGENT_ONLY
+                self.quoted.discard(name)
 
     @classmethod
     def of_row(cls, row: Source) -> _Citation:
@@ -1893,6 +1934,7 @@ class _Citation:
             blocks=_json_array(row.blocks),
             parties=_json_array(row.parties),
             excerpt=row.excerpt,
+            extractor=row.extractor,
         )
 
     @classmethod
@@ -1908,6 +1950,7 @@ class _Citation:
             blocks=[b.as_json() for b in sr.blocks],
             parties=[p.as_json() for p in sr.parties],
             excerpt=sr.excerpt,
+            extractor=sr.extractor,
         )
 
     def absorb(self, other: _Citation) -> tuple[list[tuple[str, Any, Any]], set[str]]:
@@ -1926,14 +1969,21 @@ class _Citation:
         self.blocks = union_blocks(self.blocks, other.blocks)
         self.parties = union_parties(self.parties, other.parties)
         self.excerpt = self.excerpt or other.excerpt
+        if _withheld(self) and not _withheld(other):
+            # Read by a step that may set every field as well, so it is that step's
+            # citation. Left under the agent's name, the figure the other reading quoted
+            # would be withheld with the agent's own.
+            self.extractor = other.extractor
         return rivals, taken
 
     def write(self, row: Source) -> None:
         """Store it back, sorted exactly as `upsert_record` writes a citation."""
+        from tracker.blocks import RULED_OUT
+
         held = self.claims
 
-        def dumped(mapping: dict[str, Any]) -> str | None:
-            kept = {k: v for k, v in mapping.items() if k in held}
+        def dumped(mapping: dict[str, Any], *beside: str) -> str | None:
+            kept = {k: v for k, v in mapping.items() if k in held or k in beside}
             return json.dumps(kept, sort_keys=True, ensure_ascii=False) if kept else None
 
         row.claims = json.dumps(held, sort_keys=True, ensure_ascii=False) if held else None
@@ -1941,7 +1991,12 @@ class _Citation:
         row.unconfirmed_fields = derive_fields(
             {k: v for k, v in held.items() if k in self.unconfirmed}
         )
-        row.unconfirmed_reasons = dumped({k: r for k, r in self.unconfirmed.items() if r})
+        # And the ruling on its tranches, which names no claimed field: dropped, a fold
+        # put tranches an operator had ruled out of the row straight back on it.
+        row.unconfirmed_reasons = dumped(
+            {k: r for k, r in self.unconfirmed.items() if r}, RULED_OUT
+        )
+        row.extractor = self.extractor
         row.quotes = dumped(self.quotes)
         row.claim_meta = dumped(self.meta)
         row.excerpt = self.excerpt
@@ -1970,7 +2025,8 @@ def _fold_into_row(row: Source, sr: Any, claims: dict[str, Any]) -> list[str]:
     citation = _Citation.of_row(row)
     rivals, _taken = citation.absorb(_Citation.of_record(sr, claims))
     citation.write(row)
-    return [rival_note(name, kept, rival) for name, kept, rival in rivals]
+    given_by = _AGENT_READING if _withheld(sr) else _SIBLING
+    return [rival_note(name, kept, rival, given_by=given_by) for name, kept, rival in rivals]
 
 
 def fold_source(into: Source, other: Source, *, given_by: str) -> tuple[list[str], int]:
@@ -2013,8 +2069,8 @@ def reinstate(row: Source, earlier: _Citation, names: list[str]) -> list[str]:
     The value, the sentence, the envelope, and a ruling (`superseded`, `misread`) if
     one was made: a claim set aside stays set aside, so this restores evidence, never a
     figure somebody rejected. Patched into the JSON columns rather than through
-    `_Citation.write`, which keeps only reasons for claimed fields and would drop a
-    citation's tranche ruling (`blocks.RULED_OUT`). Returns the names it wrote.
+    `_Citation.write`, which would rewrite the fields not named too. Returns the names
+    it wrote.
     """
     names = [n for n in names if earlier.claims.get(n) is not None]
     if not names:

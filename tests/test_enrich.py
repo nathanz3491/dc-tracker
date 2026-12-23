@@ -1931,6 +1931,39 @@ def test_a_fact_an_earlier_ruling_struck_is_not_reported_as_gained(session, monk
     assert "first_announced" in attempts.attempts(row), "recorded, so it is not re-asked forever"
 
 
+class KeptFind(CountingGapfill):
+    """Finds a figure the pass may keep and not set, as Plano Expansion's $11M was."""
+
+    def __call__(self, session, project, *, extractor, gaps=None, **kwargs):
+        from tracker.gapfill import Filled
+
+        self.calls.append((project.id, list(gaps or ())))
+        return Filled(
+            verdict="kept",
+            kept=["kept as evidence, not set: investment_usd = 11000000 (https://example.test/x)"],
+            missed=("investment_usd",),
+            prompt_tokens=self.tokens,
+        )
+
+
+def test_a_find_kept_as_evidence_is_reported_in_words_not_as_a_failure(
+    session, monkeypatch, capsys
+):
+    """72 answered runs printed "unusable" and were counted as failed in five nights."""
+    from tracker import attempts
+
+    row = _full_but_blocker(session, company="Plano Co", investment_usd=None)
+    cli_enrich = _agent_ready(monkeypatch, KeptFind())
+
+    assert cli_enrich._gapfill_batch(session, [row.id], t2_only=True) == {}, "nothing was gained"
+    out = " ".join(capsys.readouterr().out.split())
+    assert "found only a figure it may not set" in out
+    assert "kept as evidence, not set: investment_usd = 11000000" in out
+    assert "1 found only a figure the agent may not set" in out
+    assert "unusable" not in out and "failed" not in out
+    assert attempts.attempts(row)["investment_usd"].attempts == 1
+
+
 class ElsewhereLLM(FakeLLM):
     """An extraction of a campus the database does not hold."""
 
