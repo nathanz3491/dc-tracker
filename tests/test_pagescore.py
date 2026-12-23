@@ -202,6 +202,10 @@ def test_a_fit_ranks_what_gave_something_over_what_gave_nothing():
     assert pagescore.auc([True] * 40 + [False] * 80, [-r for r in every], [1.0] * 120) > 0.9
     assert pagescore.auc([False] * 80 + [True] * 40, every, [1.0] * 120) > 0.9
     assert pagescore.auc([True, True], [1, 2], [1, 1]) is None, "nothing to compare with"
+    # Measured against the pages held out, not the ones learned from: beside empty pages
+    # alone, one that names a campus stands at the top.
+    beside = pagescore.fit(learn, gave, [1.0] * len(gave), held[pagescore.NOTHING])
+    assert sum(beside.ranks(held[pagescore.SAME])) / 40 > 0.9 > same
 
 
 def test_a_saved_model_scores_as_the_one_fitted(db_path, model):
@@ -212,6 +216,28 @@ def test_a_saved_model_scores_as_the_one_fitted(db_path, model):
     assert not list(db_path.parent.glob("models/*.part")), (
         "the half-written file is moved, not left"
     )
+
+
+def test_a_crash_part_way_through_a_write_leaves_the_file_as_it_was(tmp_path):
+    path = tmp_path / "models" / "a.json"
+    pagescore._replace(path, lambda handle: handle.write(b"whole"))
+
+    def killed(handle) -> None:
+        handle.write(b"ha")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        pagescore._replace(path, killed)
+    assert path.read_bytes() == b"whole"
+
+
+def test_a_saved_cut_is_kept_inside_the_limits_and_a_broken_one_is_the_start(db_path, model):
+    path = db_path.parent / "models" / pagescore.CUT
+    for saved, used in ((0.9, pagescore.HIGHEST), (0.0, pagescore.LOWEST), (0.15, 0.15)):
+        path.write_text(json.dumps({"cut": saved, "night": "2026-12-24", "why": ""}))
+        assert pagescore.cut_of(db_path, model) == used
+    path.write_text('{"cut": ')
+    assert pagescore.cut_of(db_path, model) == 0.2
 
 
 # --- when it does nothing ---------------------------------------------------------------
@@ -321,6 +347,24 @@ def test_a_page_read_for_one_campus_is_kept_when_it_names_it(session, model):
     assert asked.judge(page(url, dull + "Google plans a data center in Reno, Nevada.")).aside
 
 
+def test_a_campus_is_named_by_its_name_as_the_page_prints_it(session, model):
+    """Its key reads "h and h", "jp morgan" and "san jose". Compared with the page as
+    printed, none of these was named by the very name its row holds."""
+    url = unsampled("a")
+    for company, city in (
+        ("H&H Timberlands", "Forsyth"),
+        ("J.P. Morgan", "Orangeburg"),
+        ("Prologis, L.P.", "San José"),
+    ):
+        row = project(session, company, company, city)
+        said = page(url, f"zzdull {company} plans a data center in {city}. {PROSE}")
+        assert gate(session, url, by="enrich", focus=row).judge(said).why, company
+    kept = gate(session, url).judge(
+        page(url, f"zzdull H&H Timberlands wants a data center in Boise, Idaho. {PROSE}")
+    )
+    assert kept.why == "names h and h timberlands beside Boise, Idaho, where it has no row"
+
+
 def test_a_developer_beside_a_place_it_holds_no_row_in_may_be_a_new_campus(session, model):
     project(session, "Lyon", "Microsoft", "Silver Springs", county="Lyon County")
     project(session, "Reno", "xAI", "Reno", county="Washoe County")
@@ -402,6 +446,31 @@ def test_a_page_set_aside_costs_no_call_and_is_not_marked_as_read(session, db_pa
         "p": 0.05,
     }
     assert lines[pagescore.page_id(bright)]["action"] == "read"
+
+
+def test_a_page_a_search_brings_back_and_sets_aside_again_is_counted_once(
+    session, db_path, model, monkeypatch
+):
+    """A line a night would report it saved each night, and charge the cut for it each
+    night. It is still judged: the next search may be for a campus it names."""
+    url, now = unsampled("dull"), utcnow()
+    other = project(session, "Reno", "xAI", "Reno")
+    named = project(session, "Fairwater", "Microsoft", "Mount Pleasant", state="WI")
+    text = page(url, "zzdull Microsoft was in Mount Pleasant. " + PROSE)
+    for nights, focus, action in ((0, other, "aside"), (1, other, "aside"), (2, named, "read")):
+        monkeypatch.setattr(pagescore, "utcnow", lambda nights=nights: now + nights * DAY)
+        report = crawl.run(
+            session,
+            [url],
+            fetcher=Fetcher(text),
+            extractor=EmptyLLM(),
+            force=True,
+            gate=gate(session, url, by="enrich", focus=focus),
+        )
+        assert report.set_aside == (action == "aside"), "unpaid for, every time"
+    logged = [(x["night"], x["action"]) for x in pagescore.read_log(db_path)]
+    first, last = (now.date() + n * DAY for n in (0, 2))
+    assert logged == [(first.isoformat(), "aside"), (last.isoformat(), "read")]
 
 
 def test_a_dry_run_reports_what_it_would_set_aside_and_logs_nothing(session, db_path, model):
@@ -875,6 +944,7 @@ def test_a_worse_model_does_not_replace_the_one_in_use(
     report = pagescore.train(session, db_path, tmp_path)
     assert report["kept"] == "the new one" and report["before"]["nothing"] > 0.9
     assert pagescore.load(db_path).about["fitted"] == today.isoformat()
+    assert pagescore.load(db_path).about["start"] == first.about["start"]
     assert len(pagescore.read_log(db_path)) == lines, "the back-test is the first model's alone"
 
 
@@ -887,9 +957,13 @@ def test_too_few_reads_fit_nothing(session, db_path, tmp_path, small):
 def test_what_was_skipped_does_not_teach_that_every_low_page_is_dull(session, db_path, tmp_path):
     """The sampled read counts for twenty; the page nobody read is ranked, not learned."""
     sample, unread, plain = "https://n.example/s", "https://n.example/u", "https://n.example/p"
+    seen = utcnow() - 9 * DAY
     queued(session, sample, status="no_project", attempts=1)
     aside(session, unread, attempts=1)
-    queued(session, plain, status="no_project", feed="enrich:search", attempts=3)
+    queued(
+        session, plain, status="no_project", feed="enrich:search", attempts=3,
+        first_seen_at=seen, last_tried_at=utcnow(),
+    )  # fmt: skip
     queued(session, "https://n.example/no-text", status="no_project")
     for url in (sample, unread, plain):
         cache_path(url, tmp_path).write_text(PROSE, encoding="utf-8")
@@ -902,6 +976,22 @@ def test_what_was_skipped_does_not_teach_that_every_low_page_is_dull(session, db
         unread: ("", 1, True),
         plain: ("no campus", 1, False),
     }
+    assert reads[plain].night == seen.date(), "a later try moved the date it was tried"
+
+
+def test_a_page_nobody_read_still_counts_in_the_rank(session, db_path, tmp_path, small):
+    """Ranked among read pages alone, each new model would take its fifth from what the last
+    one had left, and the same cut would set more and more aside."""
+    past(session, tmp_path)
+    for n in range(20):
+        row = aside(session, f"https://news.example/aside-{n}", title="dull headline", attempts=1)
+        cache_path(row.url, tmp_path).write_text(f"webinar tips on a campus {PROSE}")
+    reads = pagescore.past_reads(session, tmp_path, db_path=db_path)
+    fitted, held = pagescore._fit_to(reads, reads[-1].night, tmp_path)
+    assert fitted.about["held_out_pages"] == len(held) == 7 * 3 + 20
+    same = next(r for r in held if "/same-" in r.url)
+    # Under it: the week's seven empty pages, and the twenty that were not read.
+    assert fitted.page.ranks([same.page])[0] == pytest.approx(27 / 41, abs=0.03)
 
 
 def test_the_back_test_applies_the_new_campus_rule_as_it_stood_that_night(session, tmp_path):
@@ -948,6 +1038,7 @@ def test_the_command_shows_the_cut_what_it_costs_and_what_came_nearest(session, 
         CliRunner().invoke(app, ["--json", "--db", str(db_path), "queue", "score"]).output
     )
     assert (state["cut"], state["aside"], len(state["nights"])) == (0.2, 2, 1)
+    assert state["loss"]["share"] == 0.0 < state["loss"]["high"], "numbers, not a sentence"
 
     assert "2 page(s) set aside by the page score are queued again" in cli(db_path, "--undo")
     assert "0 page(s) set aside unread" in cli(db_path)

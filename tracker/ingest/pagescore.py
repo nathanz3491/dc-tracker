@@ -58,6 +58,7 @@ import logging
 import math
 import os
 import re
+import unicodedata
 import zlib
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Sequence
@@ -108,10 +109,10 @@ HALF_LIFE_DAYS: Final = 120
 TAIL: Final = 0.1
 
 #: Words of a page's text the score reads. 500 did as well as 1,100 on the weeks of 12-06
-#: and 12-15 (0.83 and 0.76, 0.81 and 0.82 against 0.82 and 0.76, 0.81 and 0.82).
+#: and 12-15 (0.83 and 0.76, 0.81 and 0.82 against 0.82 and 0.74, 0.80 and 0.82).
 TEXT_WORDS: Final = 500
 TITLE_WORDS: Final = 40
-#: Slots the terms are hashed into. A page holds about 700 of them.
+#: Slots the terms are hashed into. A page holds about 600 of them.
 DIM: Final = 1 << 18
 #: The newest reads a fit learns from; 16,000 did no better.
 SAMPLE: Final = 12_000
@@ -289,8 +290,8 @@ def fit(
 
     Two regressions, "names no campus" and "adds something", each put on the scale of its
     spread over the held-out pages, then the second less the first. Neither does as well
-    alone: cutting the lowest fifth of five weeks' news pages lost 1.3% of the useful ones
-    on the difference, 2.1% on the first alone and 3.0% on the second.
+    alone: cutting the lowest fifth of five weeks' news pages lost 1.5% of the useful ones
+    on the difference, 2.8% on the first alone and 4.1% on the second.
     """
     np = _numpy()
     flat, out = _Flat(np, pages), _Flat(np, held_out)
@@ -437,6 +438,19 @@ class Campus(NamedTuple):
     county: str | None
 
 
+def _spelled(text: str) -> str:
+    """A page's words spelled as `dedup` spells its keys, capitals kept: "H&H" as "H and
+    H", "J.P. Morgan" as "JP Morgan", "San José" as "San Jose".
+
+    Without it 14 campuses were not named by a page giving their developer and their town
+    exactly as the row does.
+    """
+    from tracker.dedup import _INITIALISM
+
+    text = _INITIALISM.sub(lambda m: m.group().replace(".", ""), text.replace("&", " and "))
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
 def names_row(campus: Campus, title: str | None, url: str, text: str) -> bool:
     """Does the page name this campus: its company, and its town, county or own name?
 
@@ -447,7 +461,7 @@ def names_row(campus: Campus, title: str | None, url: str, text: str) -> bool:
     from tracker.dedup import city_key, company_aliases, company_key, county_key
     from tracker.ingest.discover import _GENERIC_NAME_TOKENS, _company_words, normalize_haystack
 
-    said = normalize_haystack(f"{title or ''} {urlsplit(url).path} {text}")
+    said = normalize_haystack(_spelled(f"{title or ''} {urlsplit(url).path} {text}"))
     company = company_key(campus.company)
     names = {normalize_haystack(n) for n in (company, *company_aliases(company)) if n}
     if not any(name in said for name in names):
@@ -484,7 +498,7 @@ class Held:
         With a capital, so "a compass" is not Compass; and one of three letters or fewer
         with two, or a digit: "The" is a company here, and so are QTS, xAI and T5.
         """
-        said = re.findall(r"[A-Za-z0-9]+", text)
+        said = re.findall(r"[A-Za-z0-9]+", _spelled(text))
         low = [w.lower() for w in said]
         out = set()
         for i, word in enumerate(low):
@@ -570,6 +584,8 @@ class Gate:
     #: The campus the pages are read for, or the campuses held: one or the other.
     focus: Campus | None = None
     held: Held | None = None
+    #: Pages set aside already, by an earlier crawl; see :meth:`note`.
+    before: frozenset[str] = frozenset()
 
     def judge(self, result: FetchResult) -> Decision | None:
         """What to do with a fetched page, or None when it is not the score's to decide."""
@@ -593,7 +609,16 @@ class Gate:
         return Decision(url, score, self.cut, action, 1 / SAMPLE_ONE_IN)
 
     def note(self, decision: Decision) -> None:
-        """Write the decision's line. What the read gave joins it when the night closes."""
+        """Write the decision's line. What the read gave joins it when the night closes.
+
+        Not for a page set aside once more. A search brings the same page back on later
+        nights -- 40 of the 128 a cut of 22 sets aside in five weeks of search passes were
+        tried again on one -- and it is judged each time, because this campus may be one it
+        names. But it is one page: with a line a night it would be saved, and possibly
+        lost, once for each.
+        """
+        if decision.aside and decision.url in self.before:
+            return
         line = {
             "night": utcnow().date().isoformat(),
             "page": page_id(decision.url),
@@ -638,7 +663,7 @@ def gate(
         return None
     wanted = list(urls)
     titles: dict[str, str | None] = {}
-    spared = set(exempt)
+    spared, before = set(exempt), set()
     for start in range(0, len(wanted), 500):  # SQLite caps bound parameters
         part = wanted[start : start + 500]
         for row in session.scalars(select(IngestUrl).where(IngestUrl.url.in_(part))):
@@ -646,6 +671,8 @@ def gate(
             read = row.status in ("ok", "no_project") or row.read_by
             if read or row.error == PUT_BACK or (row.feed or "").startswith("prospect:"):
                 spared.add(row.url)
+            elif is_set_aside(row.status, row.error):
+                before.add(row.url)
         spared.update(session.scalars(select(Source.url).where(Source.url.in_(part))))
     columns = (Project.name, Project.company, Project.city, Project.county)
     return Gate(
@@ -657,6 +684,7 @@ def gate(
         exempt=frozenset(spared),
         focus=Campus(focus.name, focus.company, focus.city, focus.county) if focus else None,
         held=None if focus else Held(Campus(*row) for row in session.execute(select(*columns))),
+        before=frozenset(before),
     )
 
 
@@ -694,8 +722,8 @@ def headline_ranks(session: Session, rows: Iterable[IngestUrl]) -> dict[int, flo
     """Queue row -> how promising its headline and address look; {} when nothing can say.
 
     It only orders the queue inside its classes, so being wrong costs nothing. Over five
-    weeks of news reads the first half of a night, best headline first, held 76% of the
-    pages that added something; newest first, which it replaces, held 42%.
+    weeks of news reads the first half of a night, best headline first, held 72% of the
+    pages that added something; newest first, which it replaces, held 43%.
     """
     from tracker import labels
     from tracker.config import get_settings

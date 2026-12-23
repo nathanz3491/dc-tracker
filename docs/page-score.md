@@ -65,7 +65,10 @@ in twenty under the cut is read anyway**, chosen by a hash of its address, so a 
 chooses the same ones. Every decision is a line of `data/runs/page-score.jsonl`: the page's
 hash (its text's file name in the article cache), the score, the cut, what was done, the
 chance the page had of being read, the rule that kept it, and — once the night is over and
-the duplicate passes have folded what was not new — what the read gave.
+the duplicate passes have folded what was not new — what the read gave. A page a search
+brings back on a later night is judged again, because that search may be for a campus it
+names, but set aside again it adds no line: it is one page saved, not two. Of the 128 pages a
+cut of 22 sets aside from five weeks of search passes, 40 were tried again on a later night.
 
 When the night ends:
 
@@ -127,7 +130,7 @@ The same model fitted on the headline and address alone, which are known before 
 fetched, orders `ingest queue --new-first` **inside** the classes it already had (the recent
 news, then what was looked for, then unheard-of campuses). It costs nothing when it is wrong,
 and matters when the money runs out part-way: over five weeks the first half of a night's news
-reads held 76% of the useful pages with the best headline first, 42% with the newest first.
+reads held 72% of the useful pages with the best headline first, 43% with the newest first.
 
 ## What it was measured to do
 
@@ -145,27 +148,36 @@ scored by a model fitted before it, with the rule for a new campus applied:
 The search passes add little: a page they find usually names its campus, so at a cut of 25
 four a night are set aside, and none of 332 useful ones was lost.
 
+**On a wider mix of news it does as well.** From 11-18 to 12-23 most of what the news watch
+found was a Google link nobody could open, so the model learned from fewer sites than it will
+meet once those links lead to their pages. The nearest thing to that is the watch's finds of
+10-19 to 11-11, when its links were real. The model fitted on the reads to 12-22 had learned
+from none of them: at a cut of 22 it sets aside 15% of those 7,973 pages, 89 of every 100 of
+them empty, and loses 9 of the 819 useful ones (1.1%), 7 of 446 new campuses.
+
 **What "useful" leaves out.** At a cut of 20, 93 of every 100 pages set aside named no campus.
 The other seven, about three a night, named one already held and changed no figure: each would
 have been a second source for a value another page already gives. That is 3% of such pages, and
 the estimate the cut moves by does not count it.
 
-Then the whole of it, forward in time: launched on 2026-12-08 from what had been read by
-then, with its own sample, its own log, a weekly refit on what it still saw, and its own cut.
+Then the whole of it, forward in time, by the code as it runs: on a copy of the database
+every page first read from 2026-12-08 on was made unread and given back on its night, with a
+first model fitted the night before, its own sample, log and cut, and a refit every seventh
+night on what it still saw.
 
 | | A night, 12-15 to 12-22 | 12-08 to 12-22 |
 | --- | --- | --- |
-| New pages judged | 421 | 477 |
+| New pages judged | 424 | 479 |
 | Set aside | 56 (21% of the news pages, 3% of the search passes') | 63 |
 | Empty reads avoided | 28% | 25% |
-| Useful pages lost | none of 261 | 5 of 620 (0.8%) |
+| Useful pages lost | 1 of 261 | 6 of 621 (1.0%) |
 | New campuses lost | none of 44 | 2 of 189 |
-| Saved | ¥0.25 to ¥0.50 | ¥0.27 to ¥0.55 |
+| Saved, at each night's own prices | ¥0.45 | ¥0.39 |
 
-The saving is the news read's price, which is ¥0.0045 a page when the provider honours "no
-reasoning" and ¥0.0100 when it does not. It grows with the number of news pages that can be
-fetched. The estimate runs above the loss seen, 1.1% against 0.8%, because the early weeks of
-the back-test were scored by models fitted on fewer reads.
+The saving is the news read's price: about ¥0.30 on a night the provider honours "no
+reasoning" (¥0.0045 a page) and ¥0.51 on one it does not (¥0.0100). It grows with the number of
+news pages that can be fetched. The nights' own estimates of the loss ended at 1.0% to 1.2%,
+against the 1.0% really lost.
 
 **Where it starts depends on the four weeks before it.** Launched on 11-22, when the first of
 those weeks was scored by a model that had never seen a page of the news watch (it began on
