@@ -587,6 +587,10 @@ def ingest_reread(
     re-fetch: `--no-cache` would confound "the prompt improved" with "the page
     changed".
 
+    **A page no edit concerns is not read again.** When every edit since its last read is
+    declared to be about something, and its text never says it, the reading stands: the
+    page leaves the line for free (`tracker.ingest.vintage`).
+
     **Pair it with `--existing-only`.** An article this database already cites also
     names other things — re-reading Hyperion's coverage yields "Project Everest" and a
     parish's generating units — and a repair pass that quietly adds campuses is an
@@ -601,12 +605,23 @@ def ingest_reread(
     )
     _cache_flags_agree(how)
     from tracker import policy as policy_mod
-    from tracker.ingest import crawl
+    from tracker.ingest import crawl, vintage
     from tracker.prompts import load_prompt
 
     engine, _ = init_db(_db_path())
     stamp = load_prompt(prompt_name).stamp
-    with session_scope(engine, commit=False) as session:
+    # Settled and chosen in one session, so a dry run chooses from the line as the
+    # settling would leave it, and writes nothing.
+    with session_scope(engine, commit=not dry_run) as session:
+        done = vintage.settle(
+            session, stamp=stamp, cache_dir=None if no_cache else article_cache("articles")
+        )
+        if done.settled:
+            console.print(
+                f"[dim]{done.settled} page(s) an earlier version of the prompt read "
+                f"{'would leave' if dry_run else 'left'} the line unread: no edit since is "
+                f"about anything they say ({done.concerned} it does concern stay)[/dim]"
+            )
         url_list = crawl.stale_by_prompt(
             session,
             stamp=stamp,

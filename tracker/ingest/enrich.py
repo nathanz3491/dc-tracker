@@ -249,6 +249,25 @@ def _label(project: Project) -> str:
     )
 
 
+def names_it(project: Project) -> Callable[[str], bool]:
+    """Whether a page's text names this campus: its town, its county or its own name.
+
+    Loose on purpose, since the only thing it decides is whether a page the model found
+    to hold no campus is worth asking about this one. A row with none of the three to go
+    by is taken as named, so it is never the reason a page goes unread.
+    """
+    county = (project.county or "").removesuffix(" County").removesuffix(" Parish")
+    words = [w.lower() for w in (project.city, county, project.name) if w and len(w) >= 4]
+    if not words:
+        return lambda text: True
+
+    def named(text: str) -> bool:
+        low = text.lower()
+        return any(word in low for word in words)
+
+    return named
+
+
 def search_queries(
     project: Project,
     gaps: list[FieldState],
@@ -919,6 +938,8 @@ def run(
                 # for when the gate in code has changed and the prompt has not.
                 skip_unchanged=not reread,
                 focus=_label(project) if focus else None,
+                # A page found to hold no campus is asked again only for one it names.
+                about=names_it(project) if focus else None,
                 # A read focused on one row must not found another. Asked about this
                 # project alone, the model writes this project — under the article's
                 # own name for it, which is how "Nebius AI / Highridge Business Park"

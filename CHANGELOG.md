@@ -12,6 +12,26 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **An edit to the reading prompt sends back only the pages it is about.** A page counts as
+  read under the version of the prompt that read it, and the version is a hash of the whole
+  file, so eight lines about one new stage, "denied" (12-05), put about 12,200 pages back in
+  line. Eighteen nights later 11,350 were still waiting, read again 180 a night by the
+  re-read and by enrich each time it chose a row that cites them: about ¥6 a night. On the
+  answer key's campuses the second reading left 199 values right as before and five more
+  wrong. An edit can now be declared with the words that say a page is concerned; for this
+  one they are the evidence gate's own words for "denied", so a page without them could not
+  have stored it. On the 12-23 copy 9,253 of the 11,350 pages leave the line for free, in six
+  seconds; the rest are read again as before, and so is every page after an edit nobody
+  declares. The clean tiers' "read by a superseded prompt" goes by the same rule, so more
+  rows count as settled (T3) from the first night. (`tracker/ingest/vintage.py`;
+  `tracker/ingest/crawl.py` — `unchanged_reads`; `tracker/clean.py`; `tracker ingest reread`)
+- **Enrich stops asking again about pages that held no campus.** The free check that a page
+  has not changed since its last read covered only pages that gave a campus, so one that gave
+  none was read again for every row a search turned it up for: 89 a night in the week to
+  12-22, 15% of enrich's reading. It is asked again only for a row it names, by town, county
+  or campus name. (`tracker/ingest/crawl.py` — `LastRead`, `unchanged_reads`;
+  `tracker/ingest/enrich.py` — `names_it`)
+
 - **Half the nightly re-read now goes to articles behind rows still short of T2.** The
   re-read of articles an older prompt read took them oldest first, whatever rows they
   back. Every other place now goes to an article cited by a row missing a field a reader

@@ -25,7 +25,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -246,8 +246,8 @@ class ExtractionOutcome:
     #: refusal and every failure: there is nothing to hand on.
     context: ExtractionContext | None = None
     #: The page matched the last good read, under the prompt that read it, so it was
-    #: not put to the model; see `run(skip_unchanged=)`. Recorded as `ok` so the
-    #: bookkeeping moves and the URL goes to the back of the refresh line.
+    #: not put to the model; see `run(skip_unchanged=)`. Recorded with that read's status
+    #: so the bookkeeping moves and the URL goes to the back of the refresh line.
     unchanged: bool = False
     #: The stamp of the prompt that read the page, set by `extract_one` and for an
     #: unchanged page; None when nothing read it. Becomes `ingest_url.read_by`.
@@ -4701,12 +4701,29 @@ def refused_before_gate(
     return _rereadable(urls, limit, readable_in, policy)
 
 
-def unchanged_reads(session: Session, urls: list[str], *, stamp: str) -> dict[str, str]:
-    """url -> the page hash of its last good read, where re-reading it is pointless.
+@dataclass(frozen=True)
+class LastRead:
+    """A page's last good read: what it said, and what came of it."""
 
-    A URL qualifies when its last good read is on record (`ingest_url` settled as
-    `ok`, with a `content_sha1`) and **every** citation that read produced carries
-    this prompt's stamp. A page that hashes the same under the same prompt gives the
+    sha1: str
+    #: `ok`, or `no_project` for a page read and found to hold no campus.
+    status: str
+
+
+def unchanged_reads(
+    session: Session,
+    pages: Mapping[str, str],
+    *,
+    stamp: str,
+    about: Callable[[str], bool] | None = None,
+) -> dict[str, LastRead]:
+    """url -> its last good read, where reading it again is pointless.
+
+    `pages` is each page's text as it stands now. A cited URL qualifies when its last
+    good read is on record (`ingest_url` settled as `ok`, with a `content_sha1`) and
+    **every** citation that read produced still stands under this prompt: made by it, or
+    by an earlier version none of whose edits since is about anything the page says
+    (:func:`vintage.stands`). A page that hashes the same under the same prompt gives the
     model nothing it has not already answered, so `run(skip_unchanged=True)` does
     not send it — the refresh phase's whole question is "did the article change",
     and the hash has answered it for free since migration 0001 put it there "for
@@ -4715,34 +4732,44 @@ def unchanged_reads(session: Session, urls: list[str], *, stamp: str) -> dict[st
     Citations not produced by the crawl reader (a derived lookup, the agent's
     gap-fill) have no stamp to be stale against and do not count either way, but a
     URL needs at least one crawl citation: with none, nothing was read to compare.
-    """
-    from tracker.models import Source
 
-    if not urls:
+    **A page read and found to hold no campus qualifies too**, unless `about` says its
+    text names the campus this read is for. The model may have been asked about another
+    campus then (`run(focus=)`), so a page that names this one is still worth asking;
+    one that does not was read for nothing twice. In the week to 2026-12-22 enrich paid
+    for 89 such pages a night, 15% of its reading.
+    """
+    from tracker.ingest.vintage import stands
+    from tracker.models import Source
+    from tracker.quality import vintage
+
+    if not pages:
         return {}
-    good = dict(
-        session.execute(
-            select(IngestUrl.url, IngestUrl.content_sha1).where(
-                IngestUrl.url.in_(urls),
-                IngestUrl.status == "ok",
-                IngestUrl.content_sha1.is_not(None),
-            )
-        ).all()
-    )
-    if not good:
-        return {}
-    current = f"crawl:{stamp}:"
-    stamps: dict[str, list[str]] = {}
-    for url, extractor in session.execute(
-        select(Source.url, Source.extractor).where(
-            Source.url.in_(list(good)), Source.extractor.like("crawl:%")
+    good: dict[str, LastRead] = {}
+    empty: dict[str, LastRead] = {}
+    for url, sha, status, read_by in session.execute(
+        select(IngestUrl.url, IngestUrl.content_sha1, IngestUrl.status, IngestUrl.read_by).where(
+            IngestUrl.url.in_(list(pages)),
+            IngestUrl.status.in_(("ok", "no_project")),
+            IngestUrl.content_sha1.is_not(None),
         )
     ):
-        stamps.setdefault(url, []).append(extractor)
-    return {
-        url: sha
-        for url, sha in good.items()
-        if stamps.get(url) and all(e.startswith(current) for e in stamps[url])
+        if status == "ok":
+            good[url] = LastRead(sha, status)
+        elif stands(read_by, stamp, pages[url]) and not (about and about(pages[url])):
+            empty[url] = LastRead(sha, status)
+    versions: dict[str, set[str]] = {}
+    if good:
+        for url, extractor in session.execute(
+            select(Source.url, Source.extractor).where(
+                Source.url.in_(list(good)), Source.extractor.like("crawl:%")
+            )
+        ):
+            versions.setdefault(url, set()).add(vintage(extractor))
+    return empty | {
+        url: read
+        for url, read in good.items()
+        if versions.get(url) and all(stands(v, stamp, pages[url]) for v in versions[url])
     }
 
 
@@ -4788,6 +4815,7 @@ def run(
     arbiter: Any = None,
     skip_unchanged: bool = False,
     focus: str | None = None,
+    about: Callable[[str], bool] | None = None,
     origins: dict[str, str] | None = None,
     filing_dates: FilingDates | None = None,
     require_figure: bool = True,
@@ -4814,6 +4842,8 @@ def run(
 
     `focus` asks the model about one named project only — see :func:`focus_note`.
     For a caller reading on behalf of one row; a crawl reads for every row there is.
+    `about` says whether a page's text names that project, for `skip_unchanged`: a page
+    already found to hold no campus is asked again only for one it names.
 
     `skip_unchanged` does not put a page to the model when it hashes the same as
     the last good read and that read was this prompt's — see `unchanged_reads`. The
@@ -4942,7 +4972,12 @@ def run(
     # Read here, on this thread, for the same reason as `published`: the workers
     # below must not touch the session.
     last_good = (
-        unchanged_reads(session, [r.url for r in [*cached, *fetched] if r.ok], stamp=prompt.stamp)
+        unchanged_reads(
+            session,
+            {r.url: r.markdown for r in [*cached, *fetched] if r.ok},
+            stamp=prompt.stamp,
+            about=about,
+        )
         if skip_unchanged
         else {}
     )
@@ -4970,10 +5005,11 @@ def run(
                 via=result.via,
                 attempts=result.attempts,
             )
-        if last_good and last_good.get(result.url) == result.sha1:
+        before = last_good.get(result.url)
+        if before is not None and before.sha1 == result.sha1:
             return ExtractionOutcome(
                 url=result.url,
-                status="ok",
+                status=before.status,
                 via=result.via,
                 attempts=result.attempts,
                 http_status=result.status,

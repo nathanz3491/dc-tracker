@@ -1002,9 +1002,12 @@ were never reached. Any try now moves the URL to the back.
   earned — the citations still stand — and records the failure beside it. Demoting
   it had put 35 cited URLs into the pool `--retry-failed` works.
 * **An unchanged page is not paid for twice.** When a page hashes the same as its
-  last good read, and every citation that read produced carries today's prompt
-  stamp, the model is not asked again (`crawl.run(skip_unchanged=True)`); the URL is
-  recorded as tried and counted as `page unchanged, not re-read`.
+  last good read, and every citation that read produced still stands under today's
+  prompt, the model is not asked again (`crawl.run(skip_unchanged=True)`); the URL is
+  recorded as tried and counted as `page unchanged, not re-read`. A citation stands when
+  today's prompt made it, or an earlier one none of whose edits since is about anything
+  the page says (`ingest/vintage.py`). A page read and found to hold no campus is not
+  asked again either.
 * **A re-read replaces its citation.** A field the new reading does not claim goes
   with the old reading, even while the page still has the sentence: a newer reading
   may leave a field out because it no longer trusts it. From 10-30 to 11-16 such
@@ -1126,7 +1129,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Judging a template | `tracker/funnel.py` — `feed_group`, `survey`, `verdicts`; `tracker/ingest/search.py` — `LabelStat` |
 | Queue ordering and counts | `tracker/ingest/discover.py` — `deciding` (a late campus's watch finds, ahead of every order), `pending` (`known_first`, `new_first`; news first by `feed.REPORT_WINDOW_DAYS`, read in turn across sources by `in_turn` and `_source_of`, then the watch's finds in turn with builders' posts, a future date as none), `pending_split`, `pending_risk_count`, `failed`, `retryable`, `given_up`, `MAX_SAME_FAILURES`, `failure_summary` |
 | Prospect | `tracker/prospect.py`; `tracker/roster.py` — `hunt_order`, `measure` |
-| Extract and refresh | `tracker/ingest/crawl.py` — `run` (`origins=`), `stale_sources`, `unchanged_reads`, `record_url` (`origin=`), `_origin`, `failure_reason`, `MAX_REFRESH_BACKOFF`, `build_records(placeless=)`; `tracker/ingest/records.py` — `IngestReport.incomplete`, `IngestReport.not_a_data_center` |
+| Extract and refresh | `tracker/ingest/crawl.py` — `run` (`origins=`), `stale_sources`, `unchanged_reads`, `LastRead`, `record_url` (`origin=`), `_origin`, `failure_reason`, `MAX_REFRESH_BACKOFF`, `build_records(placeless=)`; `tracker/ingest/records.py` — `IngestReport.incomplete`, `IngestReport.not_a_data_center`; `tracker/ingest/vintage.py` — `EDITS`, `stands`, `settle` |
 | A re-read replaces its citation; drops are listed | `tracker/upsert.py` — `upsert_record`, `reinstate` (by hand only); `tracker/losses.py` — `find`, `restore`; `tracker/ingest/crawl.py` — `still_states`; `tracker/overnight.py` — `Night.list_losses` |
 | A write that breaks a held relationship | `tracker/upsert.py` — `upsert_record` (end), `recompute_from_sources` (end, logs only); `tracker/invariants.py` — `enforce`, `HeldBroken`, `campus_breaks`, `HELD`; `tracker/ingest/crawl.py` — `run` (rolls back one record); `tracker/ingest/records.py` — `IngestReport.held_refused` |
 | A new row needs a figure | `tracker/upsert.py` — `upsert_record(require_figure=)` (`action="thin"`), `states_a_figure`, `FIGURE_FIELDS`, `remember_lead`, `waiting_leads`, `mark_leads_read`; `tracker/ingest/crawl.py` — `run(require_figure=)`, `_read_leads`; `tracker/ingest/records.py` — `IngestReport.thin_new`, `IngestReport.leads_read`; `tracker/migrations/0061_project_lead.sql` |

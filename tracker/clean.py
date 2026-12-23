@@ -51,7 +51,7 @@ from typing import Any, Final
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tracker.models import Project, preload_options
+from tracker.models import IngestUrl, Project, Source, preload_options
 
 #: Tier names, and the conditions each one adds to the tier below it. A row is at
 #: tier N when every condition of tiers 0..N holds, so the tiers are cumulative by
@@ -311,6 +311,9 @@ class _Shared:
     #: an open question, not a possible lie in a total, so it is asked at T3.
     asked: set[int] = dc_field(default_factory=set)
     stamp: str = ""
+    #: Pages cited under an earlier prompt that the current one has read since, or that
+    #: no edit since concerns (`ingest_url.read_by`).
+    read_now: set[str] = dc_field(default_factory=set)
 
 
 def _shared(
@@ -319,6 +322,17 @@ def _shared(
     from tracker import blockcheck, capex, quality
 
     got = _Shared(stamp=_current_stamp())
+    got.read_now = set(
+        session.scalars(
+            select(Source.url)
+            .join(IngestUrl, IngestUrl.url == Source.url)
+            .where(
+                IngestUrl.read_by == got.stamp,
+                Source.extractor.like("crawl:%"),
+                Source.extractor.not_like(f"crawl:{got.stamp}:%"),
+            )
+        )
+    )
     got.defects = {d.project_id for d in quality.silent_defects(session, project_ids=project_ids)}
     got.inversions = {
         i.project_id for i in quality.recency_inversions(session, project_ids=project_ids)
@@ -493,12 +507,16 @@ def card(session: Session, project: Project, *, shared: _Shared | None = None) -
     unconfirmed = [r for r in project.risks if r.unconfirmed and r.status == "open"]
     add("risks_confirmed", not unconfirmed, f"{len(unconfirmed)} obstacle(s) with no usable quote")
 
+    # A page counts as read by the current prompt when it was, or when no edit since the
+    # version that read it is about anything the page says (`ingest.vintage.settle`):
+    # `ingest_url.read_by` says both, and the re-read goes by it too.
     stale = sorted(
         {
             quality.vintage(s.extractor)
             for s in project.sources
             if (s.extractor or "").startswith("crawl:")
             and quality.vintage(s.extractor) != got.stamp
+            and s.url not in got.read_now
         }
     )
     add("vintage_current", not stale, f"read by {', '.join(stale)}" if stale else "")

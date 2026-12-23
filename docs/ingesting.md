@@ -221,6 +221,13 @@ flags that mean something to it. `--prompt`, `--browser`, `--dry-run`, `--no-cac
   `--existing-only`, which never creates a row. `reread --half-for-gaps`, as the
   nightly loop runs it, gives every other place to an article that a row still short
   of T2 cites ([why](data-quality.md#what-the-stored-data-actually-rests-on)).
+  **An edit to the prompt sends back only the pages it is about.** A prompt's version is
+  a hash of its whole file, so any edit used to put every page ever read back in line:
+  eight lines about the stage "denied" on 2026-12-05 queued about 12,200 of them, and
+  they were still costing about ¥6 a night on 12-23. An edit can now be declared
+  (`tracker/ingest/vintage.py`, `EDITS`) with the words that say a page is concerned.
+  `reread` first takes every page without them out of the line, free, from the stored
+  copy; the rest are read again. An edit nobody declares sends back everything, as before.
 
 These were all `ingest crawl` once, chosen by `--from-queue`, `--stale-prompt` or
 `--refused-before-gate`, with every other job's flags accepted and quietly ignored.
