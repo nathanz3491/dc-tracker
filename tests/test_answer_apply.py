@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from tracker import answer_apply
 from tracker.ingest.records import IngestRecord, SourceRecord
 from tracker.models import AnswerKey, Project
@@ -73,9 +75,20 @@ def test_a_wrong_figure_is_corrected_by_citing_the_answer_and_ruling_out_the_cla
     assert answer_apply.plan(session) == [], "nothing left to correct"
 
 
-def test_an_answer_counts_on_a_page_only_the_search_agent_had_cited(session):
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        (None, "agent_only"),
+        (None, "superseded"),
+        # Listed as quoted, as the agent's finds were until 2026-12-23.
+        ("investment_usd", None),
+        ("investment_usd", "superseded"),
+    ],
+)
+def test_an_answer_counts_on_a_page_only_the_search_agent_had_cited(session, fields, why):
     """What the agent finds of investment is withheld until somebody confirms it. The
-    answer that does is written onto the agent's citation, and has to count there."""
+    answer that does is written onto the agent's citation, and has to count there, had the
+    find been ruled out or not: the wrong figure goes either way, and the field stood empty."""
     from tracker.models import Source
 
     project = _cited(session, "Campus A", **{"https://a.example/county": {"investment_usd": 11e9}})
@@ -86,8 +99,9 @@ def test_an_answer_counts_on_a_page_only_the_search_agent_had_cited(session):
             url=release,
             source_type="trade_press",
             claims='{"investment_usd": 3000000000}',
-            unconfirmed_fields="investment_usd",
-            unconfirmed_reasons='{"investment_usd": "agent_only"}',
+            fields=fields,
+            unconfirmed_fields="investment_usd" if why else None,
+            unconfirmed_reasons=f'{{"investment_usd": "{why}"}}' if why else None,
             extractor="gapfill-agent-v1",
         )
     )

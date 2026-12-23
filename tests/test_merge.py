@@ -636,6 +636,51 @@ def test_a_lifted_ruling_does_not_make_the_agents_figure_the_campuses(session):
     assert agent_finds(keep, "investment_usd") == []
 
 
+@pytest.mark.parametrize(
+    ("value", "refused", "theirs_too"),
+    [
+        (25_000_000_000, None, True),
+        (25_000_000_000, "misread", True),
+        (25_000_000_000, "no_quote", False),
+        (10_000_000_000, None, False),
+    ],
+)
+def test_a_ruled_out_find_the_article_reader_quotes_too_is_not_the_agents_alone(
+    session, value, refused, theirs_too
+):
+    """The kept row's copy is the agent's, ruled out; the other is the article reader's. The
+    ruling is about the figure, so it stands. Lifted, the figure counts if the reader quoted
+    it too, and not if the reader had no sentence for it or quoted another."""
+    from tracker.conflicts import lift_ruling, note_ruling, ruling_of
+    from tracker.upsert import recompute_from_sources
+
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    found = _agent_found(session, keep, '{"investment_usd": 25000000000}')
+    found.unconfirmed_fields = "investment_usd"
+    found.unconfirmed_reasons = '{"investment_usd": "superseded"}'
+    note_ruling(found, "investment_usd", by="operator")
+    made = ruling_of(found, "investment_usd")
+    read = _source(session, dupe, "https://shared.test/", json.dumps({"investment_usd": value}))
+    read.extractor = "crawl:extract-v1@f49e83e1:reader:httpx"
+    read.fields = None if refused == "no_quote" else "investment_usd"
+    read.quotes = json.dumps({"investment_usd": "the reader's own sentence"})
+    if refused:
+        read.unconfirmed_fields = "investment_usd"
+        read.unconfirmed_reasons = json.dumps({"investment_usd": refused})
+    session.flush()
+
+    merge_projects(session, keep.id, [dupe.id])
+    (citation,) = session.get(Project, keep.id).sources
+    assert ruling_of(citation, "investment_usd") == made and keep.investment_usd is None
+    assert ("the reader's own" in (citation.quotes or "")) is theirs_too
+    assert ("agent_only" in (citation.claim_meta or "")) is not theirs_too
+
+    assert lift_ruling(citation, "investment_usd")
+    recompute_from_sources(session, keep)
+    assert keep.investment_usd == (25_000_000_000 if theirs_too else None)
+
+
 @pytest.mark.parametrize("agents_copy_is_kept", [True, False])
 @pytest.mark.parametrize(
     ("why", "stands"), [("purchase_price", "agent_only"), ("misread", "misread")]
@@ -664,6 +709,22 @@ def test_only_a_ruling_costs_the_agents_find_of_another_figure(
     held = 2500000000 if stands == "agent_only" else 30000000
     assert json.loads(citation.claims) == {"investment_usd": held}
     assert survivor.investment_usd is None
+
+
+def test_between_two_unquoted_readings_of_the_article_readers_the_first_stands(session):
+    """Only a find of the search agent's is weighed against what it meets. The article
+    reader's own two readings keep the rule they had: the kept row's stands."""
+    keep = _project(session, "Stargate Abilene", "Crusoe")
+    dupe = _project(session, "Stargate", "Oracle")
+    for row, why in ((keep, "no_quote"), (dupe, "purchase_price")):
+        read = _source(session, row, "https://shared.test/", '{"investment_usd": 64000000}')
+        read.unconfirmed_fields = "investment_usd"
+        read.unconfirmed_reasons = json.dumps({"investment_usd": why})
+    session.flush()
+
+    merge_projects(session, keep.id, [dupe.id])
+    (citation,) = session.get(Project, keep.id).sources
+    assert json.loads(citation.unconfirmed_reasons) == {"investment_usd": "no_quote"}
 
 
 def test_two_spellings_of_one_url_are_one_shared_citation(session):

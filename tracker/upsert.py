@@ -2090,6 +2090,19 @@ class _Citation:
             self.rulings.pop(name, None)
             if name in other.rulings:
                 self.rulings[name] = other.rulings[name]
+        for name in other.quoted - taken:
+            # Ruled out here, and quoted there by a step that may set the field. The ruling
+            # is about the figure, so it stands; but the figure is no longer the agent's
+            # alone, and lifted it counts. Left the agent's, a verified answer on the page
+            # ruled the wrong figure out and left the field empty (`answer_apply.apply`).
+            if _agents(self.meta, name) and _same_claim(
+                self.claims.get(name), other.claims.get(name)
+            ):
+                self.quoted.add(name)
+                for mine, theirs in ((self.quotes, other.quotes), (self.meta, other.meta)):
+                    mine.pop(name, None)
+                    if name in theirs:
+                        mine[name] = theirs[name]
         self.blocks = union_blocks(self.blocks, other.blocks)
         self.parties = union_parties(self.parties, other.parties)
         self.excerpt = self.excerpt or other.excerpt

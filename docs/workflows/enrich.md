@@ -440,7 +440,7 @@ cites the article, the figure is added to a citation the article reader wrote: 3
 let it become the campus's investment there, even over the article reader's own refusal
 of the same figure as a purchase price. As a 待确认 claim it sets nothing on anybody's
 citation, and its envelope says only the agent vouches for it, so that it is never handed
-back as quoted when a rule that refused it changes.
+back as quoted when a rule that refused it changes or a ruling on it is lifted.
 
 A citation holds one figure a field, so on such an article one of the two goes
 (`upsert.fold_reading`, in a row merge too):
@@ -452,7 +452,11 @@ A citation holds one figure a field, so on such an article one of the two goes
 | Another figure, ruled out | the ruling stands, because it guards the next reading; the find is only in the row's notes, and the run says "not kept" |
 | Another figure, refused for its own sentence | the find is kept: the price of the land says nothing of the campus's cost |
 | Another figure, quoted | that one stands, and the field is set |
-| A find of an earlier look | the earlier one stands; the other is in the row's notes |
+| A find of an earlier look | the earlier one stands; the other is in the row's notes, until the page is read again |
+
+A find that was ruled out keeps its ruling when a verified answer, or the article reader's
+copy in a row merge, quotes the same figure from that page. But it is no longer the agent's
+alone, so once the ruling is lifted the figure counts (`upsert._Citation.absorb`).
 
 **What a run leaves behind is decided field by field.** One answer can hold every kind
 below, and none costs another its record:
@@ -630,7 +634,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |
 | Pages nothing can read go last | `tracker/ingest/enrich.py` — `run`; `tracker/ingest/discover.py` — `unreadable_test`, `readable_first`, `closed_domains` |
 | Settle stage | `tracker/ingest/enrich.py` — `_settle`, `settle_key`; `tracker/conflicts.py` — `disputes`, `solve`, `apply_outcome`; `tracker/declines.py`; `tracker/judged.py` — `run` |
-| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation` (`finds`), `_carry_finds`, `fold_reading`, `_beside_a_find`, `agent_finds`, `any_claim`; `tracker/backfill.py` — `_reading`, `_regate_money`; `tracker/vocab.py` — `AGENT_ONLY`, `UNQUOTED_REASONS`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
+| Agent pass | `tracker/cli/enrich.py` — `_gapfill_batch(t2_only=)` and the fields it returns per row; `tracker/gapfill.py` — `fill_rows` (its landed/unlanded check, `room`), `question`, `investigate`, `conclude`, `apply_facts` (`Applied`), `_standing`, `_fact_axes`, `AGENT_WITHHELD`, `Filled` (`verdict`, `kept`, `missed`, `unproven`), `TYPICAL_ROW_TOKENS`; `tracker/upsert.py` — `WITHHELD`, `_withheld`, `_Citation` (`finds`, `absorb`), `_carry_finds`, `fold_reading`, `_beside_a_find`, `agent_finds`, `any_claim`; `tracker/backfill.py` — `_reading`, `_regate_money`; `tracker/vocab.py` — `AGENT_ONLY`, `UNQUOTED_REASONS`; `tracker/webui/dataset.py` — `_nulls`, `_not_stated`; `tracker/facts.py` — `Statements.claims_by_field`; `tracker/clean.py` — `card` (`fields_published`); `tracker/agent.py` — `run`, `TOOL_LIMITS`, `WRAP_UP_TURNS` |
 | The money ceiling, between projects and before each row starts | `tracker/spend.py` — `ceiling_reached`; `tracker/ingest/enrich.py` — `run_many`, `BatchReport.ceiling`; `tracker/judged.py` — `run` |
 | Spend by stage | `tracker/llm.py` — `spend_stage`; `tracker/spend.py` |
 | The basic field set, and the free scan for it | `tracker/clean.py` — `BASIC_FIELDS`, `BASIC_SOURCED_FIELDS`, `basics_missing`, `basics_worklist`, `basic_fillable` |
