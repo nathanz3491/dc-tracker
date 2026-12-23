@@ -9,7 +9,7 @@ carry the design:
   hatch opens on news, not on the crawler reaching back: an article already out
   there when the search gave up is not a reason to search again.
 * :func:`test_news_does_not_reopen_a_field_before_its_wait_is_over` — nor on every
-  piece of news: a busy campus has some every few nights, and one was searched thirty
+  piece of news: a busy campus has some every few nights, and one was searched 64
   times in 47.
 * :func:`test_the_record_survives_beside_an_operator_note` — it lives in the same
   prose channel `logic.record_decision` uses, which re-ingest never erases.
@@ -105,8 +105,8 @@ def test_an_attempt_expires_when_the_row_gains_a_citation(session):
     ids=["two looks", "three", "four", "seven", "thirty, at most half a year"],
 )
 def test_news_does_not_reopen_a_field_before_its_wait_is_over(session, looks, days):
-    """1,050 row passes of 3,448 went to campuses like this from 11-06 to 12-22 and found
-    0.07 values each, against 0.21 for the rest."""
+    """1,765 row passes of 5,431 went to campuses like this from 11-06 to 12-22 and found
+    0.05 values each, against 0.15 for the rest."""
     project = _project(session)
     project.notes = (
         f"2026-10-20 agent found nothing for `mw_built`: attempt {looks}, 0 citation(s) at the time"

@@ -907,7 +907,7 @@ def _looked_for(project, field: str, times: int, days_ago: int) -> None:
 
 def test_a_row_owed_no_look_is_passed_over_when_it_has_nothing_new_to_search(session):
     """The agent's run failed, so no look was recorded and the row came back the next
-    night, with every query answered off the disk: 37 row passes that found nothing. A
+    night, with every query answered off the disk: 153 row passes that found nothing. A
     row owed one of its two looks goes through whatever it would search for."""
     over = _full_but_blocker(session, company="Over Co", city="Ames", investment_usd=None)
     _looked_for(over, "investment_usd", 2, days_ago=40)

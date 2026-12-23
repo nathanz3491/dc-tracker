@@ -92,12 +92,12 @@ search's day, so it still reopens a field rather than being ignored
 
 **Nor does a new one, until a wait is over**, since 2026-12-24 (`attempts.WAIT_DAYS`).
 A busy campus has a new article every few nights, and each one reopened its fields: one
-campus was searched thirty times in 47 nights. The article had been read, and was silent
-on the field. So a field looked for twice is left alone for 30 days whatever is published,
-60 after a third empty look, 90 after a fourth, and never more than half a year. Of the
-3,448 row passes the two nightly passes made from 11-06 to 12-22, 1,050 went to campuses
-this holds back, and found 0.07 values each against 0.21 for the rest; the 178 that only
-the growing part of the wait holds back found 3 between them. **A field that has not had
+campus was searched 64 times in 47 nights and gave nothing. The article had been read, and
+was silent on the field. So a field looked for twice is left alone for 30 days whatever is
+published, 60 after a third empty look, 90 after a fourth, and never more than half a year.
+Of the 5,431 row passes the two nightly passes made from 11-06 to 12-22, 1,765 went to
+campuses this holds back, and found 0.05 values each against 0.15 for the rest; the 382 that
+only the growing part of the wait holds back found 6 between them. **A field that has not had
 its two looks never waits**, so a row still owed one is always asked: the second empty
 look is what settles a field as not stated and lifts the row's tier. The tier goes by the
 same rule, so a row does not drop out of T2 for a question nobody will ask yet; on the
@@ -105,7 +105,7 @@ same rule, so a row does not drop out of T2 for a question nobody will ask yet; 
 
 **A row with nothing new to search is not bought a pass**, with `--select` or `--all`
 (`enrich.worth_a_pass`). A look whose agent run failed is not recorded, so its row came
-back the next night with every fixed query answered from the week's result cache: 37 row
+back the next night with every fixed query answered from the week's result cache: 153 row
 passes in the same weeks, which found nothing. Such a row is now passed over until it has
 a query the cache cannot answer (`enrich.new_queries`, counted before the pass starts and
 sending nothing), unless it is owed a look, which always goes through.
@@ -149,10 +149,10 @@ second passes that had filled 5, 17 and 34 values. A pass that fills fewer ends 
 the rounds after it go stale and stop the night as before.
 
 **`--rank table` orders a test group's rows by what rows like them have yielded.**
-The two rules above come close to the reverse of the order that pays. Over the 3,844 row
-passes from 2026-11-06 to 12-22, a campus searched for the first time gained a field 34%
-of the time, and one whose last five passes had found nothing, 2%; one campus had thirty
-passes in those weeks and 666 that lacked a field a reader acts on had none. So with
+The two rules above come close to the reverse of the order that pays. Over the 6,249 row
+passes from 2026-11-06 to 12-22, a campus searched for the first time gained a field 35%
+of the time, and one whose last five passes had found nothing, 1%; one campus had 64 passes
+in those weeks, for nothing, and 666 that lacked a field a reader acts on had none. So with
 `--group` (above) and `--pipeline` or `--t2`, `--rank table` takes the group's rows in the
 order of the ranking table (`tracker/night/ranking.py`) instead of the pass's own rule:
 
@@ -163,7 +163,7 @@ order of the ranking table (`tracker/night/ranking.py`) instead of the pass's ow
   look, and the kind of company that runs the row. A cell seen a handful of times is
   mostly noise, so each borrows from the cell above it with the weight of five trials:
   pass, stage and field; pass and field; the field alone; every field together.
-* **Where it starts.** From what the passes found on the 39 nights before that log began,
+* **Where it starts.** From what the passes found on the 41 nights before that log began,
   counted per cell and shipped with the code (`tracker/seed/search-yield.toml`, which says
   where the counts came from), so it orders rows from its first night. A cell of that
   history weighs at most 25 trials, however many it holds, so the nights since soon
@@ -191,11 +191,14 @@ order of the ranking table (`tracker/night/ranking.py`) instead of the pass's ow
   applied leaves the pass its own order and says so, and a log line in a shape the code
   cannot read is left out of it: the ranking is an experiment on half the rows, never
   worth the night's pass.
-* **How well it orders.** Fitted to the nights up to 12-12 and tried on the 24 passes of
-  12-13 to 12-22, the first half of each pass in this order held 147 of the 189 values
-  found (0.28 a row) where the first half of the order those passes ran in held 60 (0.12
-  a row). It re-orders rows the old rules had chosen, so it says little about rows never
-  tried; that is what the third is for.
+* **How well it orders.** Fitted to the nights up to 12-12 and tried on the 34 passes of
+  12-13 to 12-22, the first half of each pass in this order held 176 of the 224 values
+  found (0.23 a row) where the first half of the order those passes ran in held 72 (0.10
+  a row). Not all of that is choosing better: what a pass's early rows leave of its articles
+  goes to its later ones, and the rows this order puts first had read 4.4 pages each against
+  2.5. Per yuan, which is what the morning report compares the groups on, it found a third to
+  two fifths more when each order stops at half the pass's cost. It re-orders rows the old
+  rules had chosen, so it says little about rows never tried; that is what the third is for.
 
 **`--segment ACTION:KEY=VALUE,...` weighs the order by one of the morning analyst's
 segments** (repeatable, with `--rank table` only): `exclude` leaves out the rows it names
@@ -212,8 +215,8 @@ explains one row's score field by field, with every level each chance borrows fr
 outcome log marks what chose each row (`table`, `unsearched` or `random`), with the values
 the table expected of it, so its forecasts can be checked against what the runs found.
 Each ranked pass also keeps its whole order with its night (`search-ranking.jsonl`, beside
-the outcome log: the first 300 candidates of the last 400 passes, about three months), so
-the ranking can be judged on the rows it passed over as well.
+the outcome log: the first 300 candidates and every pick of the last 400 passes, about three
+months), so the ranking can be judged on the rows it passed over as well.
 
 **The nightly loop ranks group A only.** Group A's passes run with `--rank table` and
 group B's without (`groups.RANKED_GROUPS`, `steps.split`), so group B stays today's order
@@ -640,7 +643,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Round loop and stop reasons | `tracker/ingest/enrich.py` — `run` |
 | Batch budget, one-time sweep | `tracker/ingest/enrich.py` — `run_many`, `sweep_archives`, `ArchiveSweep`, `will_harvest`; `tracker/ingest/discover.py` — `RecentWalkFetcher`, `RememberingFetcher`, `walk_cache`, `WALK_FRESH`, `run` (the walk it keeps) |
 | Ranking a test group's rows | `tracker/night/ranking.py` — `choose`, `score`, `Score` (`empty`, `rank`), `Table` (`record`, `chain`, `chance`), `trials`, `HoldRates`, `load`, `history`, `empty_passes`, `cost_per_row`, `ranked_line`, `show`, `explain`, `PRIOR`, `EXPLORE`, `UNSEARCHED`, `MANY`, `HISTORY_CAP`, `ORDERS`; `tracker/seed/search-yield.toml`; `tracker/cli/enrich.py` — `enrich` (`--rank`, `--segment`, `--group`, `--draw`), `_ranked`; `tracker/night/powers.py` — `segment`, `segment_text`, `parse_segment`, `segment_score`, `segments_for_group_a`; `tracker/overnight.py` — `Night.apply_changes`; `tracker/cli/director.py` — `ranking_cmd`; `tracker/night/groups.py` — `group_of`, `RANKED_GROUPS`; `tracker/night/steps.py` — `split`, `RANKED`, `Step.policy`, `Step.segments`, `commands`, `label`; `tracker/overnight.py` — `Night.fixed_round`; `tracker/night/record.py` — `StepRecord.policy`, `group_report`, `ranked_since` |
-| Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`, `searchable`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `worth_a_pass`, `new_queries`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
+| Row selection order | `tracker/ingest/enrich.py` — `select_projects`, `select_pipeline` (`keep`, `searchable`), `PIPELINE_PHASES`, `PIPELINE_FIELDS`, `pursuable`, `worth_a_pass`, `new_queries`, `t2_gaps`, `DEFAULT_TARGET_FIELDS`; `tracker/attempts.py` — `asked_since`; `tracker/night/groups.py` — `group_of`, `load`, `order`; `tracker/overnight.py` — `enrich_rounds`, `Night.paying`, `Night.reserve`, `Night.run_fixed`, `Night.watch_accuracy`, `Night.checked`; `tracker/night/steps.py` — `split`, `FILL`; `tracker/night/steps.py` — `fixed_round`, `PASS_YIELD`, `FIXED_PASSES`, `commands` (`pipeline`, `enrich`, `rows`); `tracker/night/referee.py` — `review_step`, `SELECTING_PASSES`, `ROWS_STEPS`; `tracker/agent.py` — `_director_note`; `tracker/gaps.py` — `t2_gaps`, `unpublished`, `for_project`, `_NOT_BUILT_PHASES` |
 | Harvesters | `tracker/ingest/enrich.py` — `harvest_queue`, `harvest_retry`, `harvest_archive`, `harvest_search`, `harvest_refresh`, `_derive`; `tracker/ingest/search.py` — `CachedProvider`, `cached` |
 | Ignore-list filtering | `tracker/ingest/enrich.py` — `Round.urls`; `tracker/policy.py` |
 | Reading, and not re-reading | `tracker/ingest/enrich.py` — `run(reread=, focus=)`, `focus_route`, `Round.refused_new`, `_origins`; `tracker/keys.py` — `names_this_row`; `tracker/ingest/crawl.py` — `run(existing_only=, origins=)`, `record_url(origin=)`, `_origin`, `unchanged_reads`, `focus_note`, `extract_one`; `tracker/ingest/vintage.py` — `stands`, `EDITS`; `tracker/ingest/enrich.py` — `names_it`; `tracker/llm.py` — `without_thinking` |

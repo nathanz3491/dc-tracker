@@ -40,11 +40,11 @@ reopens a field rather than being ignored; so does any line written without a da
 
 **And not before a wait that grows with every empty look**, since 2026-12-24
 (:data:`WAIT_DAYS`). A busy campus gets a new article every few nights, so a new
-article alone reopened it every few nights: one was searched thirty times in 47
-nights. Of the 3,448 row passes the night's two search passes made from 11-06 to
-12-22, 1,050 went to campuses whose every open field had already been looked for twice
-and was inside this wait. They found 0.07 values each against 0.21 for the rest, and
-the 178 that only the growing half of the wait holds back found 3 values between them.
+article alone reopened it every few nights: one was searched 64 times in 47 nights and
+gave nothing. Of the 5,431 row passes the night's two search passes made from 11-06 to
+12-22, 1,765 went to campuses whose every open field had already been looked for twice
+and was inside this wait. They found 0.05 values each against 0.15 for the rest, and
+the 382 that only the growing half of the wait holds back found 6 values between them.
 The article that reopened the field had been read, and was silent on it. A field with
 fewer than two looks never waits, so a row still owed one is always asked: the second
 empty look is what settles a field as not stated (`gaps.unpublished`).

@@ -702,8 +702,8 @@ agent session, and the agents could ask for a row's score. It was retired on 202
 What it measured is kept here so nobody builds it again without meeting it.
 
 **It pointed at the right values.** On the 106 verified answers it ranked, it put a wrong
-value above a right one 81% of the time, and its top picks were changed two and a half
-times as often as the ones drawn at random beside them (25.6% against 10.8%).
+value above a right one 81% of the time, and its top picks were changed more than twice
+as often as the ones drawn at random beside them (25.6% against 10.8%).
 
 **What failed was the look it bought.** From 11-12 to 12-22 the step re-read 1,340 values
 for ¥60 (¥47 for the model, the rest for 1,775 searches) and 472 minutes: about ¥1.5, 43

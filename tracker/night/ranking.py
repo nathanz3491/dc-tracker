@@ -22,7 +22,7 @@ even where nobody checked; before any check, every find counts in full. Investme
 not a field a reader acts on (`record.ACT_ON`) and scores nothing: the search agent's
 own investment figures are never set, and they were 0 of 5 right when they were.
 
-**Where it starts.** From what the passes found on the 39 nights before the outcome log
+**Where it starts.** From what the passes found on the 41 nights before the outcome log
 began, counted per cell and shipped with the code (`seed/search-yield.toml`), so it
 orders rows from its first night. A cell of that history counts as at most
 `HISTORY_CAP` trials, and the nights' own outcomes are added to it in full.
@@ -32,24 +32,28 @@ search there is expected to add and keep — divided by what the pass has cost a
 over recent nights (the step record's median), so it reads as values per yuan. Within
 one pass the divisor is the same for every row and changes no order; it makes scores
 comparable across passes. The score is then divided by one plus the row's empty looks in
-a row (`Score.empty`), because the table stops counting at two: a first look filled a
-field 34% of the time and one after five empty ones 2%. A pass takes its rows best
+a row (`Score.empty`), because the table stops counting at two: a campus's first pass
+filled a field 35% of the time and one after five empty ones 1%. A pass takes its rows best
 first, with two shares set aside and spread through the list, so a pass the money cuts
 short still has its part of each:
 
 * **a third for rows no search pass has ever worked on** (`UNSEARCHED`), those lacking
   three or more of the fields a reader acts on first (`MANY`). From 11-06 to 12-22 one
-  campus had thirty passes and 666 that lacked such a field had none. On past nights a
-  first look added 0.9 values to a row lacking three or more, 0.5 to one lacking two and
-  0.4 to one lacking one;
+  campus had 64 passes, which found nothing, and 666 that lacked such a field had none. On
+  past nights a first look added 0.9 values to a row lacking three or more, 0.5 to one
+  lacking two and 0.4 to one lacking one;
 * **a tenth drawn at random from the rest** (`EXPLORE`), seeded by the night and the
   group so a night is reproducible: without them the table would only ever learn about
   the rows it already favours.
 
-**How well it orders.** Fitted to the nights up to 12-12 and tried on the 24 passes of
-12-13 to 12-22, the first half of each pass in this order held 147 of the 189 values
-found, 0.28 a row; the first half of the order those passes ran in held 60, 0.12 a row.
-It re-orders rows the old rule had chosen, so it says little about rows never tried.
+**How well it orders.** Fitted to the nights up to 12-12 and tried on the 34 passes of
+12-13 to 12-22, the first half of each pass in this order held 176 of the 224 values
+found, 0.23 a row; the first half of the order those passes ran in held 72, 0.10 a row.
+Not all of that is choosing better. What a pass's early rows leave of its articles goes to
+its later ones, and the rows this order puts first had read 4.4 pages each against 2.5: per
+yuan it found 1.6 times as much there, and a third to two fifths more when each order stops
+at half the pass's cost. Per yuan is what the morning report compares the groups on. It
+re-orders rows the old rule had chosen, so it says little about rows never tried.
 
 **What it is not.** The survival verdicts are the loop judging itself, so the table only
 orders rows. It never decides what a value is and never promotes a model, a prompt or a
@@ -88,14 +92,14 @@ MANY: Final = 3
 HISTORY: Final = "search-yield.toml"
 #: The most trials one cell of that history counts as, so fresh nights still move it: a
 #: cell seen 25 times since weighs as much as everything before. The order hardly depends
-#: on it: any cap from 5 trials to none put 147 to 150 of the 189 values in the first
+#: on it: any cap from 5 trials to none put 172 to 177 of the 224 values in the first
 #: halves of the passes it was tried on.
 HISTORY_CAP: Final = 25.0
 
 #: The dated orders of the ranked passes, beside the outcome log.
 ORDERS: Final = "search-ranking.jsonl"
-#: Candidates kept of one pass's order, best first, and passes kept in the file: about
-#: three months of nights in under 3 MB.
+#: Candidates kept of one pass's order, best first (its picks from further down too), and
+#: passes kept in the file: about three months of nights in under 3 MB.
 ORDER_KEPT: Final = 300
 ORDERS_KEPT: Final = 400
 
@@ -462,11 +466,13 @@ def ranked_line(
     table: Table,
     cost: float | None,
 ) -> dict[str, Any]:
-    """One pass's whole order as `ORDERS` keeps it: every candidate's id, the values
+    """One pass's order as `ORDERS` keeps it, best first: a candidate's id, the values
     expected of it, its empty looks, and what chose it ("" for a row passed over).
 
     The outcome log says what the rows worked on yielded; this says which rows the table
     put where, so a row it passed over and a later pass filled can be counted against it.
+    The best `ORDER_KEPT` and every pick below them: the random ones are the only fair test
+    of what the table ranks low, and of the 523 candidates on 12-23 one of four was past 300.
     """
     how = {got.project_id: why for got, why in picked}
     scored = sorted((score(table, row, kind, cost) for row in rows), key=lambda s: -s.rank)
@@ -477,7 +483,8 @@ def ranked_line(
         "candidates": len(scored),
         "order": [
             [s.project_id, round(s.expected, 3), s.empty, how.get(s.project_id, "")]
-            for s in scored[:ORDER_KEPT]
+            for place, s in enumerate(scored)
+            if place < ORDER_KEPT or s.project_id in how
         ],
     }
 

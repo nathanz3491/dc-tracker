@@ -1292,7 +1292,7 @@ def worth_a_pass(
     owed none has waited since its last look (`attempts.Attempt.waiting`), so its queries
     have left the week's cache — unless a pass has worked on it in the last few days and
     recorded no look, because the agent's run failed. The next night then paid for the
-    same answers off the disk: 37 row passes from 11-06 to 12-22, which found nothing.
+    same answers off the disk: 153 row passes from 11-06 to 12-22, which found nothing.
     """
     open_ = pursuable(project, max_attempts=max_attempts, fields=fields)
     if not open_ or project is None:

@@ -173,7 +173,7 @@ class Chosen:
     lacks: int = 0
     #: Whether any field of the row was ever looked for in vain, as its notes record it.
     #: Without one the row has almost surely had no search pass: of the 601 rows with none
-    #: that lacked a reader field on 2026-12-23, 42 had been in one since 11-06.
+    #: that lacked a reader field on 2026-12-23, 49 had been in one since 11-06.
     looked: bool = False
 
 

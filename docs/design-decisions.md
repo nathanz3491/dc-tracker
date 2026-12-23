@@ -446,9 +446,9 @@ because the facts missing were ones nobody publishes:
   None reached T2 by this alone — each lacked other facts too — so it changes what
   is asked for, not the count. A `paused` campus is still asked: it may resume.
 * **A field searched twice with nothing published counts as answered**
-  (`gaps.unpublished`, from the `tracker.attempts` ledger). It reopens the moment the
-  row gains a citation published since the last search, so it records the evidence so
-  far rather than granting a permanent pass, and the reported condition
+  (`gaps.unpublished`, from the `tracker.attempts` ledger). It reopens once a wait is over
+  and the row holds a citation published since the last search, so it records the evidence
+  so far rather than granting a permanent pass, and the reported condition
   `fields_published` keeps naming it on every card. With both, 58 rows moved to T2 on
   a copy of production. T2 therefore means *complete as far as anything has been
   published*, and the unknowns are listed rather than hidden.

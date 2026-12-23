@@ -246,7 +246,7 @@ def _picked(rows, limit, table=None) -> list[tuple[int, str]]:
 
 
 def test_a_third_of_the_picks_go_to_rows_never_searched_those_lacking_most_first():
-    """666 campuses had had no search pass in 47 nights while others had had thirty."""
+    """666 campuses had had no search pass in 47 nights while one had had 64."""
     known = _rows(40, good=set(range(1, 41)))
     new = [
         Chosen(100 + i, "announced", "other", ("city",), lacks=lacks)
@@ -282,7 +282,7 @@ def test_a_row_the_outcome_log_saw_worked_on_is_not_a_row_never_searched():
 
 
 def test_every_empty_look_in_a_row_divides_a_rows_score():
-    """The table stops counting at two looks: one campus had been searched thirty times."""
+    """The table stops counting at two looks: one campus had been searched 64 times."""
     table = _table()
 
     def row(looks: int, pid: int = 1) -> Chosen:
@@ -394,11 +394,33 @@ def test_the_kept_orders_are_bounded(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == [ranking.ORDERS], "nothing left beside it"
 
     monkeypatch.setattr(ranking, "ORDER_KEPT", 2)
-    rows = _rows(5, good=set())
+    rows, table = _rows(5, good=set()), ranking.Table()
+    drawn = [(ranking.score(table, rows[4], "enrich", None), "random")]
     line = ranking.ranked_line(
-        rows, [], night="20261224", kind="enrich", group="A", table=ranking.Table(), cost=None
+        rows, drawn, night="20261224", kind="enrich", group="A", table=table, cost=None
     )
-    assert (line["candidates"], len(line["order"])) == (5, 2)
+    assert line["candidates"] == 5
+    assert [(entry[0], entry[3]) for entry in line["order"]] == [(1, ""), (2, ""), (5, "random")], (
+        "a pick from below the kept part is kept too: it is what tests the low ranks"
+    )
+
+
+def test_a_ranked_pass_keeps_the_file_of_orders_bounded(db, monkeypatch):
+    from tracker.ingest import enrich as enrich_mod
+
+    _group_a(db, 24)
+    runs = db.parent / "runs"
+    outcomes.append(runs, ranking.ORDERS, [{"night": "20261222"}, {"night": "20261223"}])
+    monkeypatch.setattr(enrich_mod, "run_many", lambda *a, **k: enrich_mod.BatchReport())
+    monkeypatch.setattr(outcomes, "night_of", lambda ledger: "20261224")
+    monkeypatch.setattr(ranking, "ORDERS_KEPT", 2)
+    result = invoke(
+        db, "enrich", "--select", "4", "--pipeline", "--group", "A", "--draw", "s",
+        "--no-agent", "--rank", "table",
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    kept = [line["night"] for line in outcomes.read(runs, ranking.ORDERS)]
+    assert kept == ["20261223", "20261224"]
 
 
 def test_the_analysts_segment_leaves_out_the_rows_it_names(db, monkeypatch):

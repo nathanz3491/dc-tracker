@@ -259,12 +259,13 @@ to a pass can run on group A while group B keeps today's rule; the morning repor
 "the test groups" section compares the two on values found per yuan, night by night.
 Each pass records which rows its finds came from (`fill-outcomes.jsonl`); the next
 night a random sample of those finds is re-read to see which held (`survival.jsonl`);
-and from a week after the groups were drawn, group A's passes take their rows in the
-order of what rows like them have yielded per yuan, while group B's keep their own
-(`tracker director ranking` shows the table). A pass is held below the night's money
-ceiling by what the re-read after it needs, and a pass whose reading made a verified
-answer wrong stops for the rest of the night. See [enrich](docs/workflows/enrich.md)
-and the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
+and group A's passes take their rows in the order of what rows like them have yielded per
+yuan, a third of them kept for campuses no pass has ever worked on, while group B's keep
+their own (`tracker director ranking` shows the table). A pass is held below the night's
+money ceiling by what the re-read after it needs, is not run once the night's searches or
+the search credit are gone, and stops for the rest of the night when its reading made a
+verified answer wrong. See [enrich](docs/workflows/enrich.md) and the `TEST GROUPS`,
+`MONEY KEPT FOR UPKEEP`, `NO SEARCHES, NO SEARCH PASS` and `THE PAUSE` sections of
 `tracker/overnight.py`'s docstring.
 
 **A model reviews each night after it ends.** After the morning report it reads what

@@ -21,10 +21,10 @@ and a new draw starts that count again.
 order of the ranking table (`enrich --rank table`, `tracker.night.ranking`); group B's
 keep today's order. Both groups were to run today's rule for a week after a draw first,
 to measure how far two groups drift apart by chance. That wait was for a table that
-started empty. Since 2026-12-24 it starts from 39 nights of history, on which its order
-found two and a half times as much in the first half of a pass, and an effect that size
-shows within a week or two without the yardstick; the nights before it count as one
-(`record.group_report` gives the difference before and since).
+started empty. Since 2026-12-24 it starts from 41 nights of history, on which its order
+found a third to two fifths more for the same money: two or three weeks to show, where 25%
+takes four. The nights before it are the yardstick (`record.group_report` gives the
+difference before and since).
 """
 
 from __future__ import annotations
