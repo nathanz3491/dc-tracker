@@ -29,6 +29,9 @@ Google's other pages do (`discover.unreadable_test`), so it is set aside at no c
 **One link of a headline is enough, until its page is lost.** The same story is found again
 under a new link every night it is news, so the others stand behind the first as copies of
 its page. If that page cannot be read, the next of them has its turn (:func:`waiting`).
+
+The headline search for the trade papers closed to us (`discover.search_news`) is the other
+user of the :class:`Resolver`: it keeps a result by its publisher, which a link hides.
 """
 
 from __future__ import annotations

@@ -3320,7 +3320,9 @@ def news_headlines(
     outlet suffix (" - DCD", " | Data Center Frontier") is removed, surveys and
     polls are dropped, and a stated capacity stands in for the topic word. The link
     is the publisher's own page, which we cannot read; it is kept so the headline
-    is recognised tomorrow, and is never handed to the crawl.
+    is recognised tomorrow, and is never handed to the crawl. One that is still
+    Google's redirect names no publisher, so it is dropped with everybody else's
+    (:func:`search_news` turns them first).
     """
     from tracker.confidence import registrable_domain
 
@@ -3350,14 +3352,22 @@ def news_headlines(
     return out[:MAX_PER_FEED]
 
 
-def search_news(feed: FeedSpec, provider: Any) -> list[Candidate]:
+def search_news(
+    feed: FeedSpec, provider: Any, resolver: links.Resolver | None = None
+) -> list[Candidate]:
     """Every page of every query of one searched feed, as headlines, each once.
 
     News queries go to the news endpoint, web queries to the web endpoint limited to
     the last week. A page with nothing on it ends that query. Raises `SearchError`.
+
+    **Google's redirect links among the results are turned into their pages first**
+    (`links.Resolver`), once every query has been asked, so that the first links have had
+    longest to become ready. A result is a headline only when its address is the
+    publisher's own, and since 2026-11-18 most of what the news endpoint returns is a link
+    that names nobody. One that cannot be turned is dropped tonight and found again
+    tomorrow, as each search reaches back a week.
     """
-    seen: set[str] = set()
-    out: list[Candidate] = []
+    results: list[list[Any]] = []
     plan = [(provider.news, q, feed.news_pages) for q in feed.news_search] + [
         (provider.recent, q, feed.web_pages) for q in feed.web_search
     ]
@@ -3366,10 +3376,18 @@ def search_news(feed: FeedSpec, provider: Any) -> list[Candidate]:
             hits = ask(query, page=page)
             if not hits:
                 break
-            for candidate in news_headlines(hits, feed):
-                if url_identity(candidate.url) not in seen:
-                    seen.add(url_identity(candidate.url))
-                    out.append(candidate)
+            results.append(hits)
+    turned = (resolver or links.Resolver()).pages(
+        hit.url for hits in results for hit in hits if links.is_redirect(hit.url)
+    )
+    seen: set[str] = set()
+    out: list[Candidate] = []
+    for hits in results:
+        hits = [replace(hit, url=turned[hit.url]) if hit.url in turned else hit for hit in hits]
+        for candidate in news_headlines(hits, feed):
+            if url_identity(candidate.url) not in seen:
+                seen.add(url_identity(candidate.url))
+                out.append(candidate)
     return out
 
 
@@ -3643,10 +3661,11 @@ def _poll_news(
                 report.failures.append((feed.name, f"news search needs a Serper key: {exc}"))
             return []
     kept: list[Candidate] = []
+    resolver = links.Resolver()  # one for every feed, which share its waiting and its limits
     for feed in feeds:
         report.feeds_polled += 1
         try:
-            entries = search_news(feed, provider)
+            entries = search_news(feed, provider, resolver)
         except SearchError as exc:
             report.feeds_failed += 1
             report.failures.append((feed.name, f"news search failed: {exc}"))
@@ -3654,6 +3673,14 @@ def _poll_news(
         if not entries:
             report.failures.append((feed.name, "news search returned none of its headlines"))
         kept.extend(select_candidates(entries, spec, since=since, report=report))
+    if resolver.unturned:
+        report.failures.append(
+            (
+                "headline search",
+                f"{resolver.unturned} result(s) passed over: Google redirect links that were not "
+                f"turned into pages{f' ({resolver.stopped})' if resolver.stopped else ''}",
+            )
+        )
     return kept
 
 

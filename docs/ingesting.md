@@ -699,7 +699,10 @@ DCD and DCF article with its outlet and publish date. Those two feeds are
 headlines-only: each new headline is searched for once, the closed publishers
 excluded, and the operator's release or another outlet's own report of the same
 story is queued instead. The DCD and DCF article text is still not read — a result
-that copies their headline word for word is a repost of it and is skipped.
+that copies their headline word for word is a repost of it and is skipped. A headline
+that comes back as Google's redirect link is
+[turned into its address first](#when-a-search-result-is-googles-link-and-not-the-page),
+because the address is what says it is theirs.
 
 Every blocked URL stays visible rather than disappearing:
 
