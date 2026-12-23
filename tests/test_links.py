@@ -7,9 +7,12 @@ these hold:
 * Serper's resolver is asked 25 links at a time, waited for within a limit, and never
   raises: a dead endpoint, a refusal or a missing key leaves the links as they were.
 * A link becomes the page it leads to, once, and the page passes what a fresh find passes.
+* One link of a headline is enough while its page was read or still can be. When that page
+  is lost, the next has its turn: the same night, or the night after the read found out.
 * A link that could not be turned into its page takes no reading place, whatever other
   google.com pages do, and is asked about again while it is recent.
-* The queue command and the morning report say how many there were and what came of them.
+* The queue command and the morning report say how many there were and what came of them,
+  and the report does so for a kind of link nothing here knows.
 
 Offline: a fake stands in for the resolver, answering the way it was seen to on 2026-12-23.
 """
@@ -32,7 +35,8 @@ from sqlalchemy import select
 
 from tracker.config import Settings
 from tracker.db import session_scope
-from tracker.ingest import desk, discover, links, screen
+from tracker.ingest import desk, discover, headlines, links, screen
+from tracker.ingest.fetch import cache_path
 from tracker.models import IngestUrl, utcnow
 from tracker.vocab import PENDING_URL_STATUS
 
@@ -59,6 +63,11 @@ class Serper:
         #: link -> how many more times it is "not ready".
         self.not_ready: dict[str, int] = {}
         self.retry_after = 12
+        #: Whether a reply leaves out a link that is not ready, rather than send it back.
+        self.hides_unready = False
+        #: Links every reply leaves out. Serper was never seen to; its answers are told
+        #: apart by their place alone, so one missing must not be guessed around.
+        self.left_out: set[str] = set()
         #: Replies given before any of the above, in order.
         self.first: list[httpx.Response | Exception] = []
         #: Something to do while a call is waited for.
@@ -79,12 +88,13 @@ class Serper:
             return answer
         reply: dict = {"organic": []}
         for link in self.calls[-1][: self.cap]:
+            answer = self.pages.get(link, link)
             if self.not_ready.get(link, 0) > 0:
                 self.not_ready[link] -= 1
                 reply["retryAfter"] = self.retry_after
-                reply["organic"].append({"title": "", "link": link})
-            else:
-                reply["organic"].append({"title": "", "link": self.pages.get(link, link)})
+                answer = None if self.hides_unready else link
+            if answer is not None and link not in self.left_out:
+                reply["organic"].append({"title": "", "link": answer})
         return httpx.Response(200, json=reply)
 
 
@@ -158,10 +168,25 @@ def turn(engine, **kwargs) -> links.QueueLinks:
     return links.resolve_queue(engine, **kwargs)
 
 
-def to_read(engine, limit: int | None = None) -> list[str]:
+def refusing(engine, host: str) -> None:
+    """Teach the queue that `host` refuses every read: four pages refused, on two days."""
+    for n, day in enumerate((9, 9, 8, 8)):
+        add(
+            engine,
+            f"https://{host}/{n}",
+            f"Refused {n}",
+            status="fetch_error",
+            http_status=403,
+            via="httpx",
+            error="HTTP 403",
+            seen=NOW - dt.timedelta(days=day),
+        )
+
+
+def to_read(engine, limit: int | None = None, *, probe: bool = True) -> list[str]:
     """What the crawl is handed after the queue's preparation, as `ingest queue` does it."""
     with session_scope(engine) as session:
-        prep = discover.prepare_queue(session, None, probe=True, limit=limit)
+        prep = discover.prepare_queue(session, None, probe=probe, limit=limit)
     with session_scope(engine, commit=False) as session:
         queued = discover.pending(
             session, limit, new_first=True, unreadable=prep.unreadable, probes=prep.probes
@@ -248,6 +273,7 @@ def test_a_link_the_resolver_cannot_turn_is_asked_about_once(serper, clock):
     [
         "https://www.google.com/sorry/index?continue=x",
         "https://www.google.com/search?q=x",
+        "https://news.google.com/rss/articles/CBMi0?oc=5",
         goto(2),
         "",
         "not an address",
@@ -270,6 +296,8 @@ def test_an_answer_that_is_no_page_is_not_taken_for_one(serper, answer):
         httpx.Response(200, text="<html>maintenance</html>"),
         httpx.Response(200, json=["not", "an", "object"]),
         httpx.Response(200, json={"organic": "none"}),
+        httpx.Response(200, json={"organic": []}),
+        httpx.Response(200, json={"organic": [{"link": "https://news.test/1"}] * 26}),
     ],
 )
 def test_a_dead_endpoint_costs_three_calls_and_raises_nothing(serper, clock, caplog, failure):
@@ -309,13 +337,96 @@ def test_a_refusal_ends_the_asking_and_the_key_is_not_logged(serper, caplog, sta
     assert KEY not in caplog.text and KEY not in resolver.stopped
 
 
-def test_a_reply_with_answers_missing_never_files_a_story_under_anothers_headline(serper):
-    """An answer is told from the others by its place alone. With a lower cap, or a link
-    left out of the reply, the same links are asked again in calls it answers whole."""
-    pages = {goto(n): f"https://news.test/{n}" for n in range(40)}
-    fake = serper(pages, cap=10)
+@pytest.mark.parametrize("place", [0, 3, 24, 500, 966])
+def test_one_link_left_out_of_a_reply_costs_ten_calls_and_not_the_night(serper, place):
+    """An answer is told from the others by its place alone, so a reply with one missing is
+    never matched up: a story would be filed under another's headline. Its links are asked
+    about again in smaller calls, and only its links. When every later call kept the smaller
+    size, one link left out made 667 calls of the 39 that the 967 headlines of 2026-12-22
+    need, and 303 headlines were not asked about."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(967)}
+    fake = serper(pages)
+    fake.left_out = {goto(place)}
+    resolver = links.Resolver(with_key())
+    found = resolver.pages(pages)
+
+    assert found == {link: page for link, page in pages.items() if link != goto(place)}
+    assert (resolver.unturned, resolver.stopped) == (1, None)
+    assert len(fake.calls) <= 39 + 10
+    assert [len(call) for call in fake.calls].count(links.PER_CALL) == 38, "whole calls again"
+
+
+@pytest.mark.parametrize(
+    "places",
+    [
+        (3, 4),
+        (1, 2, 3),
+        (400, 401, 402, 403),
+        tuple(range(50, 75)),
+        (3, 4, 30, 400, 401, 402, 900),
+        tuple(range(7, 967, 61)),
+    ],
+)
+def test_links_left_out_side_by_side_do_not_pass_for_a_limit(serper, places):
+    """Ten calls each at most, wherever they stand: a run of them can make a smaller call
+    stop at the very number the larger one did, and that must not set the size of the rest."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(967)}
+    fake = serper(pages)
+    fake.left_out = {goto(n) for n in places}
+    found = links.Resolver(with_key()).pages(pages)
+    assert found == {link: page for link, page in pages.items() if link not in fake.left_out}
+    assert len(fake.calls) <= 39 + 10 * len(places)
+
+
+@pytest.mark.parametrize("cap", [24, 13, 12, 10, 1])
+def test_a_lower_limit_is_learned_from_the_first_call_it_cuts_short(serper, cap):
+    """The resolver answered 25 on 2026-12-23, and the script before it believed 40. Once a
+    call is split, a limit shows: what fits under it is answered whole and what does not
+    stops at it. From there on that many are sent, and nothing is split again."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(200)}
+    fake = serper(pages, cap=cap)
     assert links.Resolver(with_key()).pages(pages) == pages
-    assert [len(call) for call in fake.calls[:4]] == [25, 12, 6, 6]
+    split = [len(call) > cap for call in fake.calls]
+    first_whole = len(split) - split[::-1].index(True)
+    assert first_whole <= 2 * links.PER_CALL, "all of the splitting is of the first call"
+    assert {len(call) for call in fake.calls[first_whole + 2 : -1]} <= {cap}
+
+
+def test_a_short_reply_is_asked_again_after_the_wait_it_names(serper, clock):
+    """What it left out may only be what was not ready. The same links at once, in smaller
+    calls, would ask five times over about one that will be ready in twelve seconds."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(60)}
+    fake = serper(pages)
+    fake.hides_unready = True
+    fake.not_ready = {goto(4): 1}
+    assert links.Resolver(with_key()).pages(pages) == pages
+    assert clock.waits == [12]
+    assert [len(call) for call in fake.calls] == [25, 25, 10, 25], "once the others are done"
+    assert fake.calls[3] == fake.calls[0]
+
+
+def test_a_reply_with_nothing_ready_in_it_is_waited_for_too(serper, clock):
+    """Empty, and naming a wait: not the empty answer of an endpoint that is broken."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(5)}
+    fake = serper(pages)
+    fake.hides_unready = True
+    fake.not_ready = dict.fromkeys(pages, 1)
+    resolver = links.Resolver(with_key())
+    assert resolver.pages(pages) == pages and resolver.stopped is None
+    assert (len(fake.calls), clock.waits) == (2, [12])
+
+
+def test_a_link_never_ready_does_not_keep_back_the_others_of_its_call(serper, clock):
+    """The waiting runs out, and then the call is split like any other short one: 24 pages
+    are not left for another night because of the 25th."""
+    pages = {goto(n): f"https://news.test/{n}" for n in range(60)}
+    fake = serper(pages)
+    fake.hides_unready = True
+    fake.not_ready = {goto(4): 10_000}
+    found = links.Resolver(with_key()).pages(pages)
+    assert found == {link: page for link, page in pages.items() if link != goto(4)}
+    assert sum(clock.waits) <= links.WAIT_S
+    assert len(fake.calls) <= 3 + len(clock.waits) + 10
 
 
 def test_a_slow_resolver_does_not_cost_the_night_an_hour(serper, clock):
@@ -404,29 +515,149 @@ def test_one_link_of_a_headline_is_asked_about_and_the_others_follow(engine, ser
     assert to_read(engine) == ["https://news.test/1"]
 
 
-def test_links_to_a_page_already_held_are_all_retired(engine, serper):
-    add(engine, "https://news.test/1", "A page read last week", status="ok")
-    both = [add(engine, goto(n), STORY, minutes=n) for n in (1, 2)]
-    serper({goto(1): "https://news.test/1"})
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"status": "ok"},
+        {"status": "no_project"},
+        {"status": PENDING_URL_STATUS},
+        {"status": "skipped", "error": f"{discover.SAME_STORY}https://read.test/a"},
+        {"status": "skipped", "error": f"{headlines.ASIDE}abroad"},
+    ],
+    ids=["read", "read, no campus", "queued", "a copy itself", "not wanted by its headline"],
+)
+def test_a_held_page_that_was_read_or_still_can_be_is_enough_for_its_headline(engine, serper, held):
+    """Only the link asked about is known to lead there, and is retired. The others stand
+    behind the page as copies of it, so that one still queued can give them their turn."""
+    add(engine, "http://www.news.test/1/", "The same story", feed="lead", **held)
+    first, second = (add(engine, goto(n), minutes=n) for n in (1, 2))
+    fake = serper({goto(1): "https://news.test/1", goto(2): "https://other.test/1"})
     found = turn(engine)
-    assert (found.met, found.known) == (2, 2)
+
+    assert (found.met, found.known, found.copies, found.left) == (2, 1, 1, 0)
     after = rows(engine)
-    assert {after[link].error for link in both} == {f"{links.RETIRED}https://news.test/1"}
+    assert after[first].error == f"{links.RETIRED}http://www.news.test/1/"
+    assert after[second].error == f"{discover.SAME_STORY}http://www.news.test/1/"
+    assert turn(engine).met == 0 and fake.calls == [[goto(1)]]
 
 
-def test_a_copy_gets_its_turn_when_the_page_that_came_first_cannot_be_read(engine, serper):
-    """A paywall on the first site is not a reason to lose the story, and the second link
-    may lead to another: it waits for its page, and never goes back in the queue as a link."""
-    first, second = add(engine, goto(1)), add(engine, goto(2), minutes=1)
-    serper({goto(1): "https://paywall.test/a", goto(2): "https://free.test/a"})
+@pytest.mark.parametrize(
+    "lost",
+    [
+        {"status": "fetch_error", "error": "HTTP 403", "http_status": 403, "via": "httpx"},
+        {"status": "thin_content"},
+        {"status": "parse_error"},
+        {"status": "llm_error"},
+        {"status": "skipped", "error": discover.DISCARDED_REFUSING},
+        {"status": "skipped", "error": discover.DISCARDED_UNREADABLE},
+        {"status": "skipped", "error": f"{screen.SET_ASIDE}a PDF"},
+        {"status": "skipped", "error": "headline only: 0 readable cop(y/ies) queued"},
+    ],
+    ids=lambda lost: (lost.get("error") or lost["status"])[:40],
+)
+def test_a_held_page_nobody_could_read_retires_only_the_link_that_led_to_it(engine, serper, lost):
+    """With the first link to a page the queue had failed to open, the second was retired
+    unasked, though it led to a site that can be read. While links were real, 49 headlines in
+    17 nights were read only because of a later copy like it."""
+    add(engine, "https://paywall.test/nebius", feed="lead", **lost)
+    first, second = (add(engine, goto(n), minutes=n) for n in (1, 2))
+    fake = serper(
+        {goto(1): "https://paywall.test/nebius", goto(2): "https://free.test/nebius"},
+    )
+    found = turn(engine)
+
+    assert fake.calls == [[goto(1)], [goto(2)]]
+    assert (found.known, found.became, found.copies, found.left) == (1, 1, 0, 0)
+    after = rows(engine)
+    assert after[first].error == f"{links.RETIRED}https://paywall.test/nebius"
+    assert (after[second].url, after[second].status) == ("https://free.test/nebius", "discovered")
+
+
+def test_a_page_held_twice_was_read_if_either_spelling_was(engine, serper):
+    """69 queued pages on production had a second row under another spelling."""
+    add(engine, "http://news.test/1", feed="lead", status="fetch_error", error="HTTP 403")
+    add(engine, "https://www.news.test/1/", feed="lead", status="ok")
+    add(engine, "https://news.test/1/", feed="lead", status="thin_content")
+    for n in (1, 2):
+        add(engine, goto(n), minutes=n)
+    fake = serper({goto(1): "https://news.test/1", goto(2): "https://other.test/1"})
+    found = turn(engine)
+    assert fake.calls == [[goto(1)]] and (found.known, found.copies) == (1, 1)
+
+
+def test_a_headline_is_asked_about_until_a_link_leads_to_a_page_that_can_be_read(engine, serper):
+    """Links one, two and four lead to the paywall, three nowhere yet, five to the story; the
+    sixth, not asked about, stands behind that page and not behind the paywall."""
+    add(engine, "https://paywall.test/nebius", status="fetch_error", error="HTTP 403")
+    ids = [add(engine, goto(n), minutes=n) for n in range(1, 7)]
+    pages = {goto(n): "https://paywall.test/nebius" for n in (1, 2, 4)}
+    fake = serper(pages | {goto(5): "https://free.test/a", goto(6): "https://third.test/a"})
+    found = turn(engine)
+    assert fake.calls == [[goto(n)] for n in range(1, 6)]
+    assert (found.met, found.known, found.became, found.copies, found.left) == (6, 3, 1, 2, 0)
+    errors = [rows(engine)[link].error for link in ids]
+    behind = f"{discover.SAME_STORY}https://free.test/a"
+    retired = f"{links.RETIRED}https://paywall.test/nebius"
+    assert errors == [retired, retired, behind, retired, None, behind]
+
+
+def test_a_headline_none_of_whose_links_lead_elsewhere_is_done_with(engine, serper):
+    """Each retired by its own answer; one that had none is asked about the next night."""
+    add(engine, "https://paywall.test/nebius", status="fetch_error", error="HTTP 403")
+    three = [add(engine, goto(n), minutes=n) for n in (1, 2, 3)]
+    fake = serper({goto(n): "https://paywall.test/nebius" for n in (1, 3)})
+    found = turn(engine)
+    assert (found.known, found.left) == (2, 1)
+    retired = f"{links.RETIRED}https://paywall.test/nebius"
+    assert [rows(engine)[link].error for link in three] == [retired, None, retired]
+
+    fake.pages[goto(2)] = "https://paywall.test/nebius"
+    assert turn(engine, now=NOW + dt.timedelta(days=1)).known == 1
+    assert turn(engine, now=NOW + dt.timedelta(days=2)).met == 0
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["new", "queued"])
+@pytest.mark.parametrize(
+    "page",
+    ["https://refuses.test/nebius", "https://www.datacenterdynamics.com/en/news/nebius/"],
+    ids=["refusing", "closed"],
+)
+def test_a_page_tonights_read_cannot_have_does_not_settle_its_headline(engine, serper, page, held):
+    """As two real links are both queued, and the one on a publisher that refuses every read
+    is set aside: asked about a night later, the copy that can be read would be read a night
+    later. The page waits for the day its publisher relents."""
+    refusing(engine, "refuses.test")
+    if held:
+        add(engine, page, "The same story", feed="lead")
+    add(engine, goto(1))
+    add(engine, goto(2), minutes=1)
+    serper({goto(1): page, goto(2): "https://free.test/nebius"})
     turn(engine)
-    with session_scope(engine) as session:
-        session.get(IngestUrl, first).status = "thin_content"
-    assert to_read(engine) == []
-    assert rows(engine)[second].error == links.UNRESOLVED
+    assert to_read(engine, probe=False) == ["https://free.test/nebius"]
+    kept = {row.url: row.error for row in rows(engine).values()}
+    assert kept[page] in (discover.DISCARDED_REFUSING, discover.DISCARDED_UNREADABLE)
 
+
+def test_a_page_with_its_body_cached_can_be_read_whoever_published_it(engine, serper, tmp_path):
+    """The test is the one the crawl's own choice goes by (`discover.unreadable_test`)."""
+    refusing(engine, "refuses.test")
+    for n in (1, 2):
+        add(engine, goto(n), minutes=n)
+    page = "https://refuses.test/nebius"
+    cache_path(page, tmp_path).write_text("the article", encoding="utf-8")
+    fake = serper({goto(1): page, goto(2): "https://free.test/nebius"})
+    assert turn(engine, cache_dir=tmp_path).copies == 1
+    assert fake.calls == [[goto(1)]]
+
+
+def test_a_pdf_does_not_settle_its_headline(engine, serper):
+    """No campus story can be in one, so it is set aside before the read; the article about
+    it is what the headline's next link may lead to."""
+    for n in (1, 2):
+        add(engine, goto(n), minutes=n)
+    serper({goto(1): "https://county.test/findings.pdf", goto(2): "https://news.test/nebius"})
     turn(engine)
-    assert to_read(engine) == ["https://free.test/a"]
+    assert to_read(engine) == ["https://news.test/nebius"]
 
 
 def test_a_short_headline_is_no_evidence_that_two_links_are_one_story(engine, serper):
@@ -678,7 +909,8 @@ def test_a_refused_link_is_not_retried(engine):
 
 def test_a_page_set_aside_behind_a_link_comes_back(engine):
     """59 of the 264 real pages found on 12-22 were set aside as another copy of a link
-    nobody could read. A copy that is itself a link does not come back as one."""
+    nobody could read. A copy that is itself a link does not come back as one: it is
+    asked about (:func:`links.waiting`)."""
     link = add(engine, goto(1), status="skipped", error=discover.DISCARDED_REFUSING)
     page = add(
         engine,
@@ -691,7 +923,8 @@ def test_a_page_set_aside_behind_a_link_comes_back(engine):
     after = rows(engine)
     assert after[page].status == PENDING_URL_STATUS
     assert after[link].status == after[other].status == "skipped"
-    assert after[other].error == links.UNRESOLVED
+    with session_scope(engine, commit=False) as session:
+        assert set(session.scalars(select(IngestUrl.id).where(links.waiting()))) == {link, other}
 
 
 def test_without_a_key_nothing_is_asked_and_nothing_changes(engine):
@@ -818,9 +1051,9 @@ def test_the_queue_read_turns_the_links_first_and_reads_the_pages(night, serper)
     )
     said = night.read("--new-first", "--limit", "10")
     assert night.asked == [["https://news.test/nebius"]]
-    assert "4 Google redirect link(s) among the finds of the last 3 days, 3 headline(s)" in said
-    assert "2 became the page itself, 1 led to a page the queue already holds" in said
-    assert "1 carry the headline of one that became its page" in said
+    assert "4 Google redirect link(s) found, or due another turn, in the last 3 days" in said
+    assert "3 headline(s): 2 became the page itself, 1 led to a page the queue already" in said
+    assert "1 carry the headline of one of those" in said
     assert "1 PDFs" in said
     assert "could not be turned" not in said and KEY not in said
 
@@ -850,6 +1083,189 @@ def test_a_dry_run_of_the_queue_read_reports_and_keeps_the_links(night, serper):
     assert rows(night.engine)[link].url == goto(1)
 
 
+def test_the_queue_read_counts_a_page_it_has_cached_as_one_it_can_read(night, serper):
+    """The command hands the resolver step the cache its own read will serve from."""
+    from tracker.config import cache_dir
+
+    refusing(night.engine, "refuses.test")
+    seen = utcnow() - dt.timedelta(minutes=20)
+    for n in (1, 2):
+        add(night.engine, goto(n), seen=seen + dt.timedelta(minutes=n))
+    page = "https://refuses.test/nebius"
+    cached = cache_path(page, cache_dir("articles"))
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_text("the article", encoding="utf-8")
+    fake = serper({goto(1): page, goto(2): "https://free.test/nebius"})
+    night.read("--limit", "10")
+    assert fake.calls == [[goto(1)]] and night.asked[-1] == [page]
+
+
+# --- a story's second link, night by night --------------------------------------------------
+
+PAYWALL, FREE = "https://paywall.test/nebius", "https://free.test/nebius"
+
+
+@pytest.fixture
+def nights(night, serper, monkeypatch):
+    """The command itself, run night after night: every clock it reads a day on each time,
+    and a reader that is refused at paywall.test and reads everything else."""
+    from tracker.ingest import crawl
+    from tracker.ingest.records import IngestReport
+
+    clock = SimpleNamespace(now=NOW)
+    for module in (links, discover):
+        monkeypatch.setattr(module, "utcnow", lambda: clock.now)
+    fake = serper({goto(1): PAYWALL, goto(2): FREE})
+
+    def reader(session, urls, **_kw):
+        night.asked.append(list(urls))
+        for row in session.scalars(select(IngestUrl).where(IngestUrl.url.in_(urls))):
+            row.last_tried_at = clock.now + dt.timedelta(hours=1)
+            row.attempts, row.via, row.status = row.attempts + 1, "httpx", "ok"
+            if "paywall" in row.url:
+                row.status, row.http_status, row.error = "fetch_error", 403, "HTTP 403"
+        return IngestReport()
+
+    monkeypatch.setattr(crawl, "run", reader)
+
+    def run(number: int, *, limit: int = 10) -> tuple[list[str], list[str]]:
+        """(the links asked about, the pages read) on night `number`, the first being 1."""
+        clock.now = NOW + dt.timedelta(days=number - 1)
+        fake.calls.clear()
+        night.asked.clear()
+        night.read("--new-first", "--limit", str(limit))
+        asked = [link for call in fake.calls for link in call]
+        return asked, [url for urls in night.asked for url in urls]
+
+    return SimpleNamespace(engine=night.engine, run=run, serper=fake, clock=clock)
+
+
+def both_found(nights) -> list[int]:
+    """The story's two links, found on the first night by the news watch."""
+    seen = NOW - dt.timedelta(minutes=30)
+    return [add(nights.engine, goto(n), seen=seen + dt.timedelta(minutes=n)) for n in (1, 2)]
+
+
+def test_the_second_link_has_its_turn_the_night_after_its_page_is_lost(nights):
+    """Released only once the asking was over, it was asked about a night late."""
+    both_found(nights)
+    assert nights.run(1) == ([goto(1)], [PAYWALL])
+    assert nights.run(2) == ([goto(2)], [FREE])
+    assert nights.run(3) == ([], [])
+
+
+def test_the_second_link_has_its_turn_when_the_page_waited_a_night_to_be_read(nights):
+    """Released on the third night and over three days old on the fourth, it was never asked
+    about at all."""
+    both_found(nights)
+    urgent = "https://feed.test/ohio"
+    add(nights.engine, urgent, "Ohio county approves a data center", feed="lead", published_at=NOW)
+    assert nights.run(1, limit=1) == ([goto(1)], [urgent]), "the limit is reached before it"
+    assert nights.run(2) == ([], [PAYWALL])
+    assert nights.run(3) == ([goto(2)], [FREE])
+    assert nights.run(4) == ([], [])
+
+
+def test_the_second_link_has_its_turn_when_the_resolver_was_down_on_the_first_night(nights):
+    both_found(nights)
+    nights.serper.first = [httpx.ConnectError("gone")] * links.GIVE_UP_AFTER
+    assert nights.run(1) == ([goto(1)] * links.GIVE_UP_AFTER, [])
+    assert nights.run(2) == ([goto(1)], [PAYWALL])
+    assert nights.run(3) == ([goto(2)], [FREE])
+    assert nights.run(4) == ([], [])
+
+
+def test_a_link_is_due_the_night_its_page_is_lost_whatever_its_own_age(nights):
+    """Four nights in the queue before the page has its place, behind each day's news: by
+    then the second link is older than any find, and it is the first night it is of use."""
+    both_found(nights)
+    for n in range(1, 5):
+        published = NOW + dt.timedelta(days=n - 1)
+        url = f"https://feed.test/{n}"
+        add(nights.engine, url, f"County {n} approves", feed="lead", published_at=published)
+    asked = [nights.run(n, limit=1)[0] for n in range(1, 5)]
+    assert asked == [[goto(1)], [], [], []]
+    assert nights.run(5) == ([], [PAYWALL])
+    assert nights.run(6) == ([goto(2)], [FREE])
+
+
+def test_a_link_that_cannot_be_turned_is_not_asked_about_for_ever(nights):
+    """Three nights from the read that lost its page, as from the night a find comes in.
+    After that it is backlog, which the script takes when it is told to."""
+    both_found(nights)
+    nights.serper.pages = {goto(1): PAYWALL}
+    asked = [nights.run(n)[0] for n in range(1, 8)]
+    assert asked == [[goto(1)], [goto(2)], [goto(2)], [goto(2)], [], [], []]
+    assert turn(nights.engine, now=nights.clock.now, within=None).met == 1
+
+
+def test_a_page_read_on_a_second_try_keeps_the_storys_other_link_aside(nights):
+    """A research pass opened it before the next queue read, so nothing is missing."""
+    _, second = both_found(nights)
+    assert nights.run(1) == ([goto(1)], [PAYWALL])
+    with session_scope(nights.engine) as session:
+        session.scalar(select(IngestUrl).where(IngestUrl.url == PAYWALL)).status = "ok"
+    assert nights.run(2) == ([], [])
+    assert rows(nights.engine)[second].error == f"{discover.SAME_STORY}{PAYWALL}"
+
+
+def test_a_story_read_elsewhere_is_not_asked_about_again(nights):
+    """The page the first link led to is set aside as a copy of one read last week. That
+    still is the story, so the second link stays behind it."""
+    add(nights.engine, "https://read.test/a", status="ok", seen=NOW - dt.timedelta(days=7))
+    both_found(nights)
+    assert nights.run(1) == ([goto(1)], [])
+    assert nights.run(2) == ([], [])
+
+
+# --- copies of another link, from before links were turned into pages ---------------------
+
+
+@pytest.mark.parametrize(
+    "older",
+    [
+        {"status": "fetch_error", "error": "robots.txt does not permit"},
+        {"status": PENDING_URL_STATUS},
+        {"status": "skipped", "error": f"{discover.SAME_STORY}{goto(9)}"},
+    ],
+    ids=["refused", "queued", "behind a third"],
+)
+def test_a_link_set_aside_behind_another_link_goes_by_its_own_age(engine, serper, older):
+    """Another link never had the story, queued or refused. One found in the last three days
+    is asked about in its own right: 165 headlines were not, on 2026-12-23, because every
+    link they had stood behind an older one. An old one is backlog, whatever became of the
+    link before it: there were 7,690, and each page is one to pay for reading."""
+    behind = {"status": "skipped", "error": f"{discover.SAME_STORY}{goto(1)}"}
+    day = dt.timedelta(days=1)
+    first = add(engine, goto(1), seen=NOW - 8 * day, **older)
+    with session_scope(engine) as session:  # as if refused last night, however it ended
+        session.get(IngestUrl, first).last_tried_at = NOW - day
+    old = add(engine, goto(2), seen=NOW - 7 * day, **behind)
+    recent = add(engine, goto(3), seen=NOW - day, **behind)
+    fake = serper({goto(n): "https://news.test/nebius" for n in (1, 2, 3)})
+
+    assert turn(engine).met == 1 and fake.calls == [[goto(3)]]
+    after = rows(engine)
+    assert after[recent].url == "https://news.test/nebius"
+    assert after[old].error == f"{discover.SAME_STORY}{goto(1)}"
+
+    everything = turn(engine, within=None)
+    assert (everything.met, everything.known, everything.copies) == (2, 1, 1)
+
+
+def test_a_link_read_through_google_holds_its_story(engine, serper):
+    """`google.com/url` opens, and 131 finds were read through it: a copy of one of those
+    has its story in hand."""
+    add(engine, "https://www.google.com/url?q=a", status="ok", via="httpx")
+    add(
+        engine,
+        goto(2),
+        status="skipped",
+        error=f"{discover.SAME_STORY}https://www.google.com/url?q=a",
+    )
+    assert turn(engine).met == 0
+
+
 def test_the_morning_report_says_when_the_finds_could_not_be_opened(engine, serper):
     """For five weeks 70-86% of each night's finds were links nobody could open, and the
     report counted them among the pages set aside."""
@@ -867,13 +1283,81 @@ def test_the_morning_report_says_when_the_finds_could_not_be_opened(engine, serp
         report = desk.build(session, since=NOW - dt.timedelta(minutes=5), now=NOW)
     assert (report.watched, report.unopened) == (10, 8)
     text = "\n".join(report.lines())
-    assert "8 of the news watch's 10 new finds are still Google redirect links" in text
+    assert "8 of the news watch's 10 new finds are still Google's links" in text
     assert "NEWS LINKS NOT OPENED: 80% of what the news watch found tonight" in text
+    assert "after that only scripts/resolve_goto_links.py does, run by hand" in text
+    assert "never asked about" not in text
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "https://www.google.com/g/r?url=CAES{}",
+        "https://google.com/goto/CAES{}",
+        "https://news.google.com/rss/articles/CBMi{}?oc=5",
+    ],
+)
+@pytest.mark.parametrize("tried", [False, True], ids=["waiting", "refused"])
+def test_the_alarm_does_not_depend_on_knowing_the_kind_of_link(engine, form, tried):
+    """It goes by where a find still is. Going by the two kinds the resolver is asked about,
+    it would have missed a third as both were once missed: no link met, eight of ten finds
+    handed to the reader, and a report with nothing in it. After four refusals on two days
+    google.com counts as a refusing publisher, and they are set aside in silence. No fake
+    here: the resolver is not asked."""
+    for n in range(8):
+        add(engine, form.format(n), f"Headline {n}", minutes=60 + n)
+    for n in range(2):
+        add(engine, f"https://news.test/{n}", f"Real {n}", minutes=60 + n)
+    assert turn(engine).met == 0, "nothing here knows them for links"
+    assert len(to_read(engine)) == 10, "and so all of them are handed to the reader"
+    if tried:
+        with session_scope(engine) as session:
+            for n, row in enumerate(session.scalars(select(IngestUrl).limit(8))):
+                row.status, row.error = (
+                    ("skipped", discover.DISCARDED_REFUSING) if n % 2 else ("fetch_error", "robots")
+                )
+    with session_scope(engine, commit=False) as session:
+        report = desk.build(session, since=NOW - dt.timedelta(minutes=5), now=NOW)
+
+    assert (report.watched, report.unopened) == (10, 8)
+    text = "\n".join(report.lines())
+    assert "NEWS LINKS NOT OPENED: 80% of what the news watch found tonight" in text
+    kind = form.removeprefix("https://").split("?")[0].format(0)
+    assert f"8 are links of a kind never asked about ({kind})" in text
+    assert "`ingest queue` above says why" not in text, "it says nothing of these"
+
+
+@pytest.mark.parametrize(
+    ("url", "status", "error", "shut"),
+    [
+        (goto(1), PENDING_URL_STATUS, None, True),
+        (goto(1), "skipped", links.UNRESOLVED, True),
+        (goto(1), "skipped", discover.DISCARDED_REFUSING, True),
+        (goto(1), "fetch_error", "robots.txt does not permit", True),
+        (goto(1), "thin_content", "too short", True),
+        ("https://www.google.com/g/r?url=1", "skipped", f"{discover.SAME_STORY}{goto(1)}", True),
+        ("https://www.google.com/url?q=1", "ok", None, False),
+        ("https://www.google.com/url?q=1", "no_project", "HTTP 503", False),
+        (goto(1), "skipped", f"{links.RETIRED}https://news.test/1", False),
+        (goto(1), "skipped", f"{links.UNUSABLE}(a site ...): https://x.com/1", False),
+        (goto(1), "skipped", f"{discover.SAME_STORY}https://news.test/1", False),
+        (goto(1), "skipped", f"{headlines.ASIDE}abroad", False),
+        ("https://www.google.com/finance", "skipped", f"{screen.SET_ASIDE}quotes", False),
+        ("https://news.test/1", "fetch_error", "HTTP 403", False),
+        ("https://blog.google/a", PENDING_URL_STATUS, None, False),
+        ("https://cloud.google.com/blog/a", "llm_error", None, False),
+        ("https://notgoogle.com/goto?url=1", PENDING_URL_STATUS, None, False),
+    ],
+)
+def test_a_find_is_shut_until_it_is_read_or_what_is_behind_it_is_known(url, status, error, shut):
+    assert desk._shut(url, status, error) is shut
 
 
 def test_the_morning_report_is_quiet_when_the_links_were_turned(engine, serper):
-    """Turned into a page, retired, set aside as a copy: none of those is a link left shut.
-    One left over is counted, and is not a warning."""
+    """Turned into a page, retired, set aside as a copy: none of those is a link left shut,
+    though the last two keep Google's address. On the links of 12-22 they were 1,016 of the
+    1,673 finds, so a count of addresses alone would warn on every night that works. One
+    left over is counted, and is not a warning."""
     for n in range(12):
         add(engine, goto(n), f"Headline {n}", minutes=60 + n)
     add(engine, goto(20), STORY, minutes=60)
@@ -881,6 +1365,7 @@ def test_the_morning_report_is_quiet_when_the_links_were_turned(engine, serper):
     serper({goto(n): f"https://news.test/{n % 10}" for n in (*range(1, 12), 20)})
     turn(engine)
     to_read(engine)
+    assert sum(links.on_google(row.url) for row in rows(engine).values()) == 4
     with session_scope(engine, commit=False) as session:
         report = desk.build(session, since=NOW - dt.timedelta(minutes=5), now=NOW)
     assert (report.watched, report.unopened) == (14, 1)
@@ -943,6 +1428,20 @@ def test_the_script_can_be_kept_to_the_last_days(backlog, serper, capsys):
     assert (after[recent].url, after[old].url) == ("https://news.test/1", goto(2))
     with pytest.raises(SystemExit):
         backlog.run(["--days", "0"])
+
+
+def test_the_script_counts_a_cached_page_as_one_that_can_be_read(backlog, serper):
+    from tracker.config import cache_dir
+
+    refusing(backlog.engine, "refuses.test")
+    seen = utcnow() - dt.timedelta(days=30)
+    for n in (1, 2):
+        add(backlog.engine, goto(n), seen=seen + dt.timedelta(minutes=n))
+    page = "https://refuses.test/nebius"
+    cache_path(page, cache_dir("articles")).write_text("the article", encoding="utf-8")
+    fake = serper({goto(1): page, goto(2): "https://free.test/nebius"})
+    assert backlog.run(["--apply"]) == 0
+    assert fake.calls == [[goto(1)]]
 
 
 def test_the_script_needs_a_key(backlog, monkeypatch, capsys):

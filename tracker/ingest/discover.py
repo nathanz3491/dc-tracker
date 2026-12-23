@@ -28,7 +28,7 @@ import logging
 import re
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -1987,8 +1987,8 @@ def drop_same_story(
     first. A set-aside copy is `skipped` with :data:`SAME_STORY` and the kept
     address, not deleted, and it is put back when the copy kept failed or came back
     thin: a paywall on the first site is not a reason to lose the story. A copy that is
-    a Google redirect link goes back to waiting for its page (`links.UNRESOLVED`), not
-    into the queue, where it would hold a reading place and could not be read.
+    a Google redirect link is not this step's to put back, as it could not be read here:
+    `links.resolve_queue`, which runs before it, asks what page it leads to.
 
     `apply=False` reports without writing, for `tracker queue duplicates`.
     """
@@ -1998,7 +1998,9 @@ def drop_same_story(
     aside = list(
         session.scalars(
             select(IngestUrl).where(
-                IngestUrl.status == "skipped", IngestUrl.error.like(f"{SAME_STORY}%")
+                IngestUrl.status == "skipped",
+                IngestUrl.error.like(f"{SAME_STORY}%"),
+                ~links.redirect_rows(),
             )
         )
     )
@@ -2013,15 +2015,10 @@ def drop_same_story(
             ):
                 status_of[url] = status
         for row in aside:
-            if status_of.get(row.error[len(SAME_STORY) :]) in _KEPT_HOLDS:
-                continue
-            if links.is_redirect(row.url):
+            if status_of.get(row.error[len(SAME_STORY) :]) not in _KEPT_HOLDS:
+                restored += 1
                 if apply:
-                    row.error = links.UNRESOLVED
-                continue
-            restored += 1
-            if apply:
-                row.status, row.error = PENDING_URL_STATUS, None
+                    row.status, row.error = PENDING_URL_STATUS, None
 
     def site(url: str) -> str:
         return urlsplit(url).netloc.lower().removeprefix("www.")
@@ -2682,13 +2679,15 @@ def given_up(session: Session) -> list[IngestUrl]:
     )
 
 
-def failure_summary(session: Session) -> list[tuple[str, int]]:
-    """(host, count) for unread URLs, so the report can name the blocker."""
+def failure_summary(
+    session: Session, rows: Iterable[IngestUrl] | None = None
+) -> list[tuple[str, int]]:
+    """(host, count) for unread URLs, so the report can name the blocker: every one
+    (:func:`failed`), or only `rows`."""
     from collections import Counter
 
-    hosts = Counter(
-        urlsplit(row.url).netloc.lower().removeprefix("www.") for row in failed(session)
-    )
+    rows = failed(session) if rows is None else rows
+    hosts = Counter(urlsplit(row.url).netloc.lower().removeprefix("www.") for row in rows)
     return sorted(hosts.items(), key=lambda kv: (-kv[1], kv[0]))
 
 

@@ -1086,6 +1086,36 @@ def test_sync_retry_failed_leaves_a_url_that_keeps_failing_the_same_way(
     assert "no longer retried automatically" in result.output
 
 
+def test_sync_does_not_send_googles_redirect_links_to_the_retry(initialized: Path, monkeypatch):
+    """On production on 2026-12-23, 6,437 of the 19,739 failed pages were such links. The
+    list was headed by google.com and ended by advising a retry that never touches them."""
+    from tracker.db import init_db, session_scope
+    from tracker.ingest.discover import MAX_SAME_FAILURES
+    from tracker.models import IngestUrl
+
+    engine, _ = init_db(initialized)
+    with session_scope(engine) as session:
+        for url, failures in (
+            ("https://www.google.com/goto?url=1", 1),
+            ("https://www.google.com/goto?url=2", MAX_SAME_FAILURES),
+            ("https://www.google.com/url?q=3", 1),
+            ("https://busy.test/a", 1),
+        ):
+            session.add(
+                IngestUrl(
+                    url=url, run_id="r", status="fetch_error", attempts=failures, failures=failures
+                )
+            )
+    set_key(monkeypatch)
+    result = invoke(initialized, "sync", "--skip-discover", "--skip-refresh", "--skip-derive")
+    assert result.exit_code == 0, result.output
+    said = " ".join(result.output.split())
+    assert "1 URL(s) previously failed and were never read" in said and "1 busy.test" in said
+    assert "google.com" not in said and "no longer retried automatically" not in said
+    assert "3 failed Google redirect link(s) are not listed" in said
+    assert "`tracker ingest queue` asks what page each recent one leads to" in said
+
+
 def test_sync_hands_the_agent_only_the_rows_its_harvest_reached(seeded: Path, monkeypatch):
     """`tracker enrich` was fixed for this in f63e353 and `sync` still handed the
     agent every *chosen* row: at `--enrich-budget 0` the harvest reads nothing and
