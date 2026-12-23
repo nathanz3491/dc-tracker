@@ -812,10 +812,11 @@ the nightly read never looked at it again: 140 of the 156 pages lost to the outa
 that night's news, since the news is read first. Now they go back in the queue before the
 rules above run, so that each is held to them, and a story read through another copy in
 the meantime is not read twice; on the 12-23 queue that settled 18 of the 214 for free.
-**At most a quarter of what the crawl may read** (`discover.LOST_SHARE`), the latest
-night's first, and **three tries each in all** (`discover.MAX_SAME_FAILURES`), whatever
-each failed on. A provider that is down is [waited for](../ingesting.md#when-the-provider-stops-answering)
-first; this is for the outage that outlasts the wait.
+**At most a quarter of what the crawl may read** (`discover.LOST_SHARE`; a `tracker sync`
+by hand is held to a quarter of its own `--limit`), the latest night's first, and **three
+tries each in all** (`discover.MAX_SAME_FAILURES`), whatever each failed on. A provider
+that is down is [waited for](../ingesting.md#when-the-provider-stops-answering) first; this
+is for the outage that outlasts the wait.
 
 **Whatever the order, news of a campus past its date is read first**
 (`discover.deciding`): the news watch's finds about a campus that is late by the

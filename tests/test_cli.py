@@ -881,7 +881,8 @@ def test_the_nightly_queue_read_takes_back_what_an_earlier_night_lost(
 def test_sync_and_the_queue_read_tidy_the_queue_with_one_function(initialized: Path, monkeypatch):
     """`tracker sync` and `tracker ingest queue` once each carried their own copy of the
     queue's preparation, and the copies had drifted in how they were sequenced. Both
-    call `discover.prepare_queue` now; only the nightly read makes the weekly check."""
+    call `discover.prepare_queue` now; only the nightly read makes the weekly check. Each
+    says how much it may read, which is what bounds the lost pages it puts back."""
     from tracker.ingest import discover
 
     real = discover.prepare_queue
@@ -898,7 +899,7 @@ def test_sync_and_the_queue_read_tidy_the_queue_with_one_function(initialized: P
         initialized, "sync", "--skip-discover", "--skip-refresh", "--skip-derive", "--search", "0"
     )
     assert result.exit_code == 0, result.output
-    assert calls == [{"probe": True, "limit": 20}, {}]
+    assert calls == [{"probe": True, "limit": 20}, {"limit": 15}]
 
 
 def _capture_reads(monkeypatch) -> dict:

@@ -1429,6 +1429,8 @@ def test_a_night_takes_back_a_quarter_of_what_it_may_read(session):
         _lost(session, f"https://a.test/{n}", minute=n)
     prep = discover.prepare_queue(session, None, limit=8)
     assert prep.lost == 2 and len(pending(session)) == 2
+    # `tracker sync --limit 0` reads nothing, which is not leave to put them all back.
+    assert discover.prepare_queue(session, None, limit=0).lost == 1
 
 
 def test_a_page_the_model_keeps_failing_on_is_given_up_whatever_the_reason(session):

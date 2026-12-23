@@ -1,12 +1,14 @@
 """What becomes of a run's work when the model provider goes away.
 
 On 2026-12-01 the provider was gone for some eighteen minutes, and the night put its
-whole queue through in the first of them: 156 pages, 116 rule pages, 46 obstacles and 36
+whole queue through in the first of them: 156 pages, 68 rule pages, 34 obstacles and 36
 findings failed. On 12-19 a gateway answered 404 "model_not_found" for twelve minutes,
-which was not even retried: 88 pages and 72 agent rows. In the order a mistake costs:
+which was not even retried: 85 pages and 72 agent rows. In the order a mistake costs:
 
 * the provider's trouble is told from the request's, whatever number it comes with;
 * a command waits, loses nothing, and asks a provider that is down one word at a time;
+* a provider that answers the word and none of the questions is waited for like one that is
+  gone, and never fails a whole queue try by try;
 * it does not wait for ever, nor past the night, nor for one bad request;
 * nothing waits holding the database;
 * whoever cannot wait, the console first, is told at once, as before.
@@ -290,6 +292,88 @@ def test_a_request_that_always_fails_does_not_hold_up_the_rest(patient, caplog):
     assert "unreachable" not in caplog.text and llm._OUTAGE.waited == 0
 
 
+class Overfull(Provider):
+    """Takes one word, and refuses every question until it has refused `room_after` of them.
+
+    `callers` ask at once, and nobody's second set of tries is refused before everybody's
+    first has been, so that how the threads happen to run decides nothing."""
+
+    def __init__(self, room_after: int | None = None, *, callers: int = 1):
+        super().__init__()
+        self.room_after = room_after
+        self.callers = callers
+        self.refused = self.being_asked = self.most_at_once_late = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        user = json.loads(request.content)["messages"][-1]["content"]
+        question = user != "ping"
+        with self.lock:
+            self.asked.append(user)
+            again = question and self.asked.count(user) > 3
+            full = question and (self.room_after is None or self.refused < self.room_after)
+            self.refused += full
+            self.being_asked += question
+            if full and self.refused > 3 * 2 * self.callers:  # both sets of tries of each
+                self.most_at_once_late = max(self.most_at_once_late, self.being_asked)
+        late = time.monotonic() + 5
+        while again and self.refused < 3 * self.callers and time.monotonic() < late:
+            time_passes(0.001)
+        time_passes(0.02 if again and self.callers > 1 else 0.002)
+        with self.lock:
+            self.being_asked -= question
+        if full:
+            return httpx.Response(429, text="[prefill_cap_refused] the cell is at capacity")
+        return httpx.Response(200, json=_OK)
+
+
+def test_a_provider_that_answers_a_word_and_no_question_is_waited_for(patient, caplog):
+    """A word is short and a page is not: a server short of room can take the one and
+    refuse the other. None of the queue is lost to it, the waiting call's own question is
+    what goes out meanwhile, one at a time, and the answer that ends the wait is used."""
+    from tracker.parallel import map_ordered
+
+    provider = Overfull(room_after=50, callers=6)
+    with _served(provider):
+        got = dict(map_ordered(range(20), lambda n: _ask(patient, f"q{n}"), limit=6))
+        assert got == dict.fromkeys(range(20), "{}"), "none lost"
+        assert len(provider.questions) == 50 + 20, "nothing answered was asked for again"
+        assert provider.most_at_once_late == 1
+        assert caplog.text.count("answers a word and none of its questions, calls wait") == 1
+        # And it is over then: for the next call that fails, a word is proof again.
+        provider.asked.clear()
+        provider.room_after = provider.refused + 3
+        assert _ask(patient, "later") == "{}"
+    assert provider.asked == [*["later"] * 3, "ping", "later"]
+
+
+def test_a_queue_is_not_put_through_a_provider_that_answers_only_words(patient, monkeypatch):
+    """Six tries a call, three minutes each when it is silent: 900 pages would take 45
+    hours over it, past the night's end. Six calls in a row have always been enough."""
+    monkeypatch.setattr(llm, "OUTAGE_PATIENCE_S", 0.3)
+    monkeypatch.setattr(llm, "OUTAGE_GAPS_S", (0.05,))
+    provider = Overfull()
+    with _served(provider):
+        for n in range(30):
+            with pytest.raises(llm.LLMError):
+                _ask(patient, f"q{n}")
+    # Three calls of two sets of three, then the third call's own question at the gaps.
+    assert len(set(provider.questions)) == 3 and len(provider.questions) < 3 * 6 + 10
+
+
+def test_a_word_is_proof_enough_after_an_outage(patient):
+    """It had gone unanswered too, so what failed was the provider and not the questions,
+    and a question that is itself at fault cannot hold up the rest."""
+    outage = llm._Outage()
+    outage.failures = 3 * llm.OUTAGE_FAILURES
+    words = iter([False, False, True])
+
+    def question() -> bool:
+        raise AssertionError("asked a question of a provider that had only been gone")
+
+    assert outage.failed("gone", (lambda: next(words), question)) == "back"
+    assert outage.failures == 0
+
+
 def test_a_call_that_was_only_unlucky_is_not_lost(patient):
     """Three failures in a row while the provider was answering everybody else: up to four
     a night, each a page or an agent's row."""
@@ -326,7 +410,8 @@ def test_ctrl_c_ends_a_wait_on_every_thread(patient):
     provider = Provider(httpx.Response(503))
     waiting = threading.Event()
     provider.on_word = waiting.set
-    before = signal.getsignal(signal.SIGINT)
+    # A suite started in the background by a shell without job control ignores it.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
     began = time.monotonic()
     try:
         _use_llm(None)

@@ -12,6 +12,31 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Every reply may now run to the provider's own maximum.** A dozen steps each had a limit
+  of their own, from 1,024 to 24,000 tokens, and a reasoning model spends that before the
+  first character of its answer. In the week to 12-22 about 25 replies a night ended exactly
+  on one: ¥1.5 of answers paid for and thrown away. Given room they finish: of the 302
+  article readings since 12-01 that passed 12,000 tokens, 292 ended by themselves, at 16,400
+  on average. The length is now set in one place, at 65,536; only a local model is held to
+  less, because its prompt and reply share one window. A reply cut off all the same, by its
+  length or by the ten minutes one may take, is asked once more with reasoning off.
+  Obstacles, implausible figures and tranches used to be dropped instead, about seven a
+  night. (`tracker/config.py` — `max_completion_tokens`; `tracker/llm.py` — `complete_json`,
+  `ran_out_of_room`, `assemble_stream`; every step that asks a model; `.env.example`;
+  `docs/ingesting.md`)
+- **A model provider that goes away is waited for, not failed against.** On 12-01 it was
+  gone for some eighteen minutes, and one step after another put its whole queue through in
+  under a minute: 156 pages, 68 rule pages, 34 obstacles and 36 findings failed, in a night
+  that then finished seven hours early. A command now asks for one word; if nothing answers,
+  every call stops where it is, an agent part-way through a row included, and goes on when a
+  word is answered. A provider that answers the word but has failed six calls in a row is
+  waited for too, with one of the command's own questions going out at a time instead: left
+  to fail call by call, 900 queued pages could have taken 45 hours. A command waits twenty
+  minutes in all, never past the night's end and never while it holds the database. After
+  that calls fail as before. The console does not wait: a reader is told at once.
+  (`tracker/llm.py` — `_Outage`, `arm_patience`; `tracker/db.py` — `writing`;
+  `tracker/overnight.py` — `TRACKER_NIGHT_ENDS_AT`; `tracker/cli/_shared.py`;
+  `docs/ingesting.md`)
 - **An answer nobody could use is not asked for again the same night.** When every fact the
   search agent reported failed the quote check, nothing was written down and the night's
   next pass asked the same campus again: 22 times from 12-18 to 12-22, 14 of them to fail
@@ -351,6 +376,15 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **The spend ledger says which page or campus each paid call was about.** It said which
+  step made a call and what it cost; the cost of one page or one campus could only be
+  guessed from the clock, which tied 1,356 of 7,536 readings to a line. A last column now
+  holds the page (the first twelve digits of its address's sha1, the name its saved text
+  goes by), the campus as `#12`, or a pair as `#12#34`. A page enrich reads for a campus
+  carries both, because reading pages is 71% of what enrich spends (¥8.68 of ¥12.18 a
+  night). Lines have nine to eleven columns and every reader takes them all.
+  (`tracker/llm.py` — `spend_about`, `record_spend`; `tracker/spend.py` — `parse`,
+  `Call.about`; `tracker/parallel.py`; `tracker/judged.py`; `docs/ingesting.md`)
 - **The morning analyst's segments now reach group A's ranked search passes.** A
   segment could be proposed and stored but nothing read it. The night now hands those in
   force to group A's passes once the ranking table orders them (`enrich --rank table
@@ -634,6 +668,23 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **A gateway's refusals are tried again.** On 12-19 the provider's gateway answered 404
+  "model_not_found" for up to twelve minutes about a model it had served a minute before.
+  That counted as the request's own fault, and 166 calls failed on the spot: 85 pages, nine
+  disputes and 72 of 75 agent rows. On 12-16 fourteen calls met its codes 521 and 524. Codes
+  520-530 and a 404 that says the model is missing are now retried like any other trouble of
+  the provider's, and count toward the outage breaker. Any other 404 still fails at once.
+  (`tracker/llm.py` — `providers_trouble`; `tracker/overview.py`)
+- **Pages an earlier night lost to a failed model are read after all.** The nightly read
+  looks at what nobody has tried, and such a page had been tried: 140 of the 156 pages lost
+  on 12-01 had still been read by nobody three weeks later, and 38 from 11-02. They now go
+  back in the queue the next night, right after the news and before the backlog: the latest
+  night's first, at most a quarter of the night's places (for a `tracker sync` run by hand,
+  a quarter of its `--limit`), three tries each in all. On the 12-23 copy 214 come back; 17
+  turn out to be stories read through another copy since and one is on a publisher that
+  refuses every read, so 196 are read. (`tracker/ingest/discover.py` — `requeue_lost`,
+  `LOST_SHARE`, `prepare_queue`, `pending`; `tracker/ingest/crawl.py` — `record_url`;
+  `tracker/cli/sync.py`; `docs/workflows/sync.md`)
 - **An investment figure the search agent found was thrown away and paid for again the next
   night.** Since 12-18 the agent may look for investment but not set it: what it finds is
   meant to stay on its citation as evidence, and two looks close the question. In the pass
