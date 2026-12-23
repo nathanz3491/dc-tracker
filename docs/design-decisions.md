@@ -675,6 +675,12 @@ make that safe:
   writes that already rebuild leave it nothing to do, so `backfill derive` and
   `tracker init` cost about what they did. `facts.drifted` is the check.
 
+A rebuild that comes out identical writes nothing (`facts.rebuild` compares first, in
+the order stored). The night re-derives every campus four to six times and moves a
+handful, and deleting and re-inserting the rest cost 84 MB of write-ahead log a pass on
+the 2026-12-23 copy for 260,766 statements that said what they had said before; it is
+2.7 MB now, and a statement keeps its id for as long as it stands.
+
 ## `defaulted` is not 待确认
 
 A fifth tier, and the distinction is not pedantic. `phase` is NOT NULL, ingest

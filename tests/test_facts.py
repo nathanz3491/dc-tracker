@@ -17,6 +17,7 @@ import datetime as dt
 import json
 
 import pytest
+from sqlalchemy import select
 
 from tracker import facts
 from tracker.ingest.records import (
@@ -608,6 +609,76 @@ def test_every_kind_of_write_leaves_the_statements_current(session):
     exclude.exclude(session, [fairwater.id], reason="not a data center")
     _current(session)
     assert session.query(Fact).filter(Fact.project_id == fairwater.id).count() == 0
+
+
+def _writes(session, work) -> list[str]:
+    """The SQL `work` sends that changes the statements table."""
+    from sqlalchemy import event
+
+    sent: list[str] = []
+
+    def capture(_conn, _cursor, statement, *_rest):
+        if statement.startswith(("INSERT INTO fact ", "DELETE FROM fact ", "UPDATE fact ")):
+            sent.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        work()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    return sent
+
+
+def _ids(session, project) -> list[int]:
+    stmt = select(Fact.id).where(Fact.project_id == project.id).order_by(Fact.id)
+    return list(session.scalars(stmt))
+
+
+def test_statements_that_come_out_identical_are_left_alone(session):
+    """The nightly re-derive runs over every campus and changes a handful, and it used
+    to delete and re-insert every statement of every campus: 260,766 rows and 84 MB of
+    log a pass on 2026-12-23, several passes a night, each row under a new id."""
+    from tracker.upsert import recompute_from_sources
+
+    abilene, fairwater = _fleet(session)
+    held = _ids(session, abilene), _ids(session, fairwater)
+    assert all(held)
+
+    def derive() -> None:
+        recompute_from_sources(session, abilene)
+        recompute_from_sources(session, fairwater)
+        session.commit()
+
+    assert _writes(session, derive) == []
+    assert (_ids(session, abilene), _ids(session, fairwater)) == held
+
+    # A citation that says something new: its campus is written again, the other is not.
+    source = next(s for s in fairwater.sources if s.url.endswith("news.example.test/fairwater"))
+    source.quotes = json.dumps({**json.loads(source.quotes), "mw_planned": "Now more."})
+    assert _writes(session, derive)
+    assert _ids(session, abilene) == held[0]
+    assert not set(_ids(session, fairwater)) & set(held[1])
+    assert facts.drifted(session) == []
+
+
+def test_statements_in_another_order_are_written_again(session):
+    """The order is part of what is stored: the readers are given a campus's statements
+    in the order written, and a tie between two claims falls the way they come."""
+    abilene, _ = _fleet(session)
+
+    def order() -> list[tuple]:
+        rows = session.query(Fact).filter(Fact.project_id == abilene.id).order_by(Fact.id)
+        return [(r.source_id, r.entity, r.entity_key, r.field) for r in rows]
+
+    due = order()
+    ids = _ids(session, abilene)
+    session.execute(Fact.__table__.update().where(Fact.id == ids[0]).values(id=ids[-1] + 1000))
+    session.expire_all()
+    assert order() != due and sorted(map(repr, order())) == sorted(map(repr, due))
+
+    facts.rebuild(session, abilene)
+    assert order() == due
 
 
 def test_a_reader_in_the_writing_transaction_sees_the_write(session):

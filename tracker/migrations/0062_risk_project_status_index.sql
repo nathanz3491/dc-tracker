@@ -1,0 +1,21 @@
+-- 0062_risk_project_status_index: find one campus's open obstacles by campus.
+--
+-- `project.blocker` is re-derived from a campus's open obstacles, so every pass over
+-- the table asks for them once per campus: `project_id = ? AND status = 'open'`. With
+-- one index on each column, SQLite chose the status one -- and 4,352 of the 6,008
+-- obstacles on production are open, so each campus read most of the table. Measured on
+-- a copy of 2026-12-23, 1,885 campuses:
+--
+--   the lookup, once per campus                         7,380 ms -> 27 ms
+--   the Projects table filtered by obstacle category    5,610 ms -> 5 ms
+--   the Projects table filtered by severity             6,110 ms -> 5 ms
+--
+-- Two equality columns beat one, so the planner now takes this index for all three.
+--
+-- Both single-column indexes stay. `ix_risk_status` still serves the reads that cover
+-- every campus at once (Capex, `tracker risks`, `tracker exposure`), which have no
+-- campus to look up. `ix_risk_project_id` still serves "this campus's obstacles", and
+-- gives them in the order they were recorded; read through this index instead they
+-- would come open first, and nothing that reads `project.risks` asks for an order.
+
+CREATE INDEX ix_risk_project_status ON risk (project_id, status);

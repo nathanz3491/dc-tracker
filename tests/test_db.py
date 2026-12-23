@@ -484,18 +484,14 @@ def test_excerpt_length_is_capped(engine: Engine):
             )
 
 
-def test_finding_a_citation_by_its_url_uses_an_index(engine: Engine):
-    """`backfill dates` asks, for every undated queue row, whether any citation
-    quotes that URL. The only index holding `source.url` leads with `project_id`
-    (it is the UNIQUE constraint's), so each question scanned the whole table:
-    909 ms on a copy of the live database, 5,535 rows asking of 3,421 sources.
+def _plan(engine: Engine, work, containing: str) -> list[str]:
+    """How SQLite would run the one query `work` sends that contains this text.
 
-    Asserted on the plan of the SQL the function really sends, captured as it
-    runs, so a rewrite of the query that can no longer use the index fails here too.
+    The plan of the SQL the function really sends, captured as it runs, so a rewrite of
+    the query that can no longer use the index fails here too.
     """
     from sqlalchemy import event
 
-    from tracker import dates
     from tracker.db import session_scope
 
     sent: list[tuple[str, object]] = []
@@ -506,16 +502,47 @@ def test_finding_a_citation_by_its_url_uses_an_index(engine: Engine):
     event.listen(engine, "before_cursor_execute", capture)
     try:
         with session_scope(engine, commit=False) as session:
-            dates.undated_urls(session)
+            work(session)
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
-    statement, parameters = next((s, p) for s, p in sent if "FROM ingest_url" in s)
+    statement, parameters = next((s, p) for s, p in sent if containing in s)
     with engine.connect() as conn:
-        plan = [
-            row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)
-        ]
+        rows = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)
+        return [row[3] for row in rows]
+
+
+def test_finding_a_citation_by_its_url_uses_an_index(engine: Engine):
+    """`backfill dates` asks, for every undated queue row, whether any citation
+    quotes that URL. The only index holding `source.url` leads with `project_id`
+    (it is the UNIQUE constraint's), so each question scanned the whole table:
+    909 ms on a copy of the live database, 5,535 rows asking of 3,421 sources."""
+    from tracker import dates
+
+    plan = _plan(engine, dates.undated_urls, "FROM ingest_url")
     assert any("SEARCH source USING COVERING INDEX ix_source_url" in step for step in plan), plan
+
+
+@pytest.mark.parametrize("asked", ["one campus's", "category", "severity"])
+def test_finding_a_campuss_open_obstacles_uses_both_columns(engine: Engine, asked: str):
+    """Every re-derive asks for each campus's open obstacles, and the Projects table's
+    two obstacle filters ask it of the whole table. With an index on each column alone
+    SQLite took the status one, and 4,352 of 6,008 obstacles are open: 7.4 s over 1,885
+    campuses on the 2026-12-23 copy, and about 6 s for either filter (migration 0062)."""
+    from tracker.models import Project
+    from tracker.upsert import _open_risks
+    from tracker.webui import query
+
+    def ask(session):
+        if asked == "category":
+            return query.ids(session, query.Filters(risk="grid_capacity"))
+        if asked == "severity":
+            return query.ids(session, query.Filters(severity="blocking"))
+        return _open_risks(session, Project(id=1))
+
+    plan = _plan(engine, ask, "risk.status")
+    wanted = "SEARCH risk USING INDEX ix_risk_project_status (project_id=? AND status=?)"
+    assert any(wanted in step for step in plan), plan
 
 
 def test_event_is_idempotent_per_type_and_date(engine: Engine):
