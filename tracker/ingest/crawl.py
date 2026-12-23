@@ -55,6 +55,7 @@ from tracker.llm import (
     LLMReply,
     began_json,
     parse_json_object,
+    spend_about,
     without_thinking,
 )
 from tracker.models import IngestUrl, Project, utcnow
@@ -4186,7 +4187,8 @@ def extract_one(
                 "Return ONLY the JSON object, with no prose and no code fences."
             )
         try:
-            reply = ask.complete(system=prompt.system, user=message)
+            with spend_about(url=result.url):
+                reply = ask.complete(system=prompt.system, user=message)
         except LLMError as exc:
             outcome.status = "llm_error"
             outcome.error = str(exc)

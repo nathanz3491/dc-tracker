@@ -2393,6 +2393,8 @@ def review(
         rows: every row, already loaded with `models.preload_options` by a caller
             that holds them — loading them again fetches each collection again.
     """
+    from tracker.llm import spend_about
+
     # Every collection with the rows, one query each rather than four per row; the
     # checks read the same rows either way (`models.preload_options`).
     if rows is not None and only is None:
@@ -2414,7 +2416,8 @@ def review(
         if on_examine is not None:
             on_examine(project)
         report.examined += 1
-        read = examine(project, found, extractor=extractor)
+        with spend_about(projects=[project.id]):
+            read = examine(project, found, extractor=extractor)
         report.findings.extend(read.findings)
         if read.failure:
             report.unreadable[read.failure] = report.unreadable.get(read.failure, 0) + 1
@@ -2432,7 +2435,8 @@ def review(
             if on_audit is not None:
                 on_audit(project)
             report.audited += 1
-            read = audit_evidence(project, extractor=extractor)
+            with spend_about(projects=[project.id]):
+                read = audit_evidence(project, extractor=extractor)
             report.findings.extend(read.findings)
             if read.failure:
                 report.unreadable[read.failure] = report.unreadable.get(read.failure, 0) + 1

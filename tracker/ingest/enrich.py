@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 from tracker import attempts
 from tracker.config import Settings, get_settings
 from tracker.gaps import FILLED, NOT_APPLICABLE, FieldState, for_project
-from tracker.llm import LLMUnavailable, spend_stage
+from tracker.llm import LLMUnavailable, spend_about, spend_stage
 from tracker.llm import judgement_extractor as _judgement_extractor
 from tracker.models import IngestUrl, Project, Source
 from tracker.spend import CEILING_REACHED, ceiling_reached
@@ -870,17 +870,18 @@ def run(
             skip_fields = set(attempts.exhausted(project, max_attempts=max_attempts))
             if want_fields is not None:
                 skip_fields |= {s.field for s in gaps if s.field not in want_fields}
-            current.harvests.append(
-                harvest_search(
-                    session,
-                    project,
-                    gaps,
-                    settings=settings,
-                    provider=search_provider,
-                    skip=skip_fields,
-                    memo=searched,
+            with spend_about(projects=[project_id]):
+                current.harvests.append(
+                    harvest_search(
+                        session,
+                        project,
+                        gaps,
+                        settings=settings,
+                        provider=search_provider,
+                        skip=skip_fields,
+                        memo=searched,
+                    )
                 )
-            )
         if number == 1:
             current.harvests.append(harvest_refresh(session, project_id))
 

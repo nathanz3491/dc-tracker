@@ -231,6 +231,22 @@ million: ¥0.02, ¥1 and ¥4. The reply — which includes the model's reasoning
 about 93% of what a night costs. `tracker/spend.py` holds the table and prices a
 spend ledger line by line; update it there when the pricing page changes.
 
+**The spend ledger** is one line for each paid call, tab-separated
+(`TRACKER_SPEND_LEDGER`: a file a night, and one a month for everything else):
+
+| column | what it holds |
+| --- | --- |
+| 1-4 | the time in UTC, the process, the command, the model (`serper` for a web search, `deepseek-fetch` for a page bought through DeepSeek's fetch) |
+| 5-8 | tokens: the prompt, the reply, the part of the prompt served from the cache, the part that was not |
+| 9 | which part of the command asked (`extract`, `settle`, `agent`), or `-` |
+| 10, when there is something to say | for a call sent with reasoning switched off: `off`, or `ignored` when the provider reasoned all the same |
+| 11, when the call was about one | the page, by the first twelve digits of the sha1 of its address, which its saved text is named by; a campus as `#12`; a pair as `#12#34` |
+
+The last says what one page or one campus cost, its second tries and its identity check
+included. Before 2026-12-24 that could only be guessed from the clock. A column is left
+off when nothing after it is set and is `-` when something is, so lines have nine to
+eleven of them; `tracker.spend.parse` reads every length.
+
 Between 09:00 and 12:00 and 14:00 and 18:00 Beijing time, Monday to Friday, every
 price doubles. **A command that spends will not start in those hours**: building a
 DeepSeek extractor then is refused the way a missing key is, before anything has

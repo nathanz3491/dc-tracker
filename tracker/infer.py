@@ -224,7 +224,7 @@ def analyse(
     indistinguishable from "the model had nothing to say", so a starved panel looks
     like a quiet one. Hence `llm.complete_json`, which asks again with reasoning off.
     """
-    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object
+    from tracker.llm import LLMError, LLMJsonError, complete_json, parse_json_object, spend_about
     from tracker.prompts import load_prompt
     from tracker.tracks import standing
 
@@ -232,7 +232,10 @@ def analyse(
     context = build_context(project, standing(project.id, project.events, project.risks))
 
     try:
-        reply = complete_json(extractor, system=prompt.system, user=prompt.render_user(**context))
+        with spend_about(projects=[project.id]):
+            reply = complete_json(
+                extractor, system=prompt.system, user=prompt.render_user(**context)
+            )
     except LLMError as exc:
         log.warning("inference failed for project %s: %s", project.id, exc)
         return Analysis(project_id=project.id)

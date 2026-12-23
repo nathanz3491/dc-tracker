@@ -233,7 +233,9 @@ ceiling stops near it, keeps what it did, and prints `spend ceiling reached`. It
 counts every paid model call: each one
 appends a line to the night's spend ledger (`TRACKER_SPEND_LEDGER`, which the script
 sets), `tracker/spend.py` prices it at the published rate for the hour it was made,
-and the morning report breaks the total down by command and stage. The ceiling also
+and the morning report breaks the total down by command and stage. The line also names
+the page or the campus the call was about ([its columns](docs/ingesting.md#what-a-call-costs-and-when-it-costs-double)).
+The ceiling also
 goes to every command the night runs (`TRACKER_SPEND_CEILING_CNY`,
 `TRACKER_SPEND_CEILING_TOKENS`), so a paid pass can stop where the ledger reaches it
 rather than at the end of the pass. A token ceiling

@@ -458,6 +458,7 @@ def same_site_arbiter(
     ) -> int | None:
         from tracker.agent import verbatim
         from tracker.dupresolve import FAR_APART_KM, km_apart
+        from tracker.llm import spend_about
 
         urls = _incoming_urls(record)
         if not urls:
@@ -475,24 +476,25 @@ def same_site_arbiter(
             # this properly through `agent.run`, so fall back rather than fail.
             warm = False
 
-        if warm:
-            verdict = _warm_verdict(
-                extractor,
-                session=session,
-                context=context,
-                payload=payload,
-                candidate=candidate,
-                key=key,
-            )
-        else:
-            verdict = _cold_verdict(
-                extractor,
-                session=session,
-                payload=payload,
-                candidate=candidate,
-                urls=urls,
-                allow_search=allow_search,
-            )
+        with spend_about(url=urls[0]):  # what this page cost to read, this question included
+            if warm:
+                verdict = _warm_verdict(
+                    extractor,
+                    session=session,
+                    context=context,
+                    payload=payload,
+                    candidate=candidate,
+                    key=key,
+                )
+            else:
+                verdict = _cold_verdict(
+                    extractor,
+                    session=session,
+                    payload=payload,
+                    candidate=candidate,
+                    urls=urls,
+                    allow_search=allow_search,
+                )
 
         decision = {
             "key": key,

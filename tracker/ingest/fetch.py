@@ -1289,10 +1289,11 @@ class DeepSeekFetcher:
         if title and title not in text[:2000]:
             text = f"# {title}\n\n{text}"
         if text.strip():
-            from tracker.llm import record_search
+            from tracker.llm import record_search, spend_about
             from tracker.spend import FETCH_MODEL
 
-            record_search(self.settings, "fetch", model=FETCH_MODEL)
+            with spend_about(url=url):
+                record_search(self.settings, "fetch", model=FETCH_MODEL)
         return FetchResult(
             url, bool(text.strip()), markdown=text, status=200, fetched_at=utcnow(), via=self.VIA
         )

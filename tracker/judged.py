@@ -350,23 +350,24 @@ def run(
             if on_each is not None:
                 on_each(result)
 
-    def asked(prepared: Any) -> Any:
+    from tracker import labels
+    from tracker.llm import spend_about, spend_stage
+
+    def asked(prepared: Any, touched: list[int]) -> Any:
         """One ask, on whichever thread runs it; an exception is carried back."""
         try:
-            if not reads_db:
-                return ask(prepared, None)
-            if workers <= 1:
-                return ask(prepared, session)
-            own = Session(bind=session.get_bind(), future=True)
-            try:
-                return ask(prepared, own)
-            finally:
-                own.close()
+            with spend_about(projects=touched):
+                if not reads_db:
+                    return ask(prepared, None)
+                if workers <= 1:
+                    return ask(prepared, session)
+                own = Session(bind=session.get_bind(), future=True)
+                try:
+                    return ask(prepared, own)
+                finally:
+                    own.close()
         except Exception as exc:
             return _Raised(exc)
-
-    from tracker import labels
-    from tracker.llm import spend_stage
 
     def record(item: Any, before: labels.Held, done: Done) -> None:
         """The answer's effect on its rows, for the verdict log. Never raises."""
@@ -410,12 +411,12 @@ def run(
         else None
     )
 
-    def launch(prepared: Any) -> Future:
+    def launch(prepared: Any, touched: list[int]) -> Future:
         """Start one ask: on a worker, or here and now when there is one worker."""
         if pool is not None:
-            return pool.submit(asked, prepared)
+            return pool.submit(asked, prepared, touched)
         future: Future = Future()
-        future.set_result(asked(prepared))
+        future.set_result(asked(prepared, touched))
         return future
 
     def settle(started: _Started) -> None:
@@ -495,7 +496,9 @@ def run(
                             finish(key, prepared)
                             continue
                         touched = _touched(projects, item)
-                        pending.append(_Started(item, key, prepared, touched, launch(prepared)))
+                        pending.append(
+                            _Started(item, key, prepared, touched, launch(prepared, touched))
+                        )
                         busy.update(touched)
                     if not pending:
                         if stop or not queue:

@@ -46,6 +46,8 @@ One platform, one host (``https://api.deepseek.com``), OpenAI-compatible.
 from __future__ import annotations
 
 import atexit
+import contextvars
+import hashlib
 import itertools
 import json
 import logging
@@ -56,7 +58,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -913,6 +915,28 @@ def spend_stage(name: str) -> Iterator[None]:
         _STAGE[0] = previous
 
 
+#: What this thread's calls are about, for the ledger's last column (:func:`spend_about`).
+#: A context variable where the stage is not: a pass has one stage at a time, and six
+#: pages or campuses at once, each named on the thread that asks about it.
+_ABOUT: contextvars.ContextVar[str] = contextvars.ContextVar("spend_about", default="")
+
+
+@contextmanager
+def spend_about(*, url: str = "", projects: Iterable[int] = ()) -> Iterator[None]:
+    """Name the page, or the campus, that this thread's paid calls are about in this block.
+
+    A page by the first twelve digits of its address's sha1, the name its saved text goes
+    by (`fetch.cache_path`); a campus as `#12`, a pair as `#12#34`. Given neither, what was
+    named around the block stands.
+    """
+    page = hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:12] if url else ""
+    before = _ABOUT.set(page or "".join(f"#{n}" for n in projects) or _ABOUT.get())
+    try:
+        yield
+    finally:
+        _ABOUT.reset(before)
+
+
 #: A command name that replaces argv's for the ledger: the loop director's calls are
 #: made by the loop's own process, whose argv says `run`.
 _COMMAND: list[str] = [""]
@@ -1000,43 +1024,23 @@ def _switch(settings: Settings, body: dict[str, Any], data: dict[str, Any]) -> s
 def record_spend(settings: Settings, data: dict[str, Any], model: str, *, switch: str = "") -> None:
     """Append one paid call's token counts to :data:`Settings.spend_ledger`.
 
-    Tab-separated: UTC time, pid, command, model, prompt tokens, completion tokens,
-    cached prompt tokens, uncached prompt tokens, stage (see :func:`spend_stage`;
-    `-` when none was set), and for a call sent with reasoning switched off, whether
-    it was (`off`) or came back reasoned all the same (`ignored`). Unknown counts are
-    written as 0 — the ledger is read by `awk` in a shell script, and an empty field
-    is one more thing for it to get wrong. `tracker.spend` turns the same lines into
-    money.
+    One line a call, tab-separated: UTC time, pid, command, model, prompt tokens,
+    completion tokens, cached prompt tokens, uncached prompt tokens, stage
+    (:func:`spend_stage`); then, when there is something to say, whether a call sent with
+    reasoning switched off was answered without it (`off`) or reasoned all the same
+    (`ignored`), and what the call was about (:func:`spend_about`). Unknown counts are 0
+    and an empty column before a full one is `-`, so that a line splits the same way by
+    any tool. `tracker.spend` reads it back, and turns it into money.
 
-    **A failure to write is logged, never raised.** The call has already been paid
-    for and its answer is in hand; losing the answer because a log file could not be
-    opened would be paying twice for one piece of bookkeeping.
+    The last column is what makes the cost of one page or one campus a fact. Matching
+    replies to pages by the clock tied 1,356 of 7,536 readings to a line.
     """
-    path = settings.spend_ledger
-    if path is None or not isinstance(data, dict):
+    if not isinstance(data, dict):
         return
     usage = data.get("usage") or {}
     hit, miss = cache_counts(usage)
-    fields = (
-        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        os.getpid(),
-        _command(),
-        data.get("model") or model,
-        usage.get("prompt_tokens") or 0,
-        usage.get("completion_tokens") or 0,
-        hit or 0,
-        miss or 0,
-        _STAGE[0] or "-",
-        *((switch,) if switch else ()),
-    )
-    line = "\t".join(str(value) for value in fields) + "\n"
-    try:
-        # One short write under a lock: `llm_concurrency` workers share a process,
-        # and O_APPEND keeps separate processes' lines whole.
-        with _LEDGER_LOCK, open(path, "a", encoding="utf-8") as handle:
-            handle.write(line)
-    except OSError as exc:
-        log.warning("could not append to the spend ledger %s: %s", path, exc)
+    counts = (usage.get("prompt_tokens"), usage.get("completion_tokens"), hit, miss)
+    _write_ledger(settings, data.get("model") or model, counts, _STAGE[0], switch)
 
 
 def record_search(settings: Settings, kind: str, *, model: str | None = None) -> None:
@@ -1052,23 +1056,38 @@ def record_search(settings: Settings, kind: str, *, model: str | None = None) ->
     """
     from tracker.spend import SEARCH_MODEL
 
+    _write_ledger(settings, model or SEARCH_MODEL, (0, 0, 0, 0), _STAGE[0] or kind)
+
+
+def _write_ledger(
+    settings: Settings, model: str, counts: Iterable[int | None], stage: str, switch: str = ""
+) -> None:
+    """One line, in the columns :func:`record_spend` lists.
+
+    **A failure to write is logged, never raised.** The call has already been paid
+    for and its answer is in hand; losing the answer because a log file could not be
+    opened would be paying twice for one piece of bookkeeping.
+    """
     path = settings.spend_ledger
     if path is None:
         return
-    fields = (
+    fields = [
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         os.getpid(),
         _command(),
-        model or SEARCH_MODEL,
-        0,
-        0,
-        0,
-        0,
-        _STAGE[0] or kind,
-    )
+        model,
+        *(count or 0 for count in counts),
+        stage or "-",
+    ]
+    if about := _ABOUT.get():
+        fields += [switch or "-", about]
+    elif switch:
+        fields.append(switch)
     try:
+        # One short write under a lock: `llm_concurrency` workers share a process,
+        # and O_APPEND keeps separate processes' lines whole.
         with _LEDGER_LOCK, open(path, "a", encoding="utf-8") as handle:
-            handle.write("\t".join(str(value) for value in fields) + "\n")
+            handle.write("\t".join(map(str, fields)) + "\n")
     except OSError as exc:
         log.warning("could not append to the spend ledger %s: %s", path, exc)
 
@@ -2582,6 +2601,7 @@ __all__ = [
     "providers_trouble",
     "ran_out_of_room",
     "reasoning_extractor",
+    "spend_about",
     "spend_command",
     "spend_stage",
     "split_thinking",

@@ -1220,7 +1220,7 @@ def read(
     wave and every page's answer is committed as it lands.
     """
     from tracker import judged
-    from tracker.llm import LLMJsonError, complete_json, parse_json_object
+    from tracker.llm import LLMJsonError, complete_json, parse_json_object, spend_about
 
     now = now or utcnow()
 
@@ -1228,7 +1228,8 @@ def read(
         return _Asked(page, question(page, known_rules(session, page.text)))
 
     def ask(asked: _Asked, _db: Session | None) -> Any:
-        return complete_json(extractor, system=SYSTEM, user=asked.user)
+        with spend_about(url=asked.page.url):
+            return complete_json(extractor, system=SYSTEM, user=asked.user)
 
     def apply(page: Page, _asked: _Asked, reply: Any) -> judged.Done:
         result = Read(page.url, page.title)

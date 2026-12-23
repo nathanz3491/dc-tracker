@@ -513,6 +513,10 @@ class Call:
     #: `ignored` when the provider reasoned, and billed it, all the same. "" for a call
     #: that asked for reasoning, and for every line before 2026-12-23.
     switch: str = ""
+    #: What the call was about: a page, by the first twelve digits of its address's sha1;
+    #: a campus, `#12`; a pair, `#12#34` (`llm.spend_about`). "" for a call about neither
+    #: (a batch of headlines, the rules of one place), and for every line before 12-24.
+    about: str = ""
 
     @property
     def tokens(self) -> int:
@@ -541,7 +545,11 @@ def _int(text: str) -> int:
 
 
 def parse(line: str) -> Call | None:
-    """One ledger line, or None for one too short to be a call."""
+    """One ledger line, or None for one too short to be a call.
+
+    The columns are `llm.record_spend`'s. Older lines have fewer, and a night's ledger
+    may hold lines of every length.
+    """
     parts = line.rstrip("\n").split("\t")
     if len(parts) < 8:
         return None
@@ -558,7 +566,8 @@ def parse(line: str) -> Call | None:
         cache_hit=_int(parts[6]),
         cache_miss=_int(parts[7]),
         stage=parts[8] if len(parts) > 8 and parts[8] != "-" else "",
-        switch=parts[9] if len(parts) > 9 else "",
+        switch=parts[9] if len(parts) > 9 and parts[9] != "-" else "",
+        about=parts[10] if len(parts) > 10 else "",
     )
 
 
