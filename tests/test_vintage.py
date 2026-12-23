@@ -181,6 +181,24 @@ def test_a_page_only_another_campus_cites_is_asked_about_this_one(session, tmp_p
     assert _skipped(session, pages, about=about, row=other.id) == [url], "asked and cited"
 
 
+def test_a_page_with_nothing_on_the_campus_asked_about_is_still_the_others(session, tmp_path):
+    """Marked as holding no campus, it was read again for the row that cites it; and named as
+    read by this prompt, it left the line of pages an older one read."""
+    url = "https://a.test/two-campuses"
+    reader = _project(session)
+    _cited(session, reader, url, PLAIN, tmp_path, by=OLD)
+    found = crawl.ExtractionOutcome(url=url, status="no_project", prompt=NEW)
+    row = session.scalar(select(IngestUrl).where(IngestUrl.url == url))
+
+    crawl.record_url(session, "r", found, focused=True)
+    assert (row.status, row.read_by, row.content_sha1 is None) == ("ok", OLD, False)
+    assert crawl.stale_by_prompt(session, stamp=NEW) == [url]
+
+    crawl.record_url(session, "r", found)
+    assert (row.status, row.read_by) == ("no_project", NEW), "asked about every campus on it"
+    assert crawl.stale_by_prompt(session, stamp=NEW) == []
+
+
 def test_a_skipped_page_keeps_the_status_its_read_left(session, tmp_path):
     """Recording it as `ok` would say a campus was found on a page that held none."""
     url = "https://a.test/none"

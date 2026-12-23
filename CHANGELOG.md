@@ -128,8 +128,9 @@ initial build of the v1 PRD.
   12-22, 15% of enrich's reading. It is asked again only for a row it names, by town, county
   or campus name. And the other way round: a page read for one campus is told to ignore every
   other, and was then skipped for a second campus it names, about eight times a night. Such a
-  page is now asked about each campus once. (`tracker/ingest/crawl.py` — `LastRead`, `unchanged_reads`;
-  `tracker/ingest/enrich.py` — `names_it`)
+  page is now asked about the second one too, and when it has nothing to say of that one it
+  stays settled for the first. (`tracker/ingest/crawl.py` — `LastRead`, `unchanged_reads`,
+  `record_url`; `tracker/ingest/enrich.py` — `names_it`)
 
 - **Half the nightly re-read now goes to articles behind rows still short of T2.** The
   re-read of articles an older prompt read took them oldest first, whatever rows they

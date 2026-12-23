@@ -4314,7 +4314,12 @@ def _origin(origins: dict[str, str] | None, url: str) -> str | None:
 
 
 def record_url(
-    session: Session, run_id: str, outcome: ExtractionOutcome, *, origin: str | None = None
+    session: Session,
+    run_id: str,
+    outcome: ExtractionOutcome,
+    *,
+    origin: str | None = None,
+    focused: bool = False,
 ) -> None:
     """Upsert the per-URL outcome.
 
@@ -4336,6 +4341,11 @@ def record_url(
     the retry pool. The failure is still recorded — `error`, `last_tried_at` and the
     streak move — but the status, the HTTP status and `content_sha1` stay the last
     good read's, which is also what change detection compares a fresh read against.
+
+    **So does a read that asked about one campus** (`focused`, :func:`focus_note`) and
+    found nothing to say of it. What the page says of the others, and their citations,
+    stand: marked as holding no campus, it was paid for again on their next turn. Nor is
+    such a read the others' reading under this prompt (`read_by`).
     """
     from tracker.ingest.discover import RETRYABLE_STATUSES
 
@@ -4363,9 +4373,10 @@ def record_url(
     row.attempts = (row.attempts or 0) + outcome.attempts
     row.error = error
     row.last_tried_at = now
-    if outcome.prompt and outcome.status in READ_STATUSES:
+    for_one = focused and row.status == "ok"
+    if outcome.prompt and outcome.status in READ_STATUSES and not for_one:
         row.read_by = outcome.prompt
-    if failed and row.status in SETTLED_STATUSES:
+    if (failed and row.status in SETTLED_STATUSES) or (for_one and outcome.status == "no_project"):
         session.flush()
         return
     row.status = outcome.status
@@ -5307,7 +5318,9 @@ def run(
             if upsert.duplicate_of is not None:
                 report.duplicates_flagged += 1
 
-        record_url(session, run_id, outcome, origin=_origin(origins, outcome.url))
+        record_url(
+            session, run_id, outcome, origin=_origin(origins, outcome.url), focused=bool(focus)
+        )
         _checkpoint(session, dry_run)
 
     if over:
