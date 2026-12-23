@@ -8,7 +8,7 @@ import io
 from rich.console import Console
 from typer.testing import CliRunner
 
-from tracker import loopstatus
+from tracker import loopstatus, overnight
 
 LOG = """\
 [2026-11-01 18:01:00] overnight starting  (pid 11)
@@ -177,6 +177,27 @@ def test_cli_reads_the_log_beside_the_database(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["loop"])
     assert result.exit_code == 0, result.output
     assert "nightly loop" in result.output
+
+
+def test_the_history_reaches_into_the_month_before(tmp_path):
+    """A month's first night moves the ones before it out of the log, and the past nights
+    shown beside tonight's are mostly theirs (`overnight.rotate_log`)."""
+    log = tmp_path / "overnight.log"
+    days = [dt.date(2026, 10, 25) + dt.timedelta(days=n) for n in range(40)]
+    log.write_text(
+        "".join(
+            f"[{day} 18:01:00] overnight starting  (pid 3)\n"
+            f"[{day} 20:21:00] overnight complete — 140m, ¥2.00\n"
+            for day in days
+        ),
+        encoding="utf-8",
+    )
+    whole = loopstatus.read_log(log)
+    overnight.rotate_log(log, dt.date(2026, 12, 3))
+    young = loopstatus.read_log(log)
+    assert [n.started for n in young] == [n.started for n in whole[-len(young) :]]
+    assert len(young) > loopstatus.NIGHTS_SHOWN, "tonight, and as many before it as are shown"
+    assert young[0].started.month == 11, "and October's file is not read for them"
 
 
 def test_cli_without_a_log_points_at_the_host(tmp_path, monkeypatch):

@@ -466,6 +466,9 @@ class Risk(Base):
         CheckConstraint("delay_days IS NULL OR delay_days >= 0", name="ck_risk_delay_days"),
         CheckConstraint("resolved_at IS NULL OR status <> 'open'", name="ck_risk_resolved_at"),
         Index("ix_risk_project_id", "project_id"),
+        # One campus's open obstacles: with the two single-column indexes alone SQLite
+        # read nearly every open obstacle there is to find them (migration 0062).
+        Index("ix_risk_project_status", "project_id", "status"),
         Index("ix_risk_category", "category"),
         Index("ix_risk_status", "status"),
         Index("ix_risk_created_at", "created_at"),

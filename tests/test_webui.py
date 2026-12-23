@@ -207,6 +207,27 @@ def test_the_light_index_always_carries_risks(server):
         assert isinstance(project["risks"], list)
 
 
+def test_the_light_index_carries_open_obstacles_and_the_project_page_all(server, seeded_db):
+    """The map and the capex breakdown ask only what is open. Obstacles were half of the
+    payload every visit loads first, and 1,656 of the 6,008 sent on 2026-12-23 were
+    closed; a closed one is drawn on the campus's own page, which loads its own."""
+    from sqlalchemy import select
+
+    from tracker.db import open_db
+    from tracker.models import Risk
+
+    with session_scope(open_db(seeded_db, readonly=False)) as session:
+        project_id = session.scalars(select(Risk.project_id)).one()
+        said = {"project_id": project_id, "severity": "blocking", "summary": "Settled."}
+        session.add(Risk(category="water", status="resolved", **said))
+        session.add(Risk(category="permitting", status="superseded", **said))
+    address, _ = server
+    [listed] = request(address, "/api/dataset")[1]["projects"]
+    assert [(r["category"], r["status"]) for r in listed["risks"]] == [("transmission", "open")]
+    page = request(address, f"/api/project?id={project_id}")[1]["project"]
+    assert {r["status"] for r in page["risks"]} == {"open", "resolved", "superseded"}
+
+
 def test_a_table_row_carries_the_two_things_the_page_cannot_compute(server):
     """Moved off /api/dataset with the rest of the per-project detail.
 
@@ -619,8 +640,47 @@ def test_the_publishers_route_answers_who_decided(server):
     assert status == 200
     assert data["sources"]["citations"] >= 0
     assert data["sources"]["publishers"] >= 0
-    for host in data["sources"]["top"]:
+    for host in data["sources"]["deciding"]:
         assert host["host"]
+
+
+def test_every_publisher_that_decides_a_value_is_credited(server, seeded_db):
+    """The page divides by the total it is given. It was sent the top eight and took
+    their sum: on 2026-12-23 it said 41% of the values rest on one publisher where 13%
+    do, and "nothing here rests on it yet" beside 1,505 that do decide values."""
+    from tracker import sources
+    from tracker.db import open_db
+
+    with session_scope(open_db(seeded_db, readonly=False)) as session:
+        for n in range(12):
+            upsert_record(
+                session,
+                IngestRecord(
+                    project={
+                        "company": f"Co {n}",
+                        "name": f"Site {n}",
+                        "city": f"T{n}",
+                        "state": "TX",
+                    },
+                    sources=[
+                        SourceRecord(
+                            url=f"https://paper-{n}.example/story",
+                            source_type="trade_press",
+                            fetched_at=T0,
+                            claims={"name": f"Site {n}", "company": f"Co {n}", "mw_planned": 100.0},
+                            quotes={"mw_planned": "a 100 MW campus"},
+                        )
+                    ],
+                ),
+            )
+    address, _ = server
+    said = request(address, "/api/publishers")[1]["sources"]
+    with session_scope(open_db(seeded_db), commit=False) as session:
+        survey = sources.survey(session)
+    assert len(said["deciding"]) == sum(1 for h in survey.hosts if h.decisive) > 8
+    assert sum(h["decisive"] for h in said["deciding"]) == said["decisions"] == survey.decisions
+    counts = [h["decisive"] for h in said["deciding"]]
+    assert counts == sorted(counts, reverse=True), "the page takes the first as the leader"
 
 
 def _statements_for(address, path) -> int:
@@ -5036,9 +5096,129 @@ def test_the_citations_list_is_publishers_until_one_is_opened(server):
     article = group["loaded"][0]
     assert article["url"] and article["publisher"] == "microsoft.com"
     assert article["projects"] and article["projects"][0]["id"]
-    # Not the excerpt and not the claims blob: neither is rendered, and together
-    # they are most of a source row.
-    assert "excerpt" not in article and "claims" not in article
+    # Not the sentences, the excerpt or the claims blob: none is drawn in a list, and
+    # together they are most of a source row.
+    assert not {"quotes", "excerpt", "claims"} & set(article)
+
+
+def _articles(db, count: int) -> None:
+    """`count` articles on wire.example, one a day, each citing Fairwater; the first of
+    them cited by a second campus as well, which is one article still."""
+    from sqlalchemy import select
+
+    from tracker.db import open_db
+    from tracker.models import Project, Source
+
+    with session_scope(open_db(db, readonly=False)) as session:
+        first = session.scalars(select(Project)).one()
+        other = Project(
+            name="Annex", company="Microsoft", city="Racine", state="WI",
+            dedup_key="microsoft|city:racine|WI", phase="announced", confidence=1,
+        )  # fmt: skip
+        session.add(other)
+        session.flush()
+        for n in range(count):
+            for project in (first, other) if n == 0 else (first,):
+                session.add(
+                    Source(
+                        project_id=project.id,
+                        url=f"https://wire.example/story-{n:03}",
+                        source_type="trade_press",
+                        published_at=T0 + dt.timedelta(days=n),
+                        fetched_at=T0,
+                        excerpt=f"The {project.name} campus, story {n}: 50% leased.",
+                        fields="city" if project is other else "mw_planned",
+                        quotes=json.dumps(
+                            {"city": "in the city of Racine"}
+                            if project is other
+                            else {"mw_planned": f"story {n} says 900 MW"}
+                        ),
+                    )
+                )
+
+
+def test_a_search_sends_a_hundred_articles_and_says_how_many_there_are(server, seeded_db):
+    """The box searches as it is typed, and one letter brought back all 20,445 articles
+    matching it: 26 MB, 5 MB of it on the wire (2026-12-23)."""
+    from tracker.webui.dataset import SEARCH_SHOWN
+
+    _articles(seeded_db, 130)
+    address, _ = server
+    _status, found = request(address, "/api/articles?q=WIRE.example")
+    assert found["totals"]["matched"] == 130 and found["totals"]["shown"] == SEARCH_SHOWN == 100
+    [group] = found["publishers"]
+    assert group["host"] == "wire.example" and len(group["loaded"]) == group["articles"] == 100
+    sent = {a["url"] for a in group["loaded"]}
+    assert "https://wire.example/story-129" in sent, "the newest are the ones sent"
+    assert "https://wire.example/story-029" not in sent
+    assert not {"quotes", "excerpt"} & set(group["loaded"][0])
+
+    # Fewer than the limit: all of them, and the count says so.
+    _status, few = request(address, "/api/articles?q=story-12")
+    assert few["totals"]["matched"] == few["totals"]["shown"] == 10
+    # Every campus an article is cited by, whichever citation's words matched.
+    _status, one = request(address, "/api/articles?q=Annex+campus")
+    [article] = one["publishers"][0]["loaded"]
+    assert len(article["projects"]) == 2
+    # A wildcard is a character here too: "50%" is in every excerpt, "5%0" in none.
+    assert request(address, "/api/articles?q=story+1:+50%25")[1]["totals"]["matched"] == 1
+    assert request(address, "/api/articles?q=5%250")[1]["totals"]["matched"] == 0
+
+
+def test_an_article_is_counted_once_however_many_campuses_cite_it(server, seeded_db):
+    """Counted as citations the page said 25,931 articles where there are 20,448, and
+    named census.gov the publisher read most: one page, cited by 1,612 campuses."""
+    from sqlalchemy import select
+
+    from tracker.db import open_db
+    from tracker.models import Project, Source
+
+    _articles(seeded_db, 3)
+    with session_scope(open_db(seeded_db, readonly=False)) as session:
+        # A copy elsewhere, whose address names the publisher and is not theirs.
+        session.add(
+            Source(
+                project_id=session.scalars(select(Project.id)).first(),
+                url="https://mirror.test/wire.example/story-000",
+                source_type="general_media",
+                fetched_at=T0,
+            )
+        )
+    address, _ = server
+    _status, rest = request(address, "/api/articles")
+    listing = {g["host"]: g["articles"] for g in rest["publishers"]}
+    assert listing == {"wire.example": 3, "microsoft.com": 1, "mirror.test": 1}
+    assert rest["totals"]["articles"] == 5 and rest["totals"]["matched"] is None
+    assert {g["host"]: g["last_at"][:10] for g in rest["publishers"]}[
+        "wire.example"
+    ] == "2026-01-12"
+    [opened] = request(address, "/api/articles?host=wire.example")[1]["publishers"]
+    assert len(opened["loaded"]) == listing["wire.example"]
+
+
+def test_opening_an_article_brings_the_sentence_behind_each_field(server, seeded_db):
+    """The panel beside an article shows them, and never did: they were sent as text it
+    could not read, on every article of every list."""
+    _articles(seeded_db, 1)
+    address, _ = server
+    status, answer = request(address, "/api/articles?url=https%3A%2F%2Fwire.example%2Fstory-000")
+    article = answer["article"]
+    assert status == 200 and len(article["projects"]) == 2
+    assert article["fields"] == "mw_planned,city", "what each campus's citation of it supports"
+    assert article["quotes"] == {
+        "mw_planned": "story 0 says 900 MW",
+        "city": "in the city of Racine",
+    }
+    assert article["excerpt"].startswith("The Fairwater campus")
+    assert request(address, "/api/articles?url=https%3A%2F%2Felsewhere.example%2F")[0] == 404
+
+
+def test_the_sources_page_says_the_first_hundred_of_how_many():
+    """And reads only what the routes above send."""
+    page = (assets.STATIC_ROOT / "app.js").read_text(encoding="utf-8")
+    assert '`The first ${totals.shown} of ${plural(totals.matched, "article")} that match' in page
+    assert "sources?.deciding" in page and "sources?.top" not in page
+    assert "/api/articles?url=${encodeURIComponent(url)}" in page
 
 
 def test_searching_the_citations_reaches_inside_the_articles(server):

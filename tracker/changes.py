@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tracker import snapshots
 from tracker.confidence import DERIVED_PREFIX
 from tracker.db import make_engine, session_scope
 from tracker.models import Project
@@ -322,13 +323,14 @@ def _same_county(claimed: Any, stored: Any) -> bool:
 
 
 def _snapshot_rows(path: Path) -> dict[int, Any]:
-    engine = make_engine(path, readonly=True)
-    try:
-        with session_scope(engine, commit=False) as s:
-            columns = [getattr(Project, name) for name in _COLUMNS]
-            return {row.id: row for row in s.execute(select(*columns)).all()}
-    finally:
-        engine.dispose()
+    with snapshots.opened(path) as file:
+        engine = make_engine(file, readonly=True)
+        try:
+            with session_scope(engine, commit=False) as s:
+                columns = [getattr(Project, name) for name in _COLUMNS]
+                return {row.id: row for row in s.execute(select(*columns)).all()}
+        finally:
+            engine.dispose()
 
 
 def diff(snapshot: Path, session: Session) -> Changes:

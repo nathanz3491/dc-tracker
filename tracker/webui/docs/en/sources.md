@@ -16,12 +16,12 @@ One card per publisher, ordered by how many stored values it decides, then by ho
 
 - the publisher's site;
 - **N stored values rest on it**, and its share of all of them — or *nothing here rests on it yet*;
-- how many of its articles were read;
+- how many of its articles were read (an article several campuses cite counts once);
 - in amber, **N over a disagreeing source**: how many of its values were kept where another source said something different. These are the figures worth checking.
 
 **show** lists its articles: date, address, which fields each supports, and how many campuses cite it.
 
-**Filter by publisher or URL…** narrows the list. It also searches the stored excerpts, so a distinctive phrase finds its article.
+**Filter by publisher or URL…** narrows the list. It also searches the stored excerpts, so a distinctive phrase finds its article. A search shows the newest 100 articles that match, with a line saying how many there are in all; type more to narrow it. The tiles are about every publisher, so they step aside while you search.
 
 ## Reading an article
 

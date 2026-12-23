@@ -433,25 +433,46 @@ def _milestones_and_obstacles(session: Session, project: Project) -> tuple[list,
     return events, risks
 
 
-def rebuild(session: Session, project: Project) -> int:
-    """Replace one campus's statements with what its sources say now. Returns rows."""
-    # `fetch`, not the default `evaluate`: both drop the deleted statements from the
-    # session, but `evaluate` finds them by testing every object the session holds
-    # against the WHERE clause in Python — 17,000 objects per campus during a
-    # whole-table `backfill derive`, which was 11 of its 29 seconds. `fetch` asks
-    # the database which ids it deleted and looks those up. The session is flushed
-    # before either runs, so the two cannot disagree about which rows match.
-    session.execute(
-        delete(Fact).where(Fact.project_id == project.id),
-        execution_options={"synchronize_session": "fetch"},
-    )
+def _stored(session: Session, project: Project) -> list[tuple[Any, ...]]:
+    """One campus's statements as the table holds them, in the order written."""
+    columns = [getattr(Fact, name) for name in _STATEMENT_COLUMNS]
+    rows = session.execute(select(*columns).where(Fact.project_id == project.id).order_by(Fact.id))
+    return [_comparable(row) for row in rows]
+
+
+def _due(session: Session, project: Project) -> list[dict[str, Any]]:
+    """One campus's statements as its sources make them now: the rows to store."""
     events, risks = _milestones_and_obstacles(session, project)
-    rows = statements(project, events=events, risks=risks)
-    if rows:
+    return [{**_CAMPUS_ONLY, **row} for row in statements(project, events=events, risks=risks)]
+
+
+def rebuild(session: Session, project: Project) -> int:
+    """Make one campus's stored statements what its sources say now. Returns rows.
+
+    **Rows that would come out identical are left alone.** The nightly loop re-derives
+    every campus four to six times and nearly always changes a handful, yet each pass
+    deleted and re-inserted the lot: on the 2026-12-23 copy, 260,766 statements and
+    84 MB of write-ahead log for a pass that changed no campus, and every statement a
+    new id. Compared first, the same pass rewrites none of the 1,885 and logs 2.7 MB.
+    Compared in the order written, not only as a set, because that order is what the
+    readers are given (`campus_statements`).
+    """
+    rows = _due(session, project)
+    if _stored(session, project) != [_comparable(row) for row in rows]:
+        # `fetch`, not the default `evaluate`: both drop the deleted statements from the
+        # session, but `evaluate` finds them by testing every object the session holds
+        # against the WHERE clause in Python — 17,000 objects per campus during a
+        # whole-table `backfill derive`, which was 11 of its 29 seconds. `fetch` asks
+        # the database which ids it deleted and looks those up. The session is flushed
+        # before either runs, so the two cannot disagree about which rows match.
         session.execute(
-            Fact.__table__.insert(),
-            [{"project_id": project.id, **_CAMPUS_ONLY, **row} for row in rows],
+            delete(Fact).where(Fact.project_id == project.id),
+            execution_options={"synchronize_session": "fetch"},
         )
+        if rows:
+            session.execute(
+                Fact.__table__.insert(), [{"project_id": project.id, **row} for row in rows]
+            )
     # A set `preload` read before this write is the old one. Forgotten, the next
     # reader in this transaction — an export straight after an ingest — reads what
     # was just written. And the campus is current, so the commit need not rebuild it.
@@ -524,14 +545,11 @@ def drifted(session: Session, projects: Iterable[Project] | None = None) -> list
     session.flush()
     if projects is None:
         projects = session.scalars(select(Project).order_by(Project.id)).all()
-    columns = [getattr(Fact, name) for name in _STATEMENT_COLUMNS]
     out = []
     for project in projects:
         session.expire(project, ["sources", "blocks", "parties"])
-        stored = session.execute(select(*columns).where(Fact.project_id == project.id)).all()
-        events, risks = _milestones_and_obstacles(session, project)
-        fresh = [{**_CAMPUS_ONLY, **row} for row in statements(project, events=events, risks=risks)]
-        if sorted(map(_comparable, stored), key=repr) != sorted(map(_comparable, fresh), key=repr):
+        due = [_comparable(row) for row in _due(session, project)]
+        if sorted(_stored(session, project), key=repr) != sorted(due, key=repr):
             out.append(project.id)
     return out
 

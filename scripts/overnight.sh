@@ -22,8 +22,8 @@
 #   * the read of tonight's money allowance (`tracker.spend allowance`, over every
 #     ledger beside tonight's), handed to the loop, which falls back to ¥15 when it
 #     reads nothing;
-#   * the `tee` into data/runs/overnight.log, so the loop and every phase it runs
-#     write to one stream;
+#   * the stream into data/runs/overnight.log, which the loop and every phase it runs
+#     write to, and the month's end of that file — see THE LOG below;
 #   * THE COPY. The night runs from its own copy of the code, not from the checkout
 #     — see THE NIGHT'S CODE below.
 #
@@ -55,6 +55,13 @@
 # commit that changes a migration or the dependencies, never deploys 17:55-18:05, and
 # leaves `tracker init` until the night ends. No copy is kept: a night's code is its
 # commit, which the log names and git can re-create.
+#
+# THE LOG. data/runs/overnight.log holds this month's nights; the first start of a new
+# month moves the earlier ones into overnight-YYYYMM.log beside it (`rotate_log` in
+# tracker/overnight.py). Started by hand the night is shown and logged both. Started by
+# launchd its stdout is a file already (overnight.launchd.log), and everything went into
+# the two of them: 107 MB each by 2026-12-23. So when stdout is a file it is given one
+# line, saying where the night's log is, and the log alone gets the night.
 
 set -euo pipefail
 
@@ -227,9 +234,9 @@ run_night() {
   return "$status"
 }
 
-# Started again from the copy: the lock is already this pid's, and stdout is already
-# the log's `tee`. Everything the night runs imports the copy; everything it reads or
-# writes is the checkout's.
+# Started again from the copy: the lock is already this pid's, and stdout already goes
+# to the log. Everything the night runs imports the copy; everything it reads or writes
+# is the checkout's.
 if [ -n "${OVERNIGHT_FROZEN:-}" ]; then
   trap 'rm -rf "$LOCK"' EXIT
   ALLOWANCE="${OVERNIGHT_ALLOWANCE:-}"
@@ -243,6 +250,12 @@ fi
 "$PY" -m tracker.overnight check "$@" || exit 2
 
 mkdir -p "$(dirname "$LOG")"
+# Past months out of the log before tonight's is opened, and never under a running night,
+# which goes on writing to the file it opened wherever that file has gone.
+ROTATED=""
+if [ ! -d "$LOCK" ] || [ "$(lock_holder)" = "stale" ]; then
+  ROTATED="$("$PY" -m tracker.overnight rotate "$LOG" 2>&1)" || true
+fi
 # One ledger per night, so the tally reads only this run's calls — summing a shared
 # file made a second night start at the first night's total. Exported, so every
 # `tracker` child appends to it. The name is `ledger_name` in tracker/overnight.py,
@@ -253,7 +266,13 @@ export TRACKER_SPEND_LEDGER="${TRACKER_SPEND_LEDGER:-$(dirname "$LOG")/overnight
 # night's log. Empty when it cannot be read at all; the loop then falls back, and
 # `--cny` overrides it either way.
 ALLOWANCE="$("$PY" -m tracker.spend allowance "$(dirname "$LOG")" 2>>"$LOG" || true)"
-exec > >(tee -a "$LOG") 2>&1
+if [ -f /dev/stdout ]; then
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] a night is starting; its log is $LOG"
+  exec >>"$LOG" 2>&1
+else
+  exec > >(tee -a "$LOG") 2>&1
+fi
+[ -z "$ROTATED" ] || echo "$ROTATED"
 
 take_lock || exit 1
 trap 'rm -rf "$LOCK"' EXIT

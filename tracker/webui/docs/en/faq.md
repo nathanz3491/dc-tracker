@@ -58,7 +58,7 @@ It is updated every evening; **last crawl** on [Updates](updates) shows when new
 
 ## Is the tracker down?
 
-The [status page]({{status}}) says whether the console, the API and the documentation are answering, checked every few minutes, with 90 days of history and every outage and restart listed. It is public, so it works without signing in.
+The [status page]({{status}}) says whether the console, the API and the documentation are answering, checked every few minutes, with 90 days of history and every outage, every restart and every console page that could not be shown listed. It is public, so it works without signing in.
 
 ## Can I download the data?
 

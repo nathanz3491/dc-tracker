@@ -79,8 +79,8 @@ That is not the gate's real recall and must not be quoted as one. A record arriv
 from a crawl carries a name, `dedup.looks_like_the_same_site` uses it, and on the
 evidence above that branch is what catches the cross-company half. Measuring the gate
 honestly needs a snapshot taken *before* a merge, where both rows still exist —
-`--before` takes one, and the backups `scripts/overnight.sh` writes before folding are
-where it comes from.
+`--db` takes one, and the backups the nightly loop writes before folding are where it
+comes from (one over two weeks old is compressed: `gunzip -k` it first).
 
 ## The negatives say where the judgement matters
 

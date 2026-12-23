@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tracker import __version__
@@ -40,6 +41,7 @@ from tracker.vocab import (
     SOURCE_TYPES,
     TRACKED_FIELDS,
 )
+from tracker.webui import faults
 
 log = logging.getLogger(__name__)
 
@@ -604,6 +606,43 @@ def _name_buyers(payload: dict[str, Any], named: list[Any], names: Any) -> None:
         payload["customer_slug"] = None
 
 
+def _without_evidence(project: Any, *, claims: bool) -> dict[str, Any]:
+    """`export.to_json_object`'s shape from the campus's own columns, nothing derived.
+
+    What a campus is shown as when that object cannot be built at all. Every value it
+    holds reads 待确认: who vouches for a value is the thing that could not be read, and
+    a figure must never look quoted because its evidence failed to load.
+    """
+    columns = (
+        "id", "name", "company", "customer", "city", "county", "state", "country", "lat",
+        "lon", "mw_planned", "mw_built", "mw_planned_basis", "mw_built_basis",
+        "h200_equivalent", "investment_usd", "phase", "blocker", "notes", "confidence",
+        "dedup_key",
+    )  # fmt: skip
+    dates = ("first_announced", "expected_online", "created_at", "updated_at", "last_verified_at")
+    held = [f for f in TRACKED_FIELDS if getattr(project, f, None) is not None]
+    unread = {
+        "tier": "unconfirmed",
+        "quote": None,
+        "quote_is_exact": False,
+        "source_url": None,
+        "source_index": None,
+        "via": "the evidence behind it could not be read",
+    }
+    return {
+        **{name: getattr(project, name) for name in columns},
+        **{name: iso(getattr(project, name)) for name in dates},
+        "basis": dict.fromkeys(held, "unconfirmed"),
+        "prov": {field: dict(unread) for field in held},
+        **({"claims_by_field": {}} if claims else {}),
+        "standing": {"tracks": [], "binding_blocker": None, "watch_for": None, "timeline": []},
+        "company_key": None,
+        "suspected_delay": None,
+        "accounting": None,
+        **{name: [] for name in ("sources", "events", "risks", "blocks", "parties", "sections")},
+    }
+
+
 def project_payload(project: Any, *, claims: bool = False, names: Any = None) -> dict[str, Any]:
     """One project as the console reads it: the export shape, plus what the page adds.
 
@@ -612,6 +651,12 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     page, and both have to agree about what a project *is* — two copies of this
     decoration would drift, and the page would then show a different `filled`
     count or a different obstacle rationale than the row the reader clicked.
+
+    **Each part is built on its own** (`faults.part`), so one that fails costs this
+    campus that part and not the table: from 2026-12-18 to 12-23 one campus's note
+    could not be worded and the Projects page failed for everybody. `short` then lists
+    what the campus is shown without, and is absent otherwise. Each part's keys are set
+    first to what they read as when it is missing, since the page draws every one.
 
     `claims` is the one thing they legitimately differ on. `claims_by_field` is
     48% of the list payload — 9.2 MB of 19 MB across 300 projects — for a table
@@ -622,10 +667,22 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     passes in rather than have every row count the fleet's spellings again.
     """
     names = _names(project, names)
-    payload = to_json_object(project, claims=claims)
-    payload["iso"] = _iso_of(project)
-    payload["nulls"] = _nulls(project)
-    payload["unconfirmed_because"] = _unconfirmed_because(project)
+    try:
+        payload = to_json_object(project, claims=claims)
+    except SQLAlchemyError:
+        raise
+    except Exception as exc:
+        payload = _without_evidence(project, claims=claims)
+        faults.lost(project, payload, "evidence and history", exc)
+    payload["iso"] = None
+    with faults.part(project, payload, "the grid operator"):
+        payload["iso"] = _iso_of(project)
+    payload["nulls"] = {}
+    with faults.part(project, payload, "the reasons for empty fields"):
+        payload["nulls"] = _nulls(project)
+    payload["unconfirmed_because"] = {}
+    with faults.part(project, payload, "the reasons for unconfirmed values"):
+        payload["unconfirmed_because"] = _unconfirmed_because(project)
     payload["filled"] = sum(1 for f in TRACKED_FIELDS if getattr(project, f, None) is not None)
     # Whether the accelerator count is a source's own figure rather than a
     # restatement of capacity. Asked of the citations, which are where the answer
@@ -634,72 +691,91 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
     # Python's `round` takes it to even — so a 16.25 MW campus was labelled "stated
     # by a source" on the strength of a rounding difference. One question, one
     # answer, asked where the evidence is.
-    payload["h200_cited"] = "h200_equivalent" in cited_fields(getattr(project, "sources", ()) or ())
+    payload["h200_cited"] = False
+    with faults.part(project, payload, "the origin of the accelerator count"):
+        payload["h200_cited"] = "h200_equivalent" in cited_fields(
+            getattr(project, "sources", ()) or ()
+        )
     # Why this obstacle and not the other twenty-six. Computed by the module
     # that picked it, so the explanation cannot name a different risk than the
     # column holds.
-    payload["blocker_rationale"] = blocker_rationale(project)
-    # Where the company names link: `/companies/<slug>` (`tracker.company`). From
-    # the same key a watchlist entry matches on, so the link and a watch on that
-    # name lead to the same campuses.
-    payload["company_slug"] = company_slug(company_key(project.company))
-    payload["customer_slug"] = (
-        company_slug(customer_key(project.customer)) if customer_key(project.customer) else None
-    )
-    # What the page prints for them: one name per company, however this row's
-    # source spelled it. `company` and `customer` stay the source's own words —
-    # the project page shows them beside the name when they differ.
-    payload["company_name"] = names.company(project.company)
-    payload["customer_name"] = names.customer(project.customer)
-    payload["customer_former"] = _former_customer(project, names)
-    # Every party under its company's one name too: "DPR" and "DPR Construction" on
-    # one campus are one party (`parties._folded`), and it reads as the company the
-    # rest of the console names. The source's spelling rides along for the popover.
-    for party in payload.get("parties") or ():
-        shown = names.of_key(party.get("key"), party.get("name"))
-        if shown and shown != party.get("name"):
-            party["spelling"], party["name"] = party.get("name"), shown
-    # The page's summary (client review, 2026-10-21): how likely the campus is to
-    # miss its date, and every buyer the site names. Both are the readings the
-    # company page and Capex already make — `supply.delay_risk` and
-    # `parties.named_buyers` — so the project page cannot call a campus low risk
-    # while its company's supply table calls it high, or name one buyer where
-    # Capex declined to choose between three.
-    today = delays_mod.as_of()
-    late = delays_mod.suspected_delay(project, today=today)
-    payload["delay_risk"] = delay_risk(project, today=today, suspected=late).as_json()
-    payload["still_to_come"] = still_to_come(project, today=today, suspected=late)
-    # The online date as its source stated it ("Q3 2026"), which the page cannot
-    # rebuild from a stored first-of-the-period day without guessing the period.
-    payload["expected_online_stated"] = (
-        delays_mod.stated(project.expected_online, project.expected_online_precision)
-        if project.expected_online is not None
-        else None
-    )
-    named = parties_mod.named_buyers(project.parties)
-    payload["buyers"] = [
-        {"name": names.customer(party.name), "slug": company_slug(customer_key(party.name))}
-        for party in named
-    ]
-    _name_buyers(payload, named, names)
+    payload["blocker_rationale"] = None
+    with faults.part(project, payload, "the choice of main obstacle"):
+        payload["blocker_rationale"] = blocker_rationale(project)
+    payload["company_slug"] = payload["customer_slug"] = None
+    payload["company_name"], payload["customer_name"] = project.company, project.customer
+    payload["customer_former"] = None
+    with faults.part(project, payload, "the names companies go by"):
+        # Where the company names link: `/companies/<slug>` (`tracker.company`). From
+        # the same key a watchlist entry matches on, so the link and a watch on that
+        # name lead to the same campuses.
+        payload["company_slug"] = company_slug(company_key(project.company))
+        payload["customer_slug"] = (
+            company_slug(customer_key(project.customer)) if customer_key(project.customer) else None
+        )
+        # What the page prints for them: one name per company, however this row's
+        # source spelled it. `company` and `customer` stay the source's own words —
+        # the project page shows them beside the name when they differ.
+        payload["company_name"] = names.company(project.company)
+        payload["customer_name"] = names.customer(project.customer)
+        payload["customer_former"] = _former_customer(project, names)
+        # Every party under its company's one name too: "DPR" and "DPR Construction" on
+        # one campus are one party (`parties._folded`), and it reads as the company the
+        # rest of the console names. The source's spelling rides along for the popover.
+        for party in payload.get("parties") or ():
+            shown = names.of_key(party.get("key"), party.get("name"))
+            if shown and shown != party.get("name"):
+                party["spelling"], party["name"] = party.get("name"), shown
+    payload["delay_risk"] = {"level": "unknown", "reasons": ["This could not be worked out."]}
+    payload["still_to_come"] = payload["expected_online_stated"] = None
+    with faults.part(project, payload, "the delay reading"):
+        # The page's summary (client review, 2026-10-21): how likely the campus is to
+        # miss its date, and every buyer the site names. Both are the readings the
+        # company page and Capex already make — `supply.delay_risk` and
+        # `parties.named_buyers` — so the project page cannot call a campus low risk
+        # while its company's supply table calls it high, or name one buyer where
+        # Capex declined to choose between three.
+        today = delays_mod.as_of()
+        late = delays_mod.suspected_delay(project, today=today)
+        payload["delay_risk"] = delay_risk(project, today=today, suspected=late).as_json()
+        payload["still_to_come"] = still_to_come(project, today=today, suspected=late)
+        # The online date as its source stated it ("Q3 2026"), which the page cannot
+        # rebuild from a stored first-of-the-period day without guessing the period.
+        payload["expected_online_stated"] = (
+            delays_mod.stated(project.expected_online, project.expected_online_precision)
+            if project.expected_online is not None
+            else None
+        )
+    payload["buyers"], payload["customer_shared"] = [], False
+    with faults.part(project, payload, "the buyers"):
+        named = parties_mod.named_buyers(project.parties)
+        payload["buyers"] = [
+            {"name": names.customer(party.name), "slug": company_slug(customer_key(party.name))}
+            for party in named
+        ]
+        _name_buyers(payload, named, names)
     # The relationships this campus does not yet close (勾稽关系, `tracker/invariants.py`),
     # read from the campus alone: tranches that describe it twice, a phase naming no
     # facility, dates out of order. Held ones are refused on write and never appear.
     from tracker import invariants as invariants_mod
 
-    payload["relations"] = [
-        {
-            "key": invariant.key,
-            "statement": invariant.statement,
-            "zh": invariant.zh,
-            "detail": violation.detail,
-            "mw": round(violation.mw, 1),
-        }
-        for invariant, violation in invariants_mod.campus_breaks(
-            project, kind=invariants_mod.REPORTED
-        )
-    ]
-    _split_serving(payload)
+    payload["relations"] = []
+    with faults.part(project, payload, "the check of how figures relate"):
+        payload["relations"] = [
+            {
+                "key": invariant.key,
+                "statement": invariant.statement,
+                "zh": invariant.zh,
+                "detail": violation.detail,
+                "mw": round(violation.mw, 1),
+            }
+            for invariant, violation in invariants_mod.campus_breaks(
+                project, kind=invariants_mod.REPORTED
+            )
+        ]
+    payload["serving"] = []
+    with faults.part(project, payload, "power plants set apart from tranches"):
+        _split_serving(payload)
     return payload
 
 
@@ -877,11 +953,17 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
     say when an obstacle is blocking a campus, so every row here carries `risks`,
     even when it is empty, and the test suite pins that.
 
+    **Open obstacles only.** The map and the capex breakdown are the two readers of
+    the list, and both ask only what is open; a closed one is drawn on the campus's own
+    page, which loads its own. Obstacles were half of this payload, and 1,656 of the
+    6,008 sent were closed.
+
     Read with a bare select rather than `export.fetch_projects`, which eagerly
     loads sources, events, blocks and parties — the four things this deliberately
     does not send.
     """
     from tracker.models import Event, Project, ProjectParty, Risk, Source
+    from tracker.vocab import OPEN_RISK_STATUS
 
     projects = list(
         session.scalars(
@@ -889,10 +971,11 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
         )
     )
     risks: dict[int, list[dict[str, Any]]] = {}
-    for risk in session.scalars(select(Risk)):
-        risks.setdefault(risk.project_id, []).append(
-            {field: getattr(risk, field) for field in RISK_LIST_FIELDS}
-        )
+    said = [getattr(Risk, field) for field in RISK_LIST_FIELDS]
+    for project_id, *values in session.execute(
+        select(Risk.project_id, *said).where(Risk.status == OPEN_RISK_STATUS).order_by(Risk.id)
+    ):
+        risks.setdefault(project_id, []).append(dict(zip(RISK_LIST_FIELDS, values, strict=True)))
     counts = dict(
         session.execute(
             select(Source.project_id, func.count(Source.id)).group_by(Source.project_id)
@@ -935,25 +1018,34 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
         row["updated_at"] = iso(project.updated_at)
         row["risks"] = risks.get(project.id, [])
         row["delays"] = delays.get(project.id, [])
-        found = late.get(project.id)
-        row["suspected_delay"] = found.as_json() if found is not None else None
         row["n_sources"] = counts.get(project.id, 0)
-        # Who the company is, not how this row's source spelled it: the name every
-        # page prints, and the key (as its slug) the watch picker groups on. The
-        # picker grouped the stored strings and offered NTT eight times.
-        tenant = customer_key(project.customer)
-        row["company_name"] = names.company(project.company)
-        row["company_slug"] = company_slug(company_key(project.company))
-        row["customer_name"] = names.customer(project.customer)
-        row["customer_slug"] = company_slug(tenant) if tenant else None
-        row["customer_former"] = (
-            _former_customer(
-                SimpleNamespace(customer=project.customer, parties=gone[project.id]), names
+        # Built on their own, as in `project_payload`: every view opens with this list,
+        # so one campus it cannot word would otherwise close the whole console.
+        row["suspected_delay"] = None
+        with faults.part(project, row, "the delay reading"):
+            found = late.get(project.id)
+            row["suspected_delay"] = found.as_json() if found is not None else None
+        row["company_name"], row["customer_name"] = project.company, project.customer
+        row["company_slug"] = row["customer_slug"] = row["customer_former"] = None
+        with faults.part(project, row, "the names companies go by"):
+            # Who the company is, not how this row's source spelled it: the name every
+            # page prints, and the key (as its slug) the watch picker groups on. The
+            # picker grouped the stored strings and offered NTT eight times.
+            tenant = customer_key(project.customer)
+            row["company_name"] = names.company(project.company)
+            row["company_slug"] = company_slug(company_key(project.company))
+            row["customer_name"] = names.customer(project.customer)
+            row["customer_slug"] = company_slug(tenant) if tenant else None
+            row["customer_former"] = (
+                _former_customer(
+                    SimpleNamespace(customer=project.customer, parties=gone[project.id]), names
+                )
+                if project.id in gone
+                else None
             )
-            if project.id in gone
-            else None
-        )
-        _name_buyers(row, parties_mod.named_buyers(customers.get(project.id, [])), names)
+        row["customer_shared"] = False
+        with faults.part(project, row, "the buyers"):
+            _name_buyers(row, parties_mod.named_buyers(customers.get(project.id, [])), names)
         rows.append(row)
     return rows
 
@@ -1025,20 +1117,61 @@ def capex(session: Session) -> dict[str, Any]:
     return _capex(session)
 
 
-#: What an article row carries. `excerpt` is deliberately absent from the row —
-#: it is a paragraph per source and the list shows a URL — but it *is* searched,
-#: because the browser's filter searched it and a search that silently stopped
+#: Articles one search sends, the newest first. Without a limit one letter typed into the
+#: box matched 20,445 of the 20,448 articles and sent 26 MB, 5 MB of it on the wire
+#: (2026-12-23).
+SEARCH_SHOWN: Final = 100
+
+#: What an article's row in a list carries. Neither its sentences nor its excerpt: a list
+#: shows an address and what it supports, and the sentences were 70% of what a search
+#: sent. Both come with the article once it is opened (:func:`article`). The excerpt *is*
+#: searched, because the browser's filter searched it and a search that silently stopped
 #: looking somewhere is a search that lies.
-ARTICLE_FIELDS: tuple[str, ...] = ("url", "source_type", "fields", "quotes")
+ARTICLE_FIELDS: tuple[str, ...] = ("url", "source_type", "fields")
+
+#: Addresses per `IN (...)`, under SQLite's bound-parameter limit.
+_CHUNK: Final = 500
 
 
-def _article_row(source: Any, host: str) -> dict[str, Any]:
-    row = {field: getattr(source, field, None) for field in ARTICLE_FIELDS}
-    row["published_at"] = iso(source.published_at)
-    row["fetched_at"] = iso(source.fetched_at)
-    row["publisher"] = host
-    row["projects"] = []
-    return row
+def _article_rows(session: Session, urls: list[str]) -> list[dict[str, Any]]:
+    """The articles at `urls`, each once, with every campus that rests on it.
+
+    One article routinely cites several projects — 25,931 citations over 20,448
+    addresses — and the page wants the article once.
+    """
+    from sqlalchemy.orm import selectinload
+
+    from tracker.company import display_names
+    from tracker.models import Source
+    from tracker.sources import host_of
+
+    names = display_names(session)
+    by_url: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(urls), _CHUNK):
+        for source in session.scalars(
+            select(Source)
+            .options(selectinload(Source.project))
+            .where(Source.url.in_(urls[start : start + _CHUNK]))
+            .order_by(Source.url, Source.id)
+        ):
+            row = by_url.get(source.url)
+            if row is None:
+                row = {field: getattr(source, field) for field in ARTICLE_FIELDS}
+                row["published_at"] = iso(source.published_at)
+                row["fetched_at"] = iso(source.fetched_at)
+                row["publisher"] = host_of(source.url)
+                row["projects"] = []
+                by_url[source.url] = row
+            project = source.project
+            if project is not None:
+                name = f"{names.company(project.company)} — {project.name}"
+                row["projects"].append({"id": project.id, "name": name})
+    return list(by_url.values())
+
+
+def _written(row: dict[str, Any]) -> str:
+    """When an article was published, else when we read it."""
+    return row["published_at"] or row["fetched_at"] or ""
 
 
 def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]:
@@ -1056,7 +1189,14 @@ def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]
 
     `q` searches across publishers, so it has to reach the articles either way; it
     returns the matching ones already expanded, because a search result that has
-    to be clicked open is not a result.
+    to be clicked open is not a result. The first :data:`SEARCH_SHOWN` of them, with
+    how many matched in all (`totals.matched`, `totals.shown`), and found by the
+    database rather than by reading every citation here. A publisher needs no search
+    of its own: its name is part of the address.
+
+    **An article is an address, not a citation.** Counted as citations the list said
+    25,931 articles where there are 20,448, and named census.gov, 1,612 citations of
+    one page, the publisher read most.
 
     **Grouped by `sources.host_of`, which is what the CLI prints.** The browser had
     its own rule — strip `www.`, keep the last two labels — and a comment claiming
@@ -1065,73 +1205,81 @@ def articles(session: Session, *, q: str = "", host: str = "") -> dict[str, Any]
     be attached to the wrong host. One definition, and it is the one
     `confidence.registrable_domain` already owns.
     """
-    from sqlalchemy.orm import selectinload
-
-    from tracker.company import display_names
-    from tracker.models import Project, Source
+    from tracker.models import Source
     from tracker.sources import host_of
+    from tracker.webui.query import like
 
-    names = display_names(session)
-    needle = q.strip().lower()
-    wanted_host = host.strip().lower()
-    stmt = select(Source).options(selectinload(Source.project)).order_by(Source.url, Source.id)
-    # One article routinely cites several projects — 2,758 source rows over 1,928
-    # distinct URLs — and the page wants the article once, carrying the list of
-    # projects that rest on it.
-    by_url: dict[str, dict[str, Any]] = {}
-    counts: dict[str, dict[str, Any]] = {}
-    for source in session.scalars(stmt):
-        publisher = host_of(source.url)
-        tally = counts.setdefault(publisher, {"host": publisher, "articles": 0, "last_at": None})
-        seen = source.url in by_url
-        if not seen:
-            tally["articles"] += 1
-            stamp = iso(source.published_at) or iso(source.fetched_at)
-            if stamp and (tally["last_at"] is None or stamp > tally["last_at"]):
-                tally["last_at"] = stamp
-
-        if wanted_host and publisher.lower() != wanted_host:
-            continue
-        if needle and not (
-            needle in publisher.lower()
-            or needle in source.url.lower()
-            or needle in (source.excerpt or "").lower()
-        ):
-            continue
-        if not wanted_host and not needle:
-            # The resting request wants counts, not content.
-            continue
-
-        entry = by_url.get(source.url)
-        if entry is None:
-            entry = _article_row(source, publisher)
-            by_url[source.url] = entry
-        project: Project | None = source.project
-        if project is not None:
-            entry["projects"].append(
-                {"id": project.id, "name": f"{names.company(project.company)} — {project.name}"}
+    needle, wanted = q.strip().lower(), host.strip().lower()
+    at = func.max(func.coalesce(Source.published_at, Source.fetched_at))
+    stmt = select(Source.url, at).group_by(Source.url).order_by(at.desc(), Source.url)
+    if needle:
+        stmt = stmt.where(
+            or_(
+                Source.url.like(like(needle), escape="\\"),
+                Source.excerpt.like(like(needle), escape="\\"),
             )
+        )
+    if wanted:
+        stmt = stmt.where(Source.url.like(like(wanted), escape="\\"))
+    found = session.execute(stmt).all()
+    if wanted:
+        found = [(url, when) for url, when in found if host_of(url) == wanted]
 
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for entry in by_url.values():
-        grouped.setdefault(entry["publisher"], []).append(entry)
-    for rows in grouped.values():
-        rows.sort(key=lambda a: (a["published_at"] or a["fetched_at"] or "", a["url"]))
-
-    publishers = [
-        {**tally, "loaded": grouped.get(tally["host"])}
-        for tally in sorted(counts.values(), key=lambda g: (-g["articles"], g["host"]))
-        # A search narrows the publisher list too: an outlet with no matching
-        # article is not a result with zero rows, it is not a result.
-        if not (needle or wanted_host) or tally["host"] in grouped
-    ]
+    if not needle and not wanted:
+        # At rest: counts, not content.
+        tallies: dict[str, dict[str, Any]] = {}
+        for url, when in found:
+            publisher = host_of(url)
+            # Newest first, so the first one met is the publisher's latest.
+            tally = tallies.setdefault(
+                publisher,
+                {"host": publisher, "articles": 0, "last_at": iso(when), "loaded": None},
+            )
+            tally["articles"] += 1
+        publishers = list(tallies.values())
+        matched = shown = None
+    else:
+        sent = _article_rows(
+            session, [url for url, _ in (found[:SEARCH_SHOWN] if needle else found)]
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in sent:
+            grouped.setdefault(row["publisher"], []).append(row)
+        publishers = [
+            {
+                "host": publisher,
+                "articles": len(rows),
+                "last_at": max(map(_written, rows)),
+                "loaded": sorted(rows, key=lambda row: (_written(row), row["url"])),
+            }
+            for publisher, rows in grouped.items()
+        ]
+        matched, shown = len(found), len(sent)
     return {
-        "publishers": publishers,
+        "publishers": sorted(publishers, key=lambda g: (-g["articles"], g["host"])),
         "totals": {
-            "publishers": len(counts),
-            "articles": sum(t["articles"] for t in counts.values()),
-            "matched": sum(len(rows) for rows in grouped.values())
-            if (needle or wanted_host)
-            else None,
+            "publishers": len(publishers),
+            "articles": len(found),
+            "matched": matched,
+            "shown": shown,
         },
+    }
+
+
+def article(session: Session, url: str) -> dict[str, Any] | None:
+    """One cited article, opened: its row, what every citation of it supports with the
+    sentence behind each field, and the excerpt. None when nothing cites `url`."""
+    from tracker.models import Source
+    from tracker.webui.article import stored_quotes
+
+    row = next(iter(_article_rows(session, [url])), None)
+    if row is None:
+        return None
+    citing = list(session.scalars(select(Source).where(Source.url == url).order_by(Source.id)))
+    supports = [name for source in citing for name in (source.fields or "").split(",") if name]
+    return {
+        **row,
+        "fields": ",".join(dict.fromkeys(supports)),
+        "quotes": stored_quotes(citing),
+        "excerpt": max((source.excerpt or "" for source in citing), key=len) or None,
     }

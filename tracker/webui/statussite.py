@@ -1,15 +1,20 @@
-"""The public status page: do the public addresses answer, did last night's update
-run, and how fresh is the data.
+"""The public status page: do the public addresses answer, can the console show its
+pages, did last night's update run, and how fresh is the data.
 
-Three sources, none of them the dataset's own tables:
+Four sources, none of them the dataset's own tables:
 
 * **Checks.** `Prober` asks each public address — the console, the API, the
   docs — through the internet, the way a reader reaches it, every
   `Settings.status_interval_s`. Through the tunnel rather than to the local port,
   because the tunnel is the part that fails without the process noticing.
+* **The console's own pages.** An address can answer while a page behind the sign-in
+  shows every reader an error, as Projects did from 2026-12-18 to 12-23. The console
+  writes down each page it could not build (`webui/faults.py`), and one that fails for
+  everybody is an incident here.
 * **The nightly log.** Whether the night's update started, finished, stopped at a
-  ceiling or was cut off, read from `data/runs/overnight.log` — so the history is
-  there from the first day, not from the day this module shipped.
+  ceiling or was cut off, read from `data/runs/overnight.log` and the months moved out
+  of it — so the history is there from the first day, not from the day this module
+  shipped.
 * **The database**, read-only, for when an article was last read and a value last
   changed.
 
@@ -35,6 +40,7 @@ update's schedule is set.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import os
 import re
@@ -51,6 +57,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from tracker import overnight
+from tracker.webui import faults as faults_mod
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +96,10 @@ FALSE_START: Final = dt.timedelta(hours=3)
 #: without it is a gap: room for the round before it to have taken its time.
 GAP_SLACK: Final = dt.timedelta(minutes=1)
 
+#: A page that fails again this soon after it was mended has the same fault, not a new
+#: one: the night moves the data under it all evening, and each new fault is an email.
+SAME_FAULT: Final = dt.timedelta(days=1)
+
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS check_result (
     id          INTEGER PRIMARY KEY,
@@ -113,6 +124,17 @@ CREATE TABLE IF NOT EXISTS note (
     service    TEXT,
     title      TEXT NOT NULL,
     title_zh   TEXT
+);
+CREATE TABLE IF NOT EXISTS page_fault (
+    id         INTEGER PRIMARY KEY,
+    page       TEXT NOT NULL,
+    part       TEXT NOT NULL,
+    said       TEXT NOT NULL,
+    campuses   TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    seen_at    TEXT NOT NULL,
+    ended_at   TEXT,
+    told_at    TEXT
 );
 """
 
@@ -157,8 +179,28 @@ class Note:
     service: str | None = None
 
 
+@dataclass(frozen=True)
+class Fault:
+    """A console page the server cannot build, or campuses it shows with a part missing
+    (`webui/faults.py`, which has the words for it)."""
+
+    id: int
+    page: str
+    #: What the campuses are shown without; "" when the page itself cannot be built.
+    part: str
+    #: The error, in the words the log has.
+    said: str
+    campuses: tuple[int, ...]
+    started_at: dt.datetime
+    seen_at: dt.datetime
+    ended_at: dt.datetime | None = None
+    #: When the administrators were emailed about it.
+    told_at: dt.datetime | None = None
+
+
 class Store:
-    """`status.db`: the checks, each start of the prober, and notes an operator wrote.
+    """`status.db`: the checks, each start of the prober, notes an operator wrote, and
+    the console pages that could not be built.
 
     A connection per call: the prober's thread and every request thread use it, and
     a `sqlite3` connection belongs to the thread that opened it.
@@ -192,10 +234,11 @@ class Store:
             )
 
     def prune(self, before: dt.datetime) -> None:
-        """Forget checks and starts older than `before`. Notes are kept."""
+        """Forget checks, starts and mended faults older than `before`. Notes are kept."""
         with closing(self._connect()) as conn, conn:
             conn.execute("DELETE FROM check_result WHERE round_at < ?", (_iso(before),))
             conn.execute("DELETE FROM monitor_start WHERE started_at < ?", (_iso(before),))
+            conn.execute("DELETE FROM page_fault WHERE ended_at < ?", (_iso(before),))
 
     def checks_since(self, since: dt.datetime) -> list[tuple[dt.datetime, Check]]:
         with closing(self._connect()) as conn:
@@ -258,6 +301,87 @@ class Store:
             ).fetchall()
         return [
             Note(r[0], _parse(r[1]), r[2], r[3], _parse(r[4]), _parse(r[5]), r[6]) for r in rows
+        ]
+
+    def fault(
+        self,
+        at: dt.datetime,
+        page: str,
+        said: str,
+        *,
+        part: str = "",
+        campuses: Iterable[int] = (),
+        until: dt.datetime | None = None,
+    ) -> None:
+        """`page` could not be built, or `campuses` on it were shown without `part`.
+
+        One row for as long as it lasts, however often it is met: a second meeting
+        moves `seen_at` and adds its campuses. It lasts until `mended` says otherwise,
+        or to `until` when nothing will. See `SAME_FAULT` for one that returns.
+        """
+        with closing(self._connect()) as conn, conn:
+            # The write lock before the look: the background rebuild and a reader's
+            # request can meet the same fault at once, and it must stay one row.
+            conn.execute("BEGIN IMMEDIATE")
+            found = conn.execute(
+                "SELECT id, campuses, ended_at FROM page_fault WHERE page = ? AND part = ?"
+                " AND (ended_at IS NULL OR ended_at >= ?) ORDER BY id DESC LIMIT 1",
+                (page, part, _iso(at - SAME_FAULT)),
+            ).fetchone()
+            known = json.loads(found[1]) if found and found[2] is None else []
+            ids = json.dumps(sorted({*known, *campuses}))
+            if found:
+                conn.execute(
+                    "UPDATE page_fault SET said = ?, campuses = ?, seen_at = ?, ended_at = ?"
+                    " WHERE id = ?",
+                    (said, ids, _iso(at), _iso(until), found[0]),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO page_fault"
+                    " (page, part, said, campuses, started_at, seen_at, ended_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (page, part, said, ids, _iso(at), _iso(at), _iso(until)),
+                )
+
+    def mended(
+        self, at: dt.datetime, page: str, *, part: str = "", left: Iterable[int] = ()
+    ) -> None:
+        """`page` was built, or only the campuses in `left` still lack `part`."""
+        if not self.path.exists():
+            return
+        ids = sorted(left)
+        column, value = ("campuses", json.dumps(ids)) if ids else ("ended_at", _iso(at))
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                f"UPDATE page_fault SET {column} = ?"
+                " WHERE page = ? AND part = ? AND ended_at IS NULL",
+                (value, page, part),
+            )
+
+    def told(self, ids: Iterable[int], at: dt.datetime) -> None:
+        """The administrators were emailed about these."""
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(
+                "UPDATE page_fault SET told_at = ? WHERE id = ?", [(_iso(at), n) for n in ids]
+            )
+
+    def faults(self, since: dt.datetime) -> list[Fault]:
+        """Every fault open at `since` or after it, oldest first.
+
+        A console that never had one leaves no file behind to ask.
+        """
+        if not self.path.exists():
+            return []
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id, page, part, said, campuses, started_at, seen_at, ended_at, told_at"
+                " FROM page_fault WHERE ended_at IS NULL OR ended_at > ? ORDER BY started_at, id",
+                (_iso(since),),
+            ).fetchall()
+        return [
+            Fault(r[0], r[1], r[2], r[3], tuple(json.loads(r[4])), *map(_parse, r[5:]))
+            for r in rows
         ]
 
 
@@ -455,6 +579,8 @@ def parse_nights(lines: Iterable[str], *, tz: dt.tzinfo, running: bool = False) 
             if seen < night.started_at:
                 seen += dt.timedelta(days=1)
             night.last_seen_at = max(night.last_seen_at or seen, seen)
+    if not nights:  # no log yet, or one just emptied into its month's file
+        return []
     # A start that another start follows within hours was stopped by hand and run
     # again, not cut off: it is not a night anybody missed.
     nights = [
@@ -494,6 +620,24 @@ def loop_running(runs_dir: Path) -> bool:
 
 
 _night_cache: dict[str, Any] = {}
+
+#: Each log file's lines that `parse_nights` reads, until the file changes: a month moved
+#: out of the log never does, so only the current month's is read again during a night.
+_line_cache: dict[Path, tuple[tuple[int, int], list[str]]] = {}
+
+
+def _night_lines(path: Path) -> list[str]:
+    stat = path.stat()
+    key = (stat.st_mtime_ns, stat.st_size)
+    held = _line_cache.get(path)
+    if held is None or held[0] != key:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            # Only the lines this reads, so a long log costs one pass and no copy.
+            wanted = [
+                line for line in handle if line.startswith(("[", "--- ", overnight.STEPS_LINE))
+            ]
+        held = _line_cache[path] = (key, wanted)
+    return held[1]
 
 
 def _ledger_last(runs_dir: Path, night: Night) -> dt.datetime | None:
@@ -535,24 +679,24 @@ def _ledger_last(runs_dir: Path, night: Night) -> dt.datetime | None:
 def read_nights(runs_dir: Path) -> list[Night]:
     """The nightly log's nights, re-read only when the log changes.
 
-    Each of the last `NIGHTS_SHOWN` nights is then given its last moment of work
-    from its spend ledger, which moves while the log is quiet.
+    The log holds the current month, and the months before it have files of their own
+    (`overnight.log_files`): as many are read as the page's history goes back. Each of
+    the last `NIGHTS_SHOWN` nights is then given its last moment of work from its spend
+    ledger, which moves while the log is quiet.
     """
-    path = runs_dir / "overnight.log"
     running = loop_running(runs_dir)
-    try:
-        stat = path.stat()
-    except OSError:
-        return []
-    key = (str(path), stat.st_mtime_ns, stat.st_size, running)
+    months = HISTORY_DAYS // 28 + 1
+    lines: list[str] = []
+    key: list[Any] = [running]
+    for path in overnight.log_files(runs_dir / "overnight.log")[-months - 1 :]:
+        try:
+            lines += _night_lines(path)
+        except OSError:
+            continue
+        key.append((path, _line_cache[path][0]))
     if _night_cache.get("key") != key:
         tz = dt.datetime.now().astimezone().tzinfo
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            # Only the lines this reads, so a 13 MB log costs one pass and no copy.
-            wanted = (
-                line for line in handle if line.startswith(("[", "--- ", overnight.STEPS_LINE))
-            )
-            _night_cache["nights"] = parse_nights(wanted, tz=tz, running=running)
+        _night_cache["nights"] = parse_nights(lines, tz=tz, running=running)
         _night_cache["key"] = key
     nights = [Night(**vars(night)) for night in _night_cache["nights"]]
     for night in nights[-NIGHTS_SHOWN:]:
@@ -711,6 +855,7 @@ def payload(
     gaps = _gaps(rounds, starts, interval=interval, now=now)
     today = now.astimezone(tz).date()
     days = [today - dt.timedelta(days=n) for n in range(HISTORY_DAYS - 1, -1, -1)]
+    unshown = [f for f in store.faults(since) if faults_mod.for_everyone(f)]
 
     rows: list[dict[str, Any]] = []
     for service in services:
@@ -725,6 +870,8 @@ def payload(
             if observed and gap["start"] >= observed[0][0]:
                 timeline.add(gap["start"], gap["end"] or now, False, tz)
         state = _service_state(results)
+        if service == "console" and state == "operational" and any(not f.ended_at for f in unshown):
+            state = "degraded"
         if gaps and gaps[-1]["end"] is None:
             state = "unknown"
         seen = sum(timeline.seen.values())
@@ -768,6 +915,18 @@ def payload(
                 "start": _iso(outage["start"]),
                 "end": _iso(outage["end"]),
                 "services": outage["services"],
+            }
+        )
+    for fault in unshown:
+        incidents.append(
+            {
+                "kind": "page",
+                "start": _iso(fault.started_at),
+                "end": _iso(fault.ended_at),
+                "services": ["console"],
+                "title": faults_mod.title(fault),
+                # The console's own name for the view, "" for all of it.
+                "page": faults_mod.view(fault),
             }
         )
     for night in nights:

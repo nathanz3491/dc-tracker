@@ -214,6 +214,7 @@ def test_the_shell_holds_the_lock_and_runs_the_loop_as_its_child():
     run = text.index('"$PY" -m tracker.overnight run --repo "$REPO" --allowance "$ALLOWANCE" "$@"')
     frozen = text.index('\nif [ -n "${OVERNIGHT_FROZEN:-}" ]; then\n  trap')
     check = text.index('"$PY" -m tracker.overnight check "$@" || exit 2')
+    rotate = text.index('"$PY" -m tracker.overnight rotate "$LOG"')
     ledger = text.index("export TRACKER_SPEND_LEDGER=")
     allowance = text.index('"$PY" -m tracker.spend allowance "$(dirname "$LOG")"')
     tee = text.index('exec > >(tee -a "$LOG") 2>&1')
@@ -223,8 +224,8 @@ def test_the_shell_holds_the_lock_and_runs_the_loop_as_its_child():
     freeze = text.index("\nif freeze_code; then\n")
     again = text.index('exec bash "$NIGHT_CODE/scripts/overnight.sh" "$@"')
     fallback = text.rindex('\nrun_night "$@" || exit $?')
-    assert run < frozen < check < ledger < allowance < tee < lock < trap < wait < freeze < again
-    assert again < fallback
+    assert run < frozen < check < rotate < ledger < allowance < tee < lock
+    assert lock < trap < wait < freeze < again < fallback
     assert not re.search(r"^\s*exec\s+\"?\$PY", text, re.M), "the loop must not replace the shell"
     assert re.search(r'^DEPLOYER="\$\(cd "\$REPO/\.\." && pwd\)/ops/poll\.sh"$', text, re.M)
 
@@ -362,6 +363,78 @@ def test_the_night_runs_from_its_copy_and_keeps_the_checkouts_data(tmp_path):
     assert "the night runs commit" in (repo / "data" / "runs" / "overnight.log").read_text()
 
 
+def _night_repo(tmp_path: Path) -> Path:
+    """A checkout holding the script and the stand-in python, and nothing to export."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "overnight.sh").write_text(
+        SCRIPT.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
+    python = repo / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    stand_in = _NIGHT_PYTHON.replace('"$OVERNIGHT_REPO', '"${OVERNIGHT_REPO:-.}').replace(
+        '  *"tracker.spend allowance"*)',
+        '  *"tracker.overnight rotate"*) echo "asked to rotate ${*: -1}"; exit 0 ;;\n'
+        '  *"tracker.spend allowance"*)',
+    )
+    python.write_text(stand_in, encoding="utf-8", newline="\n")
+    python.chmod(0o755)
+    return repo
+
+
+def _start(repo: Path, **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [BASH, (repo / "scripts" / "overnight.sh").as_posix(), "--hours", "1"],
+        cwd=repo.parent,
+        timeout=60,
+        check=False,
+        env={**os.environ, "GIT_CEILING_DIRECTORIES": repo.parent.as_posix()},
+        **kwargs,
+    )
+
+
+@needs_bash
+def test_under_launchd_the_night_is_written_once(tmp_path):
+    """launchd keeps the job's stdout in a file of its own, and `tee` wrote the night to it
+    and to the log: the same 107 MB twice by 2026-12-23. It now gets one line."""
+    repo = _night_repo(tmp_path)
+    launchd = tmp_path / "overnight.launchd.log"
+    with launchd.open("wb") as out:
+        done = _start(repo, stdout=out, stderr=subprocess.STDOUT)
+    assert done.returncode == 0, launchd.read_text()
+    log = (repo / "data" / "runs" / "overnight.log").read_text()
+    assert "run: -m tracker.overnight run" in log and "the code could not be copied" in log
+    [line] = launchd.read_text().splitlines()
+    assert re.fullmatch(
+        r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] a night is starting; its log is .*", line
+    )
+    assert not line.split("] ")[1].startswith(overnight.STARTING), "no reader takes it for a night"
+
+
+@needs_bash
+def test_a_person_starting_a_night_sees_it_as_well(tmp_path):
+    repo = _night_repo(tmp_path)
+    done = _start(repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    log = (repo / "data" / "runs" / "overnight.log").read_bytes()
+    assert b"run: -m tracker.overnight run" in done.stdout
+    assert done.stdout.split() == log.split(), "shown and logged both"
+
+
+@needs_bash
+def test_past_months_leave_the_log_before_the_night_opens_it_and_never_under_one(tmp_path):
+    repo = _night_repo(tmp_path)
+    done = _start(repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = done.stdout.decode()
+    assert re.search(r"^asked to rotate \S+/data/runs/overnight\.log$", out, re.M), out
+
+    # Another night between taking its lock and writing its pid: its file is left alone.
+    (repo / "data" / "runs" / "overnight.lock").mkdir()
+    done = _start(repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = done.stdout.decode()
+    assert done.returncode == 1 and "another overnight run holds" in out
+    assert "asked to rotate" not in out
+
+
 @needs_bash
 def test_a_night_that_cannot_copy_its_code_still_runs(tmp_path):
     """No checkout to export from: the night runs from where it is, and says so."""
@@ -407,6 +480,80 @@ def test_status_greps_for_what_the_loop_prints():
     text = SCRIPT.read_text(encoding="utf-8")
     assert f"grep -n '\\] {overnight.STARTING}'" in text
     assert f"grep -E '^\\[|^{overnight.ROUND_LINE}'" in text
+
+
+# --- the log, a month to a file -------------------------------------------------------
+
+
+def _logged(day: str, body: str = "") -> str:
+    """One night as the log holds it, with what a phase printed between its own lines."""
+    return (
+        f"\n[{day} 18:01:07] overnight starting  (pid 1)\n    ceilings  10h\n"
+        f"--- 18:05:00  news\n{body}[{day} 23:30:00] overnight complete — 329m, ¥27.00\n"
+        "    the report after it\n"
+    )
+
+
+def test_past_months_move_out_of_the_log_whole(tmp_path):
+    log = tmp_path / "overnight.log"
+    october = _logged("2026-10-31") + "[2026-11-01 00:20:00] late, and still October's night\n"
+    # A phase quoting a date, or the loop's own words, starts no night.
+    november = _logged("2026-11-01", "[2026-12-25] a page's date\n  overnight starting\n")
+    november += _logged("2026-11-30")
+    december = _logged("2026-12-01") + _logged("2026-12-23")
+    whole = "a line before the first night\n" + october + november + december
+    log.write_text(whole, encoding="utf-8", newline="\n")
+
+    moved = overnight.rotate_log(log, dt.date(2026, 12, 24))
+
+    assert [p.name for p in moved] == ["overnight-202610.log", "overnight-202611.log"]
+    text = [p.read_text(encoding="utf-8") for p in overnight.log_files(log)]
+    assert "".join(text) == whole
+    # To the blank line the loop prints before each night, which stays where it was.
+    assert text[0].strip() == ("a line before the first night\n" + october).strip()
+    assert [t.strip() for t in text[1:]] == [november.strip(), december.strip()]
+    assert overnight.rotate_log(log, dt.date(2026, 12, 31)) == [], "nothing left to move"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [p.name for p in overnight.log_files(log)]
+
+
+def test_the_first_night_of_a_month_leaves_an_empty_log(tmp_path):
+    log = tmp_path / "overnight.log"
+    log.write_text(_logged("2026-12-31"), encoding="utf-8", newline="\n")
+    # A month that has a file already gains the nights it lacked, after its own.
+    kept = tmp_path / "overnight-202612.log"
+    kept.write_text(_logged("2026-12-01"), encoding="utf-8", newline="\n")
+    overnight.rotate_log(log, dt.date(2027, 1, 1))
+    assert log.read_bytes() == b""
+    assert kept.read_text(encoding="utf-8") == _logged("2026-12-01") + _logged("2026-12-31")
+
+
+def test_a_rotation_cut_short_leaves_the_log_as_it_was(tmp_path, monkeypatch):
+    log = tmp_path / "overnight.log"
+    whole = _logged("2026-11-30") + _logged("2026-12-01")
+    log.write_text(whole, encoding="utf-8", newline="\n")
+
+    def killed(*_args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(overnight.os, "replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            overnight.rotate_log(log, dt.date(2026, 12, 24))
+    assert log.read_text(encoding="utf-8") == whole
+    assert overnight.log_files(log) == [log], "nothing half moved is read"
+    overnight.rotate_log(log, dt.date(2026, 12, 24))
+    assert "".join(p.read_text(encoding="utf-8") for p in overnight.log_files(log)) == whole
+
+
+def test_rotating_an_absent_log_or_one_with_no_night_does_nothing(tmp_path, capsys):
+    log = tmp_path / "overnight.log"
+    assert overnight.rotate_log(log, dt.date(2026, 12, 24)) == [] and not log.exists()
+    log.write_text("no night here\n")
+    assert overnight.main(["rotate", str(log)]) == 0
+    assert capsys.readouterr().out == "" and log.read_text() == "no night here\n"
+    log.write_text(_logged("2026-09-01"), encoding="utf-8")
+    assert overnight.main(["rotate", str(log)]) == 0
+    assert "past months moved out of the log: overnight-202609.log" in capsys.readouterr().out
 
 
 # --- the loop, driven by stubs ------------------------------------------------------

@@ -11,6 +11,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from tracker import snapshots
 from tracker.cli._shared import (
     TABLE_BOX,
     _db_path,
@@ -68,7 +69,7 @@ def answers_cmd(
     from tracker import answer_key
 
     statuses = ("verified", "draft") if drafts else ("verified",)
-    if against is not None and not against.is_file():
+    if against is not None and snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
         return
     with session_scope(_read_engine(), commit=False) as session:

@@ -16,6 +16,7 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from tracker import snapshots
 from tracker.cli._shared import _db_path, _fail, _use_llm, analyst_app, console, emit, json_mode
 from tracker.config import get_settings
 from tracker.night import analyst
@@ -78,7 +79,7 @@ def run_cmd(
     if not stamp:
         _fail("no night is recorded yet (data/runs/steps.jsonl); name one with --night")
         return
-    if against is not None and not against.is_file():
+    if against is not None and snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
     settings = analyst.own_settings(get_settings(), analyst.ledger_path(runs, stamp), budget)
     if not analyst.key_configured(settings):

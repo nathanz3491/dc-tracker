@@ -236,6 +236,31 @@ function when(value) {
   return value ? value.slice(0, 16).replace("T", " ") : "never";
 }
 
+/* What the console could not show its readers (`webui/faults.py`): a page it cannot
+   build, or projects shown with a part missing. Nearly always empty, and then nothing
+   is drawn. The administrators were emailed once about each; this stands until it is
+   mended. */
+function Faults({ rows }) {
+  if (!rows.length) return null;
+  return html`
+    <${Card}>
+      <div style=${pad}>
+        <div style=${{ fontWeight: 600, fontSize: 15 }}>
+          What the console cannot show <span style=${{ color: "var(--muted-foreground)", fontWeight: 400 }}>${rows.length}</span>
+        </div>
+        ${rows.map((f) => html`
+          <div key=${f.id} style=${{ display: "grid", gap: 4, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+            <div style=${{ fontWeight: 600, color: "var(--danger)" }}>${f.title}</div>
+            <div style=${{ fontSize: 13 }}>${f.why}</div>
+            <div style=${{ fontFamily: "var(--font-mono)", fontSize: 12, overflowWrap: "anywhere" }}>${f.said}</div>
+            <div style=${{ fontSize: 12, color: "var(--muted-foreground)" }}>
+              since ${when(f.since)} UTC · ${f.told ? `emailed ${when(f.told)} UTC` : "not emailed yet"}
+            </div>
+          </div>`)}
+      </div>
+    <//>`;
+}
+
 /* `accounts.status`, in words and a colour. */
 const STATUS_WORDS = {
   active: "active", disabled: "disabled",
@@ -446,14 +471,14 @@ function Editor({ a, self, act, onDeleted }) {
 }
 
 export function AdminView({ data, api }) {
-  const [state, setState] = useState({ accounts: null, invites: [], approval: null, error: null });
+  const [state, setState] = useState({ accounts: null, invites: [], approval: null, faults: [], error: null });
   const [picked, setPicked] = useState(null);
   const me = data.account;
 
   const load = useCallback(() => api("/api/admin/users")
     .then((reply) => setState({ accounts: reply.accounts, invites: reply.invites,
-                                approval: reply.approval ?? null, error: null }))
-    .catch((e) => setState({ accounts: null, invites: [], approval: null, error: e.message })), [api]);
+                                approval: reply.approval ?? null, faults: reply.faults || [], error: null }))
+    .catch((e) => setState({ accounts: null, invites: [], approval: null, faults: [], error: e.message })), [api]);
   useEffect(() => { if (me && me.admin) load(); }, [me, load]);
 
   if (!me || !me.admin) {
@@ -476,6 +501,7 @@ export function AdminView({ data, api }) {
     <div class="dc-view dc-rise" style=${{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)",
                                             gap: 16, padding: "22px 26px 60px" }}>
       <${Heading} figure="fig. 07 — admin" title="Spot checks, sign-ups and accounts" />
+      <${Faults} rows=${state.faults} />
       <${ChecksPanel} api=${api} />
       <h2 class="dc-sec-title" style=${{ margin: "8px 0 0" }}>Accounts</h2>
       <${Notice} tone="danger">${state.error}<//>

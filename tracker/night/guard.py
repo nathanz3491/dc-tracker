@@ -128,15 +128,11 @@ class GuardResult:
 
 def week_old(backups: Path, now: dt.datetime) -> Path | None:
     """The nightly snapshot nearest seven days before `now`, at least six days old."""
+    from tracker import snapshots
+
     best: tuple[float, Path] | None = None
-    for path in backups.glob("tracker.backup-overnight-*.db"):
-        try:
-            stamp = dt.datetime.strptime(
-                path.stem.removeprefix("tracker.backup-overnight-"), "%Y%m%d-%H%M%S"
-            )
-        except ValueError:
-            continue
-        age = now.replace(tzinfo=None) - stamp
+    for path in snapshots.nightly(backups):
+        age = now.replace(tzinfo=None) - snapshots.taken(path)
         if age < dt.timedelta(days=6):
             continue
         distance = abs((age - WEEK).total_seconds())

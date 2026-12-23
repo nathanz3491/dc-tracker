@@ -34,6 +34,10 @@ Judge the value against the article and what you know of the campus, not only ag
 
 The share is an estimate of how much of what the nightly loop writes is right. Nothing else measures that: the verified answers the tracker scores itself against are a fixed set of campuses, so they show whether a night broke something already checked, not whether its new values are right.
 
+### What the console cannot show
+
+Shown only when something is wrong: a page the console cannot build, a page that failed when a reader opened it, or campuses shown with part of their row missing. Each says what is affected, the error, since when, and when the administrators were emailed about it. It goes away by itself once the page can be built again.
+
 ### Waiting for approval
 
 Requests that have confirmed their email, with the address, name and when they signed up and confirmed.

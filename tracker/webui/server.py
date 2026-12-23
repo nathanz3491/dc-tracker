@@ -63,7 +63,7 @@ from sqlalchemy.exc import OperationalError
 from tracker import __version__
 from tracker.config import home
 from tracker.db import MigrationError, make_engine, session_scope
-from tracker.webui import assets, docsite, mapsummary, publicapi, statussite, warm
+from tracker.webui import assets, docsite, faults, mapsummary, publicapi, statussite, warm
 from tracker.webui.auth import COOKIE, Gate, cookie_value
 from tracker.webui.reads import ReadSide
 
@@ -367,6 +367,8 @@ class Console:
         #: Where the checks are kept: `status.db`, beside the database and apart
         #: from it. See `webui/statussite.py` for why it is not a migration.
         self.status_store = statussite.Store(db_path.parent / "status.db")
+        #: The pages and parts of rows this console could not build, kept there too.
+        self.faults = faults.Faults(self.status_store)
         #: Whether this console was started behind a tunnel — on a public URL.
         #:
         #: **A published console requires a sign-in whatever the account count.**
@@ -406,9 +408,16 @@ class Console:
         self._accounts_exist = False
         self._auth_checked_at = 0.0
 
-    def read_session(self):
-        """A read-only session on the console's one engine."""
-        return self.reads.session()
+    @contextmanager
+    def read_session(self) -> Iterator[Any]:
+        """A read-only session on the console's one engine.
+
+        On the way out, any campus it built without a part of its row is written down
+        (`webui/faults.py`), whichever page was asking.
+        """
+        with self.reads.session() as session:
+            yield session
+            self.faults.short(session)
 
     def cached(self, key: Hashable, compute: Callable[[], Any]) -> Any:
         """A reader-independent answer, recomputed only after the database changes.
@@ -862,8 +871,10 @@ class Handler(BaseHTTPRequestHandler):
             log.debug("GET %s: client went away", route)
         except ImportError as exc:
             self._stale_source(f"GET {route}", exc)
-        except Exception:
+        except Exception as exc:
             log.exception("GET %s failed", route)
+            if not (isinstance(exc, OperationalError) and _database_busy(exc)):
+                self.console.faults.request(route, exc)
             self._error(500, "internal error; see the server log")
 
     do_HEAD = do_GET
@@ -2362,7 +2373,14 @@ class Handler(BaseHTTPRequestHandler):
                 for i in accounts.outstanding(session)
             ]
             approval = accounts.approval_required(session)
-        self._json({"accounts": rows, "invites": invites, "approval": "on" if approval else "off"})
+        self._json(
+            {
+                "accounts": rows,
+                "invites": invites,
+                "approval": "on" if approval else "off",
+                "faults": [faults.as_json(f) for f in self.console.faults.open()],
+            }
+        )
 
     def _admin_approval(self, body: dict[str, Any]) -> None:
         """Switch sign-up approval on or off from the admin page.
@@ -2904,8 +2922,10 @@ class Handler(BaseHTTPRequestHandler):
             "answers": "every cited article, grouped by publisher, with what each supports",
             "reads": "the sources table and the project each row belongs to",
             "note": "Bare: the publisher list, with a count each. ?host=<host>: that "
-            "publisher's articles. ?q=<text>: matches a publisher, a URL or an excerpt, "
-            "returned expanded. Grouped by the same registrable domain the CLI prints. "
+            "publisher's articles. ?q=<text>: the first 100 articles whose publisher, URL "
+            "or excerpt contains it, newest first, returned expanded; `totals.matched` is "
+            "how many there are. ?url=<url>: one article, with the sentence behind each "
+            "field. Grouped by the same registrable domain the CLI prints. "
             "Split off /api/dataset, where the citations were 30% of the payload for "
             "one view of six. The resting list and each publisher's are cached until "
             "the database changes; a search is not.",
@@ -3086,10 +3106,11 @@ class Handler(BaseHTTPRequestHandler):
             "note": "Body: {id}. The row stays, marked revoked, so the list still shows it.",
         },
         "GET /api/admin/users": {
-            "answers": "every account in full, the unredeemed invites, and whether sign-ups "
-            "wait for approval",
-            "reads": "the account table",
-            "note": "Admins only. Never a password hash. `approval` is `on` or `off`.",
+            "answers": "every account in full, the unredeemed invites, whether sign-ups wait "
+            "for approval, and what the console could not show",
+            "reads": "the account table, and `status.db`",
+            "note": "Admins only. Never a password hash. `approval` is `on` or `off`; "
+            "`faults` is empty when every page can be built.",
         },
         "POST /api/admin/signups/approval": {
             "answers": "switches whether a sign-up waits for an admin's approval",
@@ -3283,14 +3304,15 @@ class Handler(BaseHTTPRequestHandler):
         return self.console.cached(("project-rows", delays.as_of()), dict)
 
     def _first_projects_page(self) -> None:
-        """Build the rows of the Projects table as it opens, for the warmer."""
+        """Build the rows of the Projects table as it opens, for the warmer, and any
+        campus further down that was last shown with a part missing."""
         from tracker.webui import query as projects_query
 
         filters, offset, limit = projects_query.parse({})
         with self.console.read_session() as session:
-            projects_query.page(
-                session, filters, offset=offset, limit=limit, built=self._project_rows()
-            )
+            built = self._project_rows()
+            projects_query.page(session, filters, offset=offset, limit=limit, built=built)
+            self.console.faults.check(lambda ids: projects_query.rows(session, ids, built))
 
     def _capex(self) -> None:
         """The capex rollup, on its own route.
@@ -3343,15 +3365,23 @@ class Handler(BaseHTTPRequestHandler):
         the citations had to be in the list payload — 75.6 KB of a 252 KB fixture
         response — for one view of six.
 
-        Two sizes. Bare, it is the publisher list: a name, a count and a date
+        Three sizes. Bare, it is the publisher list: a name, a count and a date
         each. `?host=` is one publisher's articles, asked for when a reader
         expands that card, and `?q=` searches across all of them and returns the
-        matches expanded.
+        first hundred matches expanded, with how many there are. `?url=` is one
+        article opened: the sentence behind each field it supports.
         """
         from tracker.webui import dataset
 
         q = (query.get("q") or [""])[0]
         host = (query.get("host") or [""])[0]
+        url = (query.get("url") or [""])[0]
+        if url:
+            with self.console.read_session() as session:
+                found = dataset.article(session, url)
+            if found is None:
+                return self._error(404, "nothing here cites that url")
+            return self._json({"article": found})
 
         # The resting list and each publisher's expansion are asked for again and
         # again, so they are cached. A search is not: the box refetches as it is
@@ -3553,14 +3583,22 @@ class Handler(BaseHTTPRequestHandler):
         def fresh() -> dict[str, Any]:
             with self.console.read_session() as session:
                 survey = sources.survey(session)
-            top = survey.ranked(by="decisive")[:8]
             return {
                 "sources": {
                     "publishers": len(survey.hosts),
                     "citations": survey.sources_read,
                     "decisions": survey.decisions,
                     "contested": survey.contested,
-                    "top": [h.as_json() for h in top],
+                    # Every publisher that decided anything, most first, and only what
+                    # the page reads of each. It was the top eight, and the page took
+                    # their sum for the total: on 2026-12-23 it said 41% of the values
+                    # rest on one publisher where 13% do, and "nothing rests on it yet"
+                    # beside 1,505 publishers that do decide values.
+                    "deciding": [
+                        {"host": h.host, "decisive": h.decisive, "contested": h.contested}
+                        for h in survey.ranked(by="decisive")
+                        if h.decisive
+                    ],
                 },
             }
 
@@ -4404,14 +4442,20 @@ def serve(
         log.info(
             "status: checking %d public address(es) every %ds", len(addresses), prober.interval_s
         )
-    # The watch on the morning email, only on the published console that can mail:
-    # a laptop's console reads a copy of the database, whose "today" never had a run.
+    # The watch on the morning email and on the console's own pages, only on the
+    # published console that can mail: a laptop's console reads a copy of the database,
+    # whose "today" never had a run, and whose faults are for the person at it.
     watch = None
     due = mailwatch.deadline(settings.notify_deadline)
-    if published and due is not None and console.mail_ready() is not None:
-        watch = mailwatch.Watchdog(read=console.read_session, write=console.write_session, due=due)
+    if published and console.mail_ready() is not None:
+        watch = mailwatch.Watchdog(
+            read=console.read_session, write=console.write_session, due=due, pages=console.faults
+        )
         watch.start()
-        log.info("mail watch: checks the morning email from %s", due.strftime("%H:%M"))
+        log.info(
+            "mail watch: checks the console's pages%s",
+            f", and the morning email from {due:%H:%M}" if due else "",
+        )
 
     # The shared pages, rebuilt after each change before a reader asks (`webui/warm.py`).
     offline = _Offline(console)
@@ -4425,8 +4469,9 @@ def serve(
             ("articles", offline._articles_shared),
             ("rules", offline._rules_shared),
             ("watchlist index", offline._watch_index),
-            ("projects table", offline._first_projects_page),
+            (faults.PROJECTS, offline._first_projects_page),
         ],
+        outcome=console.faults.page,
     )
     warmer.start()
 

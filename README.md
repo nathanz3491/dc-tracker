@@ -280,6 +280,16 @@ then it may make three small changes that expire after three nights unless confi
 `tracker analyst show` prints the latest review; see [The morning
 analyst](docs/morning-analyst.md).
 
+**A night's log and its snapshot are both kept, and kept small.** The log,
+`data/runs/overnight.log`, holds the current month: the first night of a month moves
+the ones before it into `overnight-YYYYMM.log` beside it, and `tracker loop` and the
+status page read those too. The snapshots, in `~/dev/tracker/backups/`, are never
+deleted; a night's last act is to compress the ones over two weeks old to about a
+quarter of their size, each only once its copy has been read back and found identical
+(`tracker/snapshots.py`). Every command that takes `--against` opens a compressed one
+by the name it was taken under. For anything else, unpack it first with `gunzip -k`,
+which leaves the compressed copy where it is.
+
 A command that spends refuses to start in DeepSeek's peak hours (09–12 and 14–18
 Beijing time, Monday to Friday), when every call costs double —
 `TRACKER_PEAK_GUARD=off` in front of it pays the peak rate on purpose, and
