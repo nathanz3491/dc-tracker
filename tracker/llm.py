@@ -781,7 +781,7 @@ def _switch(settings: Settings, body: dict[str, Any], data: dict[str, Any]) -> s
     """What the ledger says of the reasoning switch: `off`, `ignored`, or "" when the
     request asked for reasoning. Says so in the log the first time it is ignored.
 
-    Five of the first seven nights on OpenKodo reasoned through every article the news
+    Six of the first seven nights on OpenKodo reasoned through every article the news
     read and the re-read had asked it to read without: ¥4 and 26 minutes a night, seen
     only when somebody compared the lengths of replies a week later.
     """
