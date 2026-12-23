@@ -503,6 +503,51 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **Most of the news the tracker found each night was never read, and no report said
+  so.** Since 2026-11-18 Serper's news search has returned most results not as the
+  article's address but as a Google redirect link (`google.com/goto?url=...`, some
+  `google.com/url?...`), which Google's robots.txt forbids us to open. That was 70-86% of
+  what the news watch queued each night (1,409 of 1,673 on 12-22), and 6,246 headlines
+  were never seen in any other form. For a month the links were at least set aside at no
+  cost, because google.com had refused every read. On 12-18 a research search read one
+  page there, a list of flight prices, which took google.com off the list of refusing
+  publishers, and from 12-19 the links took about 1,100 of each night's 1,350 reading
+  places. The same fault had been mended once, by hand, on 11-01.
+  `tracker ingest queue` now first asks Serper's own resolver, which is free, what page
+  each link of the last three days leads to, so that the publisher rules, the second-copy
+  rule, the headline screen and the reading order judge the real page. Probed by hand on
+  12-23 with 250 links from the production queue, the resolver turned every one in nine
+  seconds, and 124 of the 240 pages behind them were new; the step itself has so far run
+  only on copies of the database, with a stand-in resolver. One link of each headline is
+  asked about, 25 to a call: 39 calls for the 967 headlines of 12-22. When its page cannot
+  be read the headline's next link has its turn, the same night if the queue already knows
+  that page is lost and the night after if the read finds out, because a paywall on the
+  first site is no reason to lose the story: while links were real, 49 headlines in 17
+  nights were read only from a second site. A link that cannot be turned into its page
+  never takes a reading place, whatever else is read on google.com, and is asked about
+  again on the next two nights. Research passes no longer retry such links, which took
+  62-95 of their reading places a night, and `tracker sync` no longer lists them with the
+  pages it advises retrying. The command prints how many links it met and what became of
+  them. The morning report says NEWS LINKS NOT OPENED when a fifth or more of the night's
+  finds are still on google.com or news.google.com with nothing known of what is behind
+  them, whatever the links look like, so that a third kind would raise it too.
+  `scripts/resolve_goto_links.py`, for older links, sent 40 a call to a resolver that
+  answers 25, losing 15 of each without a word, and knew one of the two kinds of link; it
+  now uses the same code, with `--days` to take a backlog in parts. Nothing runs it but a
+  person. On 12-23 the backlog was 20,589 links under 10,909 headlines, the last three
+  days' included.
+  (`tracker/ingest/links.py`; `tracker/ingest/discover.py` — `unreadable_test`,
+  `discard_unreadable`, `refusing_publishers`, `probe_refusing`, `drop_same_story`,
+  `_worth_retrying`; `tracker/ingest/desk.py` — `UNOPENED_SHARE`, `_shut`;
+  `tracker/cli/ingest.py` — `ingest_queue`, `_print_links`; `tracker/cli/sync.py` —
+  `sync`; `scripts/resolve_goto_links.py`; `docs/ingesting.md`, `docs/workflows/sync.md`)
+- **DCD and DCF headlines behind Google's links are found again.** The search for these two
+  closed papers' headlines keeps a result only when its address is the paper's own, and a
+  redirect link names nobody, so since 2026-11-18 every one was dropped without a word;
+  DCD's headlines fell from about 60 a week to about 40. The links are now turned into
+  pages first, by the same resolver and within the same limits. `tracker discover` says how
+  many could not be; the next night's search, which reaches back a week, finds those again.
+  (`tracker/ingest/discover.py` — `search_news`, `_poll_news`; `docs/workflows/sync.md`)
 - **Reasoning nobody asked for is switched off both ways, and counted when it comes
   back all the same.** The news read, the re-read, the recheck and the headline screen ask
   the model not to reason. On most nights since the move to OpenKodo (12-16) it reasoned
