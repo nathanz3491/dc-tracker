@@ -428,27 +428,24 @@ def _month_begun(line: bytes) -> str | None:
     return stamped[1][:7].replace("-", "")
 
 
-def _nights(log: Path) -> Iterator[tuple[bytes, bytes]]:
-    """Each night in `log`: the line that opens it, and its whole text up to the next.
-    What comes before the first night goes with it."""
-    opening, text = b"", []
+def _nights(log: Path) -> Iterator[bytes]:
+    """What `log` says before its first night, if anything, then each night whole: from
+    the line that opens it to the next one that opens another."""
+    text: list[bytes] = []
     with log.open("rb") as lines:
         for line in lines:
             if _month_begun(line):
-                if opening:
-                    yield opening, b"".join(text)
-                    text = []
-                opening = line
+                yield b"".join(text)
+                text = []
             text.append(line)
-    if text:
-        yield opening, b"".join(text)
+    yield b"".join(text)
 
 
-def _write_nights(log: Path, nights: Sequence[tuple[bytes, bytes]]) -> None:
+def _write_nights(log: Path, nights: Sequence[bytes]) -> None:
     """All of a log file, by one rename."""
     part = log.with_name(log.name + ".part")
     with part.open("wb") as out:
-        out.writelines(text for _opening, text in nights)
+        out.writelines(nights)
     os.replace(part, log)
 
 
@@ -462,25 +459,30 @@ def rotate_log(log: Path, today: dt.date) -> list[Path]:
     For the shell to call before it opens the log, and only while no night is running: a
     night goes on writing to the file it opened, wherever that file has gone since. The
     log is replaced last, so a run cut short leaves it as it was, with some of its nights
-    in a month's file already. The next one writes those once, as the log has them.
+    in a month's file already. The log's copy of such a night is the file's and whatever
+    was written after it, and the next run keeps that one alone.
     """
     if not log.is_file():
         return []
     this_month = f"{today:%Y%m}"
+
+    def month(night: bytes) -> str:
+        return min(_month_begun(night.split(b"\n", 1)[0]) or this_month, this_month)
+
     nights = _nights(log)
-    first = next(nights, (b"", b""))
-    if (_month_begun(first[0]) or this_month) >= this_month:
+    before, first = next(nights), next(nights, b"")
+    if month(first) == this_month:
         return []
-    months: dict[str, list[tuple[bytes, bytes]]] = {}
+    months: dict[str, list[bytes]] = {month(first): [before]}
     for night in (first, *nights):
-        months.setdefault(min(_month_begun(night[0]), this_month), []).append(night)
+        months.setdefault(month(night), []).append(night)
     rest = months.pop(this_month, [])
     moved = []
-    for month, due in months.items():
-        path = log.with_name(f"{log.stem}-{month}{log.suffix}")
+    for name, due in months.items():
+        path = log.with_name(f"{log.stem}-{name}{log.suffix}")
         if path.is_file():
-            again = {opening for opening, _text in due}
-            due = [night for night in _nights(path) if night[0] not in again] + due
+            again = {had for had in _nights(path) if any(night.startswith(had) for night in due)}
+            due = [had for had in _nights(path) if had not in again or not had.strip()] + due
         _write_nights(path, due)
         moved.append(path)
     _write_nights(log, rest)

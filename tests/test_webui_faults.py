@@ -377,6 +377,9 @@ def test_a_campus_short_somewhere_the_table_is_not_stays_on_the_list(two, monkey
 
     offline = server_module._Offline(two.console)
     assert shown_short()
+    with two.console.reads.session() as session:
+        lacks = dataset.shown_without(session, [two.good, two.bad, 999])
+    assert lacks[two.good] == set() and len(lacks[two.bad]) == 1 and 999 not in lacks
     two.console.reads.close()
     offline._first_projects_page()
     assert [fault.campuses for fault in two.console.faults.open()] == [(two.bad,)]
