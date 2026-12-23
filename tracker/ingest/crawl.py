@@ -1599,6 +1599,7 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
         "of compute",
         "of ai compute",
         "leasable capacity",
+        "leasable power",
     ),
     "facility": (
         "gross",
@@ -1620,6 +1621,15 @@ _BASIS_MARKERS: Final[dict[str, tuple[str, ...]]] = {
         "maximum load",
         "contracted load",
         "site demand",
+        # Added 2026-12-24, from 39 sentences that give a bigger figure beside the load.
+        "total load",
+        "total utility",
+        "utility-delivered",
+        "electrical demand",
+        "electricity demand",
+        "facility demand",
+        "facility power",
+        "grid draw",
     ),
     "nameplate": (
         "nameplate",

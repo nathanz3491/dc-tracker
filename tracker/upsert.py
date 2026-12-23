@@ -777,10 +777,12 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
     #
     # A computing load beside the site's power gives way after all of those
     # (`it_load_beside_power`), so which claims it gives way to is read off the order
-    # they leave: hence the second sort.
+    # they leave: hence the second sort. Where the load would have won, the power wins in
+    # its place: else 300 MW of load gave way to 430 MW of power and a plain "50 MW data
+    # center" of some weeks later took the field.
     by_publication = _prefer_publication_date(settings)
 
-    def rank(name: str, claims_list: list[_Claim]) -> None:
+    def rank(name: str, claims_list: list[_Claim], first: set[int] | None = None) -> None:
         stale = stale_claims(claims_list)
         rough = rough_claims(name, claims_list)
         claims_list.sort(
@@ -791,6 +793,7 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
                 not c.tertiary,
                 not c.yields,
                 not c.held,
+                bool(first) and id(c) in first,
                 id(c) not in stale,
                 c.weight,
                 id(c) not in rough,
@@ -803,11 +806,14 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
     _only_where_undated(out)
     for name, claims_list in out.items():
         rank(name, claims_list)
-        if name == "mw_planned" and (yielding := it_load_beside_power(claims_list)):
+        if name != "mw_planned":
+            continue
+        yielding, power = it_load_beside_power(claims_list)
+        if yielding:
             claims_list[:] = [
                 _dataclass_replace(c, yields=True) if id(c) in yielding else c for c in claims_list
             ]
-            rank(name, claims_list)
+            rank(name, claims_list, first=power)
     return out
 
 
@@ -830,7 +836,7 @@ def _only_where_undated(out: dict[str, list[_Claim]]) -> None:
       and contains it ("announced in 2021", and the article is of 2021-06-28).
 
     What is left out leaves the merge as a refused claim does (`_fallbacks_of_refused`)
-    and stays on its citation. Of the 97, 51 still move and 2 of the 15 are left.
+    and stays on its citation. Of the 97, 50 still move and 3 of the 15 are left.
     """
     claims = out.get("first_announced")
     if not claims or not any(c.by_article and not c.decided_against for c in claims):
@@ -863,8 +869,9 @@ def _only_where_undated(out: dict[str, list[_Claim]]) -> None:
     ]
 
 
-def it_load_beside_power(claims: list[_Claim]) -> set[int]:
-    """`id()`s of the contenders giving computing (IT) load, where the site's power is stated.
+def it_load_beside_power(claims: list[_Claim]) -> tuple[set[int], set[int]]:
+    """`id()`s of the contenders giving computing (IT) load where the site's power is stated,
+    and of the claims of that power which take the place of the load that would have won.
 
     Planned megawatts are the whole facility's power, decided on 2026-10-31: "430 MW of
     total utility power ... up to 300 MW of critical IT load" is one campus, of 430.
@@ -881,10 +888,13 @@ def it_load_beside_power(claims: list[_Claim]) -> set[int]:
     live = [c for c in contenders(claims) if _mw(c.value) is not None]
     kinds = {id(c): capacity_basis(c.quote, c.value) for c in live}
     it_load = [c for c in live if kinds[id(c)] == "it_load"]
-    power = [_mw(c.value) for c in live if kinds[id(c)] == "facility"]
-    if not it_load or not power or max(power) < _mw(it_load[0].value):
-        return set()
-    return {id(c) for c in it_load}
+    if not it_load:
+        return set(), set()
+    load = _mw(it_load[0].value)
+    power = {id(c) for c in live if kinds[id(c)] == "facility" and _mw(c.value) >= load}
+    if not power:
+        return set(), set()
+    return {id(c) for c in it_load}, power if live[0] is it_load[0] else set()
 
 
 def rough_claims(name: str, claims: list[_Claim]) -> set[int]:

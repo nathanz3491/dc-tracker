@@ -891,6 +891,21 @@ BASIS_WINDOW: Final = 44
 #: documented as a floor — so it is the error to take here.
 _BASIS_PRECEDENCE: Final[dict[str, int]] = {"nameplate": 3, "facility": 2, "it_load": 1}
 
+#: Characters a bracket or an "and" between a phrase and a figure counts for. In "168MW of
+#: critical IT load (240MW gross)" the 240 is two characters from "load" and three from
+#: "gross"; in "257 megawatts of total utility and 180 megawatts of critical IT load" the
+#: 180 is nearer to "utility".
+_APART: Final = 20
+_SEPARATES: Final = re.compile(r"[();]|\band\b")
+
+#: "102 megawatts (MW) of critical IT capacity": no bracket that sets anything apart.
+_UNIT_IN_BRACKETS: Final = re.compile(r"\s*\((?:[MmGgKk]W|megawatts?|gigawatts?)\)")
+
+#: Words that read like a basis and are none: "once it powers up", "gross square feet".
+_NOT_A_BASIS: Final = re.compile(
+    r"\b[Ii]t\b|\b[Gg]ross(?=\s+(?:[a-z]+\s+)?(?:square|sq|floor|acre|area|building|revenue))"
+)
+
 
 def basis_from_quote(quote: str | None, value: object, markers: dict[str, tuple[str, ...]]) -> str:
     """Which KIND of megawatt a quoted sentence says one figure is.
@@ -913,14 +928,19 @@ def basis_from_quote(quote: str | None, value: object, markers: dict[str, tuple[
     its arguments and the extraction module keeps one table of wording. See
     `crawl._BASIS_MARKERS`.
     """
-    text = (quote or "").lower()
+    text = _UNIT_IN_BRACKETS.sub("", _NOT_A_BASIS.sub("--", quote or "")).lower()
     if not text:
         return "unspecified"
 
+    # A whole number: the "1" of 1,000 MW is not in "1.5 GW", and is in "1.0 GW". And in
+    # kilowatts too: "25,500 kW of critical power".
+    spelled = _value_spellings(value)
+    if isinstance(value, (int, float)) and 0 < value < 1000:
+        spelled |= {f"{value * 1000:,.0f}", f"{value * 1000:.0f}"}
     figures = [
-        (index, index + len(token))
-        for token in _value_spellings(value)
-        for index in _find_all(text, token)
+        found.span()
+        for token in spelled
+        for found in re.finditer(rf"(?<![\d.,]){re.escape(token)}(?:\.0+)?(?!\d|[.,]\d)", text)
     ]
     if not figures:
         return "unspecified"
@@ -933,6 +953,9 @@ def basis_from_quote(quote: str | None, value: object, markers: dict[str, tuple[
                 span = (start, start + len(phrase))
                 for figure in figures:
                     gap = _span_gap(span, figure)
+                    between = text[min(span[1], figure[1]) : max(span[0], figure[0])]
+                    if _SEPARATES.search(between):
+                        gap += _APART
                     if gap > BASIS_WINDOW:
                         continue
                     # Distance first, then the tiebreak — the opposite ordering

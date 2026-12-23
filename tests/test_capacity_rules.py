@@ -309,6 +309,17 @@ BOTH = (
         ("up to 1.8 gigawatts of utility capacity and over 1.2 GW of compute capacity", 1200.0,
          1800.0),
         ("1.5 gigawatts of gross power, or about 1.0 GW of leasable capacity.", 1000.0, 1500.0),
+        ("1.5 GW of gross power, or approximately 1.0 GW of leasable power", 1000.0, 1500.0),
+        # A figure in brackets is what the words inside them say.
+        ("deliver 168MW of critical IT load (240MW gross) at a new campus", 168.0, 240.0),
+        ("up to 285MW of leasable capacity (430MW gross capacity) across buildings", 285.0, 430.0),
+        ("a 230MW utility capacity (200 MW critical IT) turnkey data center", 200.0, 230.0),
+        ("When you have 36 megawatts total load, you back into 24 megawatts of IT power.", 24.0,
+         36.0),
+        ("provide over 257 megawatts of total utility and 180 megawatts of critical IT load",
+         180.0, 257.0),
+        # What a substation is rated for is not what the site draws.
+        ("a 180MW substation delivering up to 120MW of critical IT power", 120.0, None),
         # The power itself is not moved again.
         (BOTH, 430.0, None),
         # More on top is not this site's power.
@@ -323,6 +334,53 @@ BOTH = (
 )  # fmt: skip
 def test_a_sentence_giving_both_figures_gives_the_sites_power(quote, value, power):
     assert facility_figure(quote, value) == power
+
+
+@pytest.mark.parametrize(
+    ("quote", "is_not"),
+    [
+        ("The 300 MW campus can expand once it powers up its second substation", "it_load"),
+        ("The 300 MW data center would give it capacity to serve three tenants", "it_load"),
+        ("a 300 MW campus of 2.1 million gross square feet", "facility"),
+        ("300 MW and 1.4 million gross leasable square feet of space", "facility"),
+    ],
+)
+def test_words_that_only_look_like_a_kind_of_power_are_none(quote, is_not):
+    assert capacity_basis(quote, 300.0) != is_not
+
+
+@pytest.mark.parametrize(
+    ("quote", "value"),
+    [
+        ("reached 102 megawatts (MW) of revenue-generating critical IT capacity", 102.0),
+        ("currently offers 25,500 kW of critical power to data center customers", 25.5),
+    ],
+)
+def test_a_unit_in_brackets_or_in_kilowatts_is_still_its_figure(quote, value):
+    assert capacity_basis(quote, value) == "it_load"
+
+
+def test_reading_a_page_files_the_power_and_labels_it():
+    from tracker.ingest import crawl
+    from tracker.ingest.fetch import FetchResult
+    from tracker.llm import LLMReply
+    from tracker.prompts import load_prompt
+
+    reply = {
+        "projects": [
+            {
+                "name": "Delta Forge 1", "company": "Applied Digital", "city": "Harwood",
+                "state": "ND", "mw_planned": 300,
+                "evidence": [{"field": "mw_planned", "quote": BOTH}],
+            }
+        ]
+    }  # fmt: skip
+    page = FetchResult("https://news.example/delta", True, BOTH, 200)
+    answer = LLMReply("", "stop", 1, 1, "fake-model")
+    (record,) = crawl.build_records(page, reply, prompt=load_prompt("extract-v1"), reply=answer)
+    source = record.sources[0]
+    assert source.claims["mw_planned"] == 430.0
+    assert source.claim_meta["mw_planned"]["basis"] == "facility"
 
 
 def _stated(value, quote, day):
@@ -341,6 +399,17 @@ def test_the_sites_power_beats_a_later_report_of_its_computing_load():
     assert capacity_basis(load.quote, load.value) == "it_load"
     assert capacity_basis(power.quote, power.value) == "facility"
     assert _planned(load, power) == [430.0]
+
+
+def test_the_power_takes_the_place_of_the_load_and_not_the_next_in_line():
+    """The load was the newest, the power the oldest, and a plain 50 MW came between them."""
+    load = _stated(300.0, "300 MW of critical IT load", dt.datetime(2026, 12, 1))
+    plain = _stated(50.0, "a 50 MW data center", dt.datetime(2026, 9, 1))
+    power = _stated(430.0, "430 MW of total utility power", dt.datetime(2026, 5, 1))
+    assert _planned(load, plain, power) == [430.0, 50.0]
+    # Where the load would not have won, nothing takes its place.
+    newest = _stated(500.0, "a 500 MW campus", dt.datetime(2026, 12, 20))
+    assert _planned(load, newest, power)[0] == 500.0
 
 
 @pytest.mark.parametrize(
@@ -372,6 +441,7 @@ def test_the_nightly_free_step_moves_a_stored_load_to_the_power(session):
             project_id=project.id, url=f"https://a.example/{name}", source_type="trade_press",
             fetched_at=T0, claims=json.dumps({"mw_planned": 300.0}), fields="mw_planned",
             quotes=json.dumps({"mw_planned": BOTH}),
+            claim_meta=json.dumps({"mw_planned": {"basis": "it_load"}}),
             unconfirmed_reasons=json.dumps(reasons) if reasons else None,
         )  # fmt: skip
         session.add(source)
@@ -386,4 +456,5 @@ def test_the_nightly_free_step_moves_a_stored_load_to_the_power(session):
     assert json.loads(standing.claims)["mw_planned"] == 430.0
     assert json.loads(ruled.claims)["mw_planned"] == 300.0, "a ruling keeps the value it was on"
     assert project.mw_planned == 430.0
+    assert project.mw_planned_basis == "facility", "not shown as the computing load"
     assert regate_scope(session, apply=True).power_taken == 0

@@ -621,6 +621,11 @@ def _regate_power(
     if apply:
         claims["mw_planned"] = power
         source.claims = json.dumps(claims, sort_keys=True, ensure_ascii=False)
+        meta = json.loads(source.claim_meta or "{}")
+        if isinstance(meta.get("mw_planned"), dict):
+            # Else the console says of the site's power that it is the computing load.
+            meta["mw_planned"]["basis"] = "facility"
+            source.claim_meta = json.dumps(meta, sort_keys=True, ensure_ascii=False)
 
 
 def _regate_announced(

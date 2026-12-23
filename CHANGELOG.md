@@ -80,9 +80,12 @@ initial build of the v1 PRD.
   That was decided on 10-31 and nothing in the merge knew it, so whichever article was read
   last set the figure, and the dispute solver was still told the opposite. A computing (IT)
   load now gives way to a figure at least as large that its sentence calls the site's power,
-  and a sentence giving both sets the power. 9 campuses move on the 12-23 copy.
+  and a sentence giving both sets the power. The reader of that wording also stopped taking
+  "gross square feet" for gross power and "168MW of critical IT load (240MW gross)" for two
+  loads. 17 campuses move on the 12-23 copy.
   (`tracker/upsert.py` — `it_load_beside_power`; `tracker/ingest/crawl.py` —
-  `facility_figure`; `tracker/backfill.py` — `regate_scope`; `tracker/conflicts.py`)
+  `facility_figure`; `tracker/vocab.py` — `basis_from_quote`; `tracker/backfill.py` —
+  `regate_scope`; `tracker/conflicts.py`)
 - **The console marks a computing load, no longer a site's power, as the figure that does not
   compare.** The ◒ beside a capacity still followed the meaning planned megawatts had before
   10-31. The mark, its explanation and the reader docs in both languages now say it the right
