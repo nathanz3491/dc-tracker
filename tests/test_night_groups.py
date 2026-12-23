@@ -185,10 +185,58 @@ def test_a_night_with_a_draw_runs_each_pass_per_group(tmp_path):
     assert all(c[c.index("--draw") + 1] == "s4lt" for c in pipeline)
 
 
+# --- no search pass without searches ------------------------------------------------------
+
+
+def test_a_search_pass_is_not_run_once_no_search_can_be_sent(tmp_path):
+    """12-22: the third round's pass started after the night's last search, 53 minutes
+    and ¥2.57 for nothing. The upkeep, which searches nothing, still runs."""
+    run = make(tmp_path)
+    run.night.draw = groups.Draw(salt="s4lt", drawn="2026-10-29")
+    asked = iter(["", ""])  # both groups' first passes; every one after them is refused
+    spent = "the night's 1,700 web searches are spent"
+    run.night.no_search = lambda: next(asked, spent)
+    go(run)
+
+    passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select")]
+    assert len(passes) == 2 and all("--pipeline" in c for c in passes)
+    first, second = groups.order(dt.date(2026, 10, 29))
+    assert f"    enrich {first}: not run — {spent}\n" in run.text
+    assert ("ingest", "reread") in {c[:2] for c in run.stub.calls}
+    brief = run.text.split("the night in brief", 1)[1]
+    assert f"not run: enrich {second} in round 1: {spent}" in brief
+
+
+def test_the_night_asks_with_its_own_cap_and_ledger(tmp_path, monkeypatch):
+    """This process is not under the settings it gives its commands."""
+    import io
+
+    from tracker import overnight
+    from tracker.config import get_settings
+    from tracker.ingest import search
+
+    ledger = tmp_path / "overnight-20261224-180100.spend"
+    monkeypatch.setenv("TRACKER_SPEND_LEDGER", str(ledger))
+    monkeypatch.setenv("TRACKER_DB", str(tmp_path / "tracker.db"))
+    get_settings.cache_clear()
+    seen = {}
+
+    def out_of_searches(settings):
+        seen.update(cap=settings.search_cap, ledger=settings.spend_ledger)
+        return "spent"
+
+    monkeypatch.setattr(search, "out_of_searches", out_of_searches)
+    options = overnight.parse_options(["--search-cap", "900", "--repo", str(tmp_path)])
+    night = overnight.build(options, io.BytesIO())
+    assert night.no_search() == "spent"
+    assert seen == {"cap": 900, "ledger": ledger}
+    get_settings.cache_clear()
+
+
 # --- the pause, and the night in brief ----------------------------------------------------
 
 
-def _losing(run, kind: str):
+def _losing(run, kind: str, what: str = "lost"):
     """A guard that finds one answer lost, read while the first `kind` pass ran."""
     from tracker.night.guard import GuardResult, Item
 
@@ -199,7 +247,7 @@ def _losing(run, kind: str):
             start = dt.datetime.fromisoformat(record.started) + dt.timedelta(seconds=30)
             read = start.astimezone(dt.UTC).replace(tzinfo=None)
             found.add(
-                Item(42, "investment_usd", "lost", "#42 investment_usd stopped being right", read)
+                Item(42, "investment_usd", what, "#42 investment_usd stopped being right", read)
             )
         return found
 
@@ -218,12 +266,44 @@ def test_a_search_pass_that_lost_an_answer_does_not_run_again_tonight(tmp_path):
     assert len(pipeline) == 2, "a pass that lost nothing keeps running"
 
 
-def test_a_lost_answer_the_news_read_does_not_pause_anything(tmp_path):
+@pytest.mark.parametrize(
+    ("kind", "what"),
+    [("news", "lost"), ("enrich", "filled")],
+    ids=["read by the news", "a field the key says to leave empty"],
+)
+def test_what_does_not_pause_a_search_pass(tmp_path, kind, what):
+    """The news is needed every night; and an answer that no source states a field may be
+    out of date, not wrong: a source may have just stated it."""
     run = make(tmp_path)
-    run.night.guard = _losing(run, "news")
+    run.night.guard = _losing(run, kind, what)
     go(run)
     assert "paused for the rest of the night" not in run.text
     assert len([c for c in run.stub.calls if "--t2" in c]) == 2
+    assert run.night.lost == ([("news", "", 42)] if what == "lost" else [])
+
+
+def test_an_answer_lost_before_a_pass_began_is_not_put_to_it(tmp_path):
+    """The re-read of round 1 loses an answer. Round 2's pass visits every citation of the
+    rows it works, that page too, and finds it unchanged: its last read is now the pass's."""
+    from tracker.night.guard import GuardResult, Item
+
+    run = make(tmp_path)
+    run.night.record_path = tmp_path / "steps.jsonl"
+
+    def guard(_first):
+        last = [r for r in run.night.records if r.kind in ("reread", "enrich")][-1]
+        start = dt.datetime.fromisoformat(last.started) + dt.timedelta(seconds=30)
+        found = GuardResult(stopped_right=1, answers=200)
+        read = start.astimezone(dt.UTC).replace(tzinfo=None)
+        found.add(Item(42, "mw_planned", "lost", "#42 mw_planned: was right", read))
+        return found
+
+    run.night.guard = guard
+    go(run)
+    assert [r.round for r in run.night.records if r.kind == "enrich"] == [1, 2]
+    assert run.night.lost == [("reread", "", 42)]
+    assert "paused for the rest of the night" not in run.text
+    assert "#42 mw_planned: was right — read by the reread step, round 1" in run.text
 
 
 def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):
@@ -238,15 +318,7 @@ def test_the_night_in_brief_says_what_was_kept_and_paused(tmp_path):
     assert "paused: enrich — #42 investment_usd stopped being right" in brief
 
 
-# --- group A ranked by the table, a week after the draw ---------------------------------------
-
-
-def test_group_a_is_ranked_from_a_week_after_the_draw():
-    """The first week runs both groups alike: their difference is then chance alone."""
-    draw = groups.Draw(salt="s", drawn="2026-12-20")
-    assert draw.ranked(dt.date(2026, 12, 26)) == frozenset()
-    assert draw.ranked(dt.date(2026, 12, 27)) == {"A"}
-    assert groups.Draw(salt="s", drawn="not a date").ranked(dt.date(2030, 1, 1)) == frozenset()
+# --- group A ranked by the table ---------------------------------------------------------------
 
 
 def test_a_ranked_group_asks_for_the_tables_order_and_the_other_does_not():
@@ -267,9 +339,10 @@ def test_a_ranked_group_asks_for_the_tables_order_and_the_other_does_not():
     assert "ranked" not in steps.label(passes[2], context)
 
 
-@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
-def test_a_night_ranks_group_as_passes_once_the_week_is_over(tmp_path, drawn, ranked):
-    """The night of 2026-10-29: nine days after a draw, and four."""
+@pytest.mark.parametrize("drawn", ["2026-10-20", "2026-10-29"])
+def test_a_night_ranks_group_as_passes_from_the_night_of_the_draw(tmp_path, drawn):
+    """The night of 2026-10-29: nine days after a draw, and the day of one. It used to
+    wait a week, for a table that started empty; group B is the control either way."""
     run = make(tmp_path)
     run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
     run.night.record_path = tmp_path / "steps.jsonl"
@@ -277,11 +350,11 @@ def test_a_night_ranks_group_as_passes_once_the_week_is_over(tmp_path, drawn, ra
 
     passes = [c for c in run.stub.calls if c[:2] == ("enrich", "--select")]
     with_rank = [c[c.index("--group") + 1] for c in passes if "--rank" in c]
-    assert set(with_rank) == ({"A"} if ranked else set())
+    assert set(with_rank) == {"A"}
     policies = {(r.group, r.policy) for r in run.night.records if r.kind in steps.SELECTING}
-    assert policies == ({("A", "ranked"), ("B", "")} if ranked else {("A", ""), ("B", "")})
+    assert policies == {("A", "ranked"), ("B", "")}
     kept = record.read(tmp_path / "steps.jsonl")
-    assert {r.policy for r in kept if r.group == "A"} == ({"ranked"} if ranked else {""})
+    assert {r.policy for r in kept if r.group == "A"} == {"ranked"}
 
 
 def _night(night: str, group: str, before: int, after: int, policy: str = "") -> StepRecord:
@@ -299,7 +372,7 @@ def test_the_report_says_from_which_night_group_a_is_ranked():
         for group, found in (("A", a), ("B", b))
     ]
     text = "\n".join(record.group_report(same, "2026-12-20", "20261222-180100"))
-    assert "group A is ranked by the table from 2026-12-27" in text
+    assert "no pass of group A has been ranked by the table yet" in text
 
     ranked = same + [
         _night(f"202612{day}-180100", group, 100, 100 + found, "ranked" if group == "A" else "")
@@ -313,16 +386,12 @@ def test_the_report_says_from_which_night_group_a_is_ranked():
     assert "A less B, since A was ranked, per yuan, over 3 night(s): +4.67" in text
 
 
-@pytest.mark.parametrize(("drawn", "ranked"), [("2026-10-20", True), ("2026-10-25", False)])
-def test_the_analysts_segment_and_note_reach_group_a_only_once_it_is_ranked(
-    tmp_path, drawn, ranked
-):
-    """A week after the draw group A's passes take the segment and the note; group B's
-    never do, and in the first week neither group does: it measures chance alone."""
+def test_the_analysts_segment_and_note_reach_group_a_only(tmp_path):
+    """Group B's passes never take either: they are what group A's are measured against."""
     from tracker.night import powers
 
     run = make(tmp_path)
-    run.night.draw = groups.Draw(salt="s4lt", drawn=drawn)
+    run.night.draw = groups.Draw(salt="s4lt", drawn="2026-10-25")
     run.night.record_path = tmp_path / "steps.jsonl"
     today = dt.date(2026, 10, 29)  # the stub night's date
     powers.set_review(tmp_path, True, today)
@@ -343,8 +412,5 @@ def test_the_analysts_segment_and_note_reach_group_a_only_once_it_is_ranked(
     assert a and b
     assert not any("--segment" in c or steps.NOTE_ENV in env for c, env in b)
     for c, env in a:
-        assert ("--segment" in c) == ranked
-        assert (env.get(steps.NOTE_ENV) == "Look for the county's rezoning minutes.") == ranked
-    if ranked:
-        c = a[0][0]
         assert c[c.index("--segment") + 1] == "exclude:stage=announced"
+        assert env[steps.NOTE_ENV] == "Look for the county's rezoning minutes."

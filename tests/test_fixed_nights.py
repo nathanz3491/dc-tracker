@@ -1,9 +1,8 @@
 """What a fixed night runs once its two busy rounds are done.
 
-It keeps enriching rows not yet asked that night while a pass pays, and re-reads a
-second batch of the likeliest-wrong values in round 2: the fixed nights before
-2026-11-14 stopped with hours and yuan unspent after second passes that had filled 5,
-17 and 34 values.
+It keeps enriching rows not yet asked that night while a pass pays: the fixed nights
+before 2026-11-14 stopped with hours and yuan unspent after second passes that had filled
+5, 17 and 34 values.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ def _options(**over):
         "audit": 60,
         "risks": 40,
         "findings": 60,
-        "suspects": 25,
         "survival": 0,
         "nest": 20,
         "enrich_rounds": 2,
@@ -46,18 +44,11 @@ def _kinds(plan):
     return [s.kind for s in plan]
 
 
-def test_a_fixed_night_rereads_a_second_batch_of_suspects_in_round_two():
-    assert "suspects" in _kinds(steps.fixed_round(_options(), 1))
-    assert "suspects" in _kinds(steps.fixed_round(_options(), steps.SECOND_SUSPECTS))
-    assert "suspects" not in _kinds(steps.fixed_round(_options(), 3))
-    assert "suspects" not in _kinds(steps.fixed_round(_options(suspects=0), 2))
-
-
 def test_a_fixed_night_rereads_a_sample_of_last_nights_finds_in_round_one():
-    """Right after the suspects, ahead of tonight's searches, which cannot then spend
+    """Right after the logic step, ahead of tonight's searches, which cannot then spend
     its money; once a night, since it reads the night before."""
     one = _kinds(steps.fixed_round(_options(survival=20), 1))
-    assert one.index("survival") == one.index("suspects") + 1
+    assert one.index("survival") == one.index("logic") + 1
     assert one.index("survival") < one.index("pipeline")
     assert "survival" not in _kinds(steps.fixed_round(_options(survival=20), 2))
     assert "survival" not in _kinds(steps.fixed_round(_options(), 1)), "0 turns it off"

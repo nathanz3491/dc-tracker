@@ -218,7 +218,8 @@ def test_a_field_searched_twice_with_nothing_published_counts_as_answered(sessio
     publishes: asking for those kept rows below T2 however often they were sought.
 
     It is reported rather than hidden, and the field reopens on new evidence — an
-    article published since the search, not an old one the crawler attached later."""
+    article published since the search, not an old one the crawler attached later — once
+    the wait since that search is over, when the nightly pass will ask about it again."""
     from tracker import attempts
     from tracker.models import utcnow
 
@@ -245,8 +246,12 @@ def test_a_field_searched_twice_with_nothing_published_counts_as_answered(sessio
     _source(
         session, project, url="https://ref.test/new", fields="mw_planned", published_at=utcnow()
     )
+    assert _card(session, project).tier >= 2, "nor is it asked again before its wait is over"
+
+    last_look = utcnow().date() - dt.timedelta(days=attempts.WAIT_DAYS)
+    project.notes = project.notes.replace(str(utcnow().date()), str(last_look))
     got = _card(session, project)
-    assert got.by_key["fields_present"].ok is False, "a new citation reopens the question"
+    assert got.by_key["fields_present"].ok is False, "then a new citation reopens the question"
     assert got.tier == 1
 
 

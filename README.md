@@ -33,13 +33,10 @@ Then query: `tracker list`, `tracker show ID`, `tracker stats`, `tracker capex`,
 `tracker coverage`, `tracker duplicates`, `tracker blocks`, `tracker tranches`,
 `tracker company`, `tracker party list ID`, `tracker invariants`, `tracker facts`,
 `tracker review`, `tracker verify`,
-`tracker export {md,csv,json,facts,training}` (`training` is the suspicion score's
-training table, one JSON line per campus and judged field; `--snapshots DIR` adds each
-value's history from the nightly copies). `tracker suspect` ranks the stored values
-likeliest to be wrong, which the nightly loop re-reads (`suspect row ID` shows one
-row; the transformer half needs `pip install -e ".[head]"`; the night refits only the
-logistic half, and `suspect train --transformer` retrains the other). `tracker lock` says which
-command holds the database's write lock; `lock break` removes a dead holder's lock, and
+`tracker export {md,csv,json,facts,training}` (`training` is a table to learn from, one
+JSON line per campus and judged field; `--snapshots DIR` adds each value's history from
+the nightly copies). `tracker lock` says which command holds the database's write
+lock; `lock break` removes a dead holder's lock, and
 `lock break --force` a running one's (dangerous: it makes a second writer, so the
 first `--force` only warns and a second within ten minutes breaks it); `lock break
 --stop-process` ends the holder and then breaks its lock, in the same two steps. `tracker merge` folds rows that turned out to be
@@ -262,12 +259,13 @@ to a pass can run on group A while group B keeps today's rule; the morning repor
 "the test groups" section compares the two on values found per yuan, night by night.
 Each pass records which rows its finds came from (`fill-outcomes.jsonl`); the next
 night a random sample of those finds is re-read to see which held (`survival.jsonl`);
-and from a week after the groups were drawn, group A's passes take their rows in the
-order of what rows like them have yielded per yuan, while group B's keep their own
-(`tracker director ranking` shows the table). A pass is held below the night's money
-ceiling by what the re-read after it needs, and a pass whose reading made a verified
-answer wrong stops for the rest of the night. See [enrich](docs/workflows/enrich.md)
-and the `TEST GROUPS`, `MONEY KEPT FOR UPKEEP` and `THE PAUSE` sections of
+and group A's passes take their rows in the order of what rows like them have yielded per
+yuan, a third of them kept for campuses no pass has ever worked on, while group B's keep
+their own (`tracker director ranking` shows the table). A pass is held below the night's
+money ceiling by what the re-read after it needs, is not run once the night's searches or
+the search credit are gone, and stops for the rest of the night when its reading made a
+verified answer wrong. See [enrich](docs/workflows/enrich.md) and the `TEST GROUPS`,
+`MONEY KEPT FOR UPKEEP`, `NO SEARCHES, NO SEARCH PASS` and `THE PAUSE` sections of
 `tracker/overnight.py`'s docstring.
 
 **A model reviews each night after it ends.** After the morning report it reads what
@@ -305,8 +303,7 @@ without a venv, and `scripts/overnight.sh --help` lists every option (the same a
 a row held at T1 by `fields_present`, pointed at the rows below T2 (`enrich --t2`); the
 second round takes rows the first did not ask about (`enrich --fresh`). A fixed night
 goes on enriching fresh rows in later rounds while the pass before filled at least
-five values, instead of stopping with hours and money unspent, and re-reads a second
-batch of the 25 likeliest-wrong values in round 2.
+five values, instead of stopping with hours and money unspent.
 Before it, a smaller enrich pass looks for the opening date and planned capacity of
 campuses being built or permitted that lack one (`--pipeline`, default 45 campuses
 and 180 articles), largest first: without a date a campus is missing from the

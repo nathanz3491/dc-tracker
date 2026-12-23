@@ -888,9 +888,107 @@ def test_select_passes_over_a_row_with_nothing_left_to_ask(session):
 
     add_source(session, stuck.id, "https://example.test/new-evidence", published_at=utcnow())
     session.refresh(stuck)
-    assert stuck.id in enrich.select_projects(session, 5, target=12), (
-        "a new citation reopens the row, exactly as it reopens its fields"
+    assert stuck.id not in enrich.select_projects(session, 5, target=12), (
+        "nor is a new one, until the wait since the last look is over"
     )
+    last_look = str(utcnow().date() - dt.timedelta(days=attempts.WAIT_DAYS))
+    stuck.notes = stuck.notes.replace(str(utcnow().date()), last_look)
+    assert stuck.id in enrich.select_projects(session, 5, target=12), (
+        "then a new citation reopens the row, exactly as it reopens its fields"
+    )
+
+
+def _looked_for(project, field: str, times: int, days_ago: int) -> None:
+    day = utcnow().date() - dt.timedelta(days=days_ago)
+    project.notes = (
+        f"{day} agent found nothing for `{field}`: attempt {times}, 0 citation(s) at the time"
+    )
+
+
+def test_a_row_owed_no_look_is_passed_over_when_it_has_nothing_new_to_search(session):
+    """The agent's run failed, so no look was recorded and the row came back the next
+    night, with every query answered off the disk: 153 row passes that found nothing. A
+    row owed one of its two looks goes through whatever it would search for."""
+    over = _full_but_blocker(session, company="Over Co", city="Ames", investment_usd=None)
+    _looked_for(over, "investment_usd", 2, days_ago=40)
+    owed = _full_but_blocker(session, company="Owed Co", city="Mesa", investment_usd=None)
+    _looked_for(owed, "investment_usd", 1, days_ago=1)
+    built = add_project(
+        session, city="Reno", company="Built Co", phase="construction", mw_planned=900.0
+    )
+    _looked_for(built, "expected_online", 2, days_ago=40)
+    for row in (over, built):
+        add_source(session, row.id, f"https://example.test/{row.id}", published_at=utcnow())
+        session.refresh(row)
+
+    def t2(searchable):
+        return set(
+            enrich.select_projects(session, None, target=12, toward_t2=True, searchable=searchable)
+        ) & {over.id, owed.id}
+
+    assert t2(None) == t2(lambda project: True) == {over.id, owed.id}
+    assert t2(lambda project: False) == {owed.id}
+    assert enrich.select_pipeline(session, None, searchable=lambda project: True) == [built.id]
+    assert enrich.select_pipeline(session, None, searchable=lambda project: False) == []
+    assert over.id in enrich.select_projects(
+        session, None, target=12, max_attempts=0, searchable=lambda project: False
+    ), "0 asks every time"
+
+
+def test_only_queries_the_weeks_cache_cannot_answer_count_as_new(session, tmp_path, monkeypatch):
+    """Known before a pass starts, unlike what the agent will search for."""
+    from tracker.config import Settings
+    from tracker.ingest import search
+
+    project = add_project(session, city="Reno", company="Op Reno", phase="construction")
+    settings = Settings(serper_api_key="k", search_cache_days=7)
+    monkeypatch.setattr("tracker.config.cache_dir", lambda name: tmp_path)
+    sent = FakeSearch([])
+    sent.NAME = search.SerperProvider.NAME
+
+    def new(**kwargs):
+        return enrich.new_queries(project, max_attempts=2, settings=settings, **kwargs)
+
+    both = new(want_fields=enrich.PIPELINE_FIELDS)
+    assert both == 5, "the row itself, and two for each of the two fields"
+    first = enrich.search_queries(project, enrich.for_project(project))[0]
+    search.cached(sent, settings).search(first, limit=settings.search_results_per_query)
+    assert new(want_fields=enrich.PIPELINE_FIELDS) == both - 1
+    _looked_for(project, "expected_online", 2, days_ago=1)
+    assert new(want_fields=enrich.PIPELINE_FIELDS) == both - 3, "a waiting field sends none"
+
+    assert enrich.new_queries(project, max_attempts=2, settings=Settings()) is None, (
+        "no backend configured: nothing can say, and the row is not held back for it"
+    )
+
+
+def test_a_pass_that_needs_searches_stops_when_none_can_be_sent(session, monkeypatch):
+    """On 11-05 the cap was reached twenty minutes into a pass, which went on for half an
+    hour and ¥2.8. Rows a person named are worked with the harvesters that are left."""
+    from tracker.ingest import search
+
+    ids = [add_project(session, city=c, company=f"Op {c}").id for c in ("Reno", "Mesa", "Ames")]
+    answers = iter(["", "", "the night's 1,700 web searches are spent"])
+    monkeypatch.setattr(search, "out_of_searches", lambda settings=None: next(answers))
+    ran = {"extractor": FakeLLM(), "fetcher": FakeFetcher(), "skip_archive": True}
+
+    batch = enrich.run_many(session, ids, needs_search=True, skip_search=True, **ran)
+
+    assert [r.project_id for r in batch.reports] == ids[:2]
+    assert batch.unsearched == "the night's 1,700 web searches are spent"
+
+    monkeypatch.setattr(search, "out_of_searches", lambda settings=None: "spent")
+    named = enrich.run_many(session, ids, skip_search=True, **ran)
+    assert len(named.reports) == 3 and not named.unsearched
+
+
+def test_no_archive_is_swept_for_a_pass_that_cannot_start(session, monkeypatch):
+    from tracker.ingest import search
+
+    monkeypatch.setattr(search, "out_of_searches", lambda settings=None: "spent")
+    monkeypatch.setattr(enrich, "sweep_archives", lambda *a, **k: pytest.fail("swept for nothing"))
+    ids = [add_project(session, city="Reno").id]
+    assert enrich.run_many(session, ids, needs_search=True, target_fields=None).reports == []
 
 
 def test_select_breaks_ties_toward_larger_projects(session):
@@ -1671,6 +1769,25 @@ def test_the_token_budget_stops_between_rows_and_never_inside_one(session, monke
 
     # Two rows at 50k fit; a third would exceed 120k, so it is never started.
     assert len(fake.calls) == 2, f"{len(fake.calls)} row(s) were charged for"
+
+
+def test_the_agent_pass_stops_when_no_search_can_be_sent(session, monkeypatch, capsys):
+    """An agent whose searches are refused never looked: its answer is thrown away, and
+    the money with it. ¥1.6 to ¥2.0 a night on 11-05 and 11-09."""
+    from tracker.ingest import search
+
+    ids = [add_project(session, city=c, company=f"Op {c}").id for c in ("Reno", "Mesa", "Ames")]
+    fake = CountingGapfill()
+    cli_enrich = _agent_ready(monkeypatch, fake)
+    monkeypatch.setattr(
+        search, "out_of_searches", lambda settings=None: "spent" if fake.calls else ""
+    )
+
+    cli_enrich._gapfill_batch(session, ids, max_attempts=0)
+
+    assert [pid for pid, _ in fake.calls] == ids[:1]
+    said = " ".join(capsys.readouterr().out.split())
+    assert "stopped: spent — 2 row(s) not reached" in said and "token budget" not in said
 
 
 def test_a_budget_too_small_for_one_row_attempts_nothing(session, monkeypatch):

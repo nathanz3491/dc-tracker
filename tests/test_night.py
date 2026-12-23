@@ -227,8 +227,8 @@ def test_the_drift_baseline_is_the_records_fixed_nights_once_there_are_three():
 
 def test_a_once_a_night_step_runs_once():
     tonight = referee.Tonight()
-    tonight.add(Step("suspects", size=25))
-    got = _review([Step("suspects", size=10)], tonight=tonight)
+    tonight.add(Step("survival", size=20))
+    got = _review([Step("survival", size=10)], tonight=tonight)
     assert got.steps == [] and "once a night" in got.notes[0]
 
 
@@ -307,34 +307,31 @@ def test_round_one_adds_whatever_the_plan_leaves_short_of_a_floor():
         ("audit", 20),
         ("risks", 20),
         ("logic", 60),
-        ("suspects", 25),
         ("survival", 20),
         ("tranches", 10),
         ("reread", 180),
         ("recheck", 180),
     }
     order = [s.kind for s in got.steps]
-    assert order.index("tranches") > max(order.index("logic"), order.index("suspects"))
+    assert order.index("tranches") > order.index("logic")
 
 
 def test_a_night_that_ran_six_logic_findings_gets_the_rest_of_its_floor():
-    """11-06: six findings all night, no suspects, and open findings rose by 17."""
+    """11-06: six findings all night, and open findings rose by 17."""
     got = _review([Step("logic", size=6)], first_round=True)
     logic = [s.size for s in got.steps if s.kind == "logic"]
     assert logic == [6, 54]
-    assert ("suspects", 25) in {(s.kind, s.size) for s in got.steps}
 
 
 def test_a_floor_the_options_turned_off_is_not_added():
     rules = _rules(_options("--reread", "0", "--recheck", "0"))
     got = _review([], rules, first_round=True)
     assert {s.kind for s in got.steps} == {
-        "duplicates", "audit", "risks", "logic", "suspects", "survival", "tranches"
+        "duplicates", "audit", "risks", "logic", "survival", "tranches"
     }  # fmt: skip
     rules = _rules(
         _options(
-            "--findings", "0", "--suspects", "0", "--survival", "0", "--reread", "0",
-            "--recheck", "0",
+            "--findings", "0", "--survival", "0", "--reread", "0", "--recheck", "0",
         )
     )  # fmt: skip
     assert {s.kind for s in _review([], rules, first_round=True).steps} == {
@@ -466,6 +463,7 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
         "--- 18:20:00  conditions — rules that apply to a place, in up to 150 saved page(s) the news read\n"
         "--- 18:28:31  duplicates — one attempt per row created in the last 3 day(s), 60 at most\n"
         "--- 18:38:21  audit — implausible figures, 60 at a time\n"
+        "--- 18:41:00  suspects — a model re-reads the 25 likeliest-wrong value(s)\n"
         "--- 23:59:00  enrich — 75 row(s) below T2, 300 article budget\n"
         "--- 00:10:00  settle — re-derive and score\n",
         encoding="utf-8",
@@ -474,6 +472,7 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
     (tmp_path / "overnight-20261104-180101.spend").write_text(
         "2026-11-04T10:05:00Z\t1\tdiscover\tserper\t0\t0\t0\t0\tnews\n"
         "2026-11-04T10:40:00Z\t1\taudit resolve\tdeepseek-v4-flash\t100\t1000\t0\t100\t-\n"
+        "2026-11-04T10:45:00Z\t1\tlogic resolve\tserper\t0\t0\t0\t0\tsearch\n"
         "2026-11-04T16:05:00Z\t1\tenrich\tserper\t0\t0\t0\t0\tsearch\n",
         encoding="utf-8",
     )
@@ -483,10 +482,14 @@ def test_past_nights_are_rebuilt_from_the_log_and_their_ledgers(tmp_path):
         ("conditions", 150, 1),
         ("twins", 60, 1),
         ("audit", 60, 1),
+        ("suspects", 25, 1),
         ("enrich", 75, 1),
     ]
-    news, _conditions, _twins, audit, enrich = got
+    news, _conditions, _twins, audit, suspects, enrich = got
     assert news.searches == 1 and audit.cny > 0 and enrich.searches == 1
+    assert (audit.searches, suspects.searches) == (0, 1), (
+        "a step no night runs any more still keeps its own calls, not the step's before it"
+    )
     assert enrich.minutes == pytest.approx(11.0), "past midnight, the day rolls over"
     assert all(r.result is None and r.origin == "backfill" for r in got)
 
@@ -880,6 +883,141 @@ def test_each_moved_answer_carries_when_its_citation_was_read(tmp_path, migrated
     assert (lost.project_id, lost.field, lost.read_at) == (1, "mw_planned", read)
     earlier = guard.check(db, first, since=dt.datetime(2026, 11, 6, 11, 0))
     assert [i.read_at for i in earlier.items if i.kind == "lost"] == [None], "read before tonight"
+
+
+def _guarded(tmp_path, migrated_copy, before, tonight, *, answer="300"):
+    """`guard.check` of one campus whose planned MW moved from 300 (or empty) to 900.
+
+    `before` and `tonight` each get a session and write what the database held then."""
+    from tracker.db import make_engine, session_scope, take_snapshot
+    from tracker.models import AnswerKey, Project
+    from tracker.night import guard
+
+    db = migrated_copy(tmp_path / "tracker.db")
+    engine = make_engine(db)
+    with session_scope(engine) as s:
+        s.add(Project(id=1, name="A", company="Co", city="X", state="TX", dedup_key="co|a|TX",
+                      phase="announced", mw_planned=300.0 if answer else None))  # fmt: skip
+        s.flush()
+        s.add(AnswerKey(project_id=1, field="mw_planned", value=answer, status="verified",
+                        method="t"))  # fmt: skip
+        before(s)
+    engine.dispose()
+    first = tmp_path / "first.db"
+    assert take_snapshot(db, first) == []
+    engine = make_engine(db)
+    with session_scope(engine) as s:
+        s.get(Project, 1).mw_planned = 900.0
+        tonight(s)
+    engine.dispose()
+    return guard.check(db, first, since=dt.datetime(2026, 11, 6, 10, 0))
+
+
+_LAST_MONTH = dt.datetime(2026, 10, 6, 11, 0)
+_TONIGHT = dt.datetime(2026, 11, 6, 10, 28)
+
+
+def _cite(session, name: str, mw: int, **kwargs):
+    """A citation first fetched last month, and its page's row in the queue."""
+    import json as _json
+
+    from tracker.models import IngestUrl, Source
+
+    url = f"https://news.example/{name}"
+    session.add(Source(project_id=1, url=url, source_type="general_media", fetched_at=_LAST_MONTH,
+                       claims=_json.dumps({"mw_planned": mw}),
+                       quotes=_json.dumps({"mw_planned": f"a {mw} MW campus"}), **kwargs))  # fmt: skip
+    session.add(IngestUrl(url=url, run_id="t", status="ok", last_tried_at=_LAST_MONTH))
+
+
+def _visit(session, name: str) -> None:
+    from sqlalchemy import select
+
+    from tracker.models import IngestUrl
+
+    url = f"https://news.example/{name}"
+    session.scalar(select(IngestUrl).where(IngestUrl.url == url)).last_tried_at = _TONIGHT
+
+
+def test_a_page_read_again_from_its_saved_copy_names_the_step_that_read_it(tmp_path, migrated_copy):
+    """It keeps the date it was first fetched, so the step was never named: of the ten
+    answers lost from 12-16 to 12-23, two could be put to one."""
+    import json as _json
+
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    def read_again(s):
+        page = s.scalar(select(Source))
+        page.claims = _json.dumps({"mw_planned": 900})
+        page.quotes = _json.dumps({"mw_planned": "a 900 MW campus"})
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: _cite(s, "a", 300), read_again)
+    (lost,) = [i for i in found.items if i.kind == "lost"]
+    assert lost.read_at == _TONIGHT
+
+
+@pytest.mark.parametrize("lifted", [False, True], ids=["another struck", "its own ruling lifted"])
+def test_a_page_visited_and_found_unchanged_did_not_move_the_value(tmp_path, migrated_copy, lifted):
+    """A search pass visits every citation of the rows it works. A ruling moved this one:
+    blaming the visit would have paused the pass."""
+    import json as _json
+
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    ruled = {"unconfirmed_reasons": _json.dumps({"mw_planned": "superseded"})} if lifted else {}
+
+    def before(s):
+        _cite(s, "a", 300)
+        _cite(s, "b", 900, **ruled)
+
+    def tonight(s):
+        a, b = s.scalars(select(Source).order_by(Source.url)).all()
+        a.unconfirmed_reasons = _json.dumps({"mw_planned": "superseded"})
+        b.unconfirmed_reasons = None
+        _visit(s, "a")
+        _visit(s, "b")
+
+    found = _guarded(tmp_path, migrated_copy, before, tonight)
+    assert [i.read_at for i in found.items if i.kind == "lost"] == [None]
+
+
+def test_a_page_first_fetched_tonight_names_that_step_not_a_later_visit(tmp_path, migrated_copy):
+    """The news reads a new article; an hour later a search pass visits every citation of the
+    row and finds it unchanged. Named by the visit, the pass was paused for the news' loss."""
+    from sqlalchemy import select
+
+    from tracker.models import Source
+
+    read = dt.datetime(2026, 11, 6, 10, 5)
+
+    def tonight(s):
+        _cite(s, "a", 900)
+        s.flush()
+        s.scalar(select(Source)).fetched_at = read
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: None, tonight)
+    assert [i.read_at for i in found.items if i.kind == "lost"] == [read]
+
+
+def test_a_field_the_key_says_to_leave_empty_is_filled_not_lost(tmp_path, migrated_copy):
+    """The answer holds until a source states the field, and one may just have."""
+
+    def tonight(s):
+        _cite(s, "a", 900)
+        s.flush()
+        _visit(s, "a")
+
+    found = _guarded(tmp_path, migrated_copy, lambda s: None, tonight, answer=None)
+    assert found.stopped_right == 1, "still counted"
+    assert [(i.kind, i.read_at) for i in found.items if i.kind != "unbacked"] == [
+        ("filled", _TONIGHT)
+    ]
 
 
 def test_the_check_counts_answers_lost_flips_back_and_values_with_nothing_behind(

@@ -767,68 +767,43 @@ tracker answers try repeat_ruled_out --param reasons=misread,superseded --list
 tracker --json answers try --rule '{"check": "secondhand", "fields": ["mw_planned"]}'
 ```
 
-## The suspicion score
+## The suspicion score, and why it is gone
 
-```bash
-tracker suspect              # tonight's ranking: the stored values likeliest wrong
-tracker suspect row 597      # both models' view of one row
-```
+From 2026-11-01 to 12-23 a small model ranked every stored planned MW, investment and
+online date by how likely it was to be wrong, from how the value was backed: how many
+statements and publishers stood behind it, whether only directories did, how many sources
+said something else. The night re-read the top of that list, 25 values a round, each an
+agent session, and the agents could ask for a row's score. It was retired on 2026-12-24.
+What it measured is kept here so nobody builds it again without meeting it.
 
-The nightly loop can afford to re-read about 25 stored values a night, each an agent
-session. The suspicion score decides which: it ranks every stored planned MW,
-investment and online date by how likely the value is to be wrong, and the agent takes
-the top of the list plus a random fifth. What it reads is how a value is backed — how
-many statements and publishers stand behind it, whether only directories or only
-unconfirmed statements do, whether a filing does, how many sources say something else,
-how much of the row's evidence was ruled out — and which field it is.
+**It pointed at the right values.** On the 106 verified answers it ranked, it put a wrong
+value above a right one 81% of the time, and its top picks were changed more than twice
+as often as the ones drawn at random beside them (25.6% against 10.8%).
 
-**How well it ranks, measured 2026-11-11.** Two label sets that share no campus: the
-answer key's verdicts as they stood before the key corrected anything (120 ranked values
-on 60 campuses, half of them wrong), and 105 values the nightly passes changed or kept
-elsewhere, each read from the snapshot taken before its pass. A score of 0.5 is chance.
+**What failed was the look it bought.** From 11-12 to 12-22 the step re-read 1,340 values
+for ¥60 (¥47 for the model, the rest for 1,775 searches) and 472 minutes: about ¥1.5, 43
+searches and 12 minutes a night. On the verified answers it put one right and lost two. A
+re-read can only take a figure away, and of the 43 answers wrong on 12-23, 20 should have
+been another figure already on the row and 22 should have been empty, mostly for reasons
+the agent is never told: a whole programme's figure, a ceiling rather than a plan. Its own
+wrong rulings then spread, because a figure struck once as a misreading is struck wherever
+it is repeated ([logic](workflows/logic.md)). A re-read that is given the answer key's
+definitions may do better; that has not been tried.
 
-| | answer key, campuses held out | the passes' verdicts |
-| --- | --- | --- |
-| until 2026-11-11 (nine signals) | 0.79 — MW 0.86, investment 0.77, online 0.64 | 0.76 to 0.78 |
-| now (seven signals) | 0.80 — MW 0.87, investment 0.78, online 0.67 | 0.77 to 0.78 |
+**A better ranking would not have been enough.** Refitted on the newest labels it ranked no
+better (0.79 against 0.81), and bigger models, boosting, one model per field and the
+passes' own verdicts as extra training had all been tried and dropped by 11-30. The
+nightly refit trained on the answer key as it stood before the key corrected anything, so
+no mistake made since was ever a label, and it printed the same 0.80 each morning. The
+agents asked for the score about 35 times a night, usually when they had found nothing,
+and 18 of 2,408 written reasons mention it.
 
-On the 105 judged values, the ten it ranks highest were wrong eight times, against six
-before and a base rate of one in three. Of the key's wrong values, about one in four would
-be inside the top 250 of the whole ranking — ten nights of re-reads — and almost every
-key value that gets that high is wrong; the top 25 holds about three of them. The key
-covers the campuses carrying the most money, so that is a floor on what the ranking
-finds elsewhere, not an estimate of it.
-
-**Why two signals went.** The age of the newest support and how cited the row is
-describe the campus and the calendar, not the value. Leaving them out helped on both
-label sets. A change had to: most of what helped on the key alone failed the second test.
-The figure's size and its dollars per megawatt lifted the key to 0.84 and dropped the
-passes' verdicts to 0.65 — the key's big campuses are wrong by being too big; elsewhere
-size says nothing. Sentence flags (a hedge, a power plant, a purchase, financing, several
-campuses, an expansion ceiling) did no better than chance on either set: on the key a
-hedge was commoner beside right values than wrong ones. Also tried and
-dropped: the passes' verdicts as extra training, one model per field, boosted trees,
-stronger or weaker penalties, and averaging in the transformer (key +0.01, verdicts -0.02;
-its own 0.77 on the key is the best of many nightly retrains, so the key flatters it,
-and retrains that never saw the judged campuses score 0.60 to 0.67 on them).
-
-**How a refit is kept.** Each night's refit is measured with whole campuses held out,
-over five splits, on the ranked fields. The saved model's own signal set is measured the
-same way on the same labels; the better one is refitted, and only if it clears 0.65.
-The night refits only the logistic regression. The transformer used to be retrained
-beside it, and from 2026-11-02 to 11-28 every retrain lost to the 1 November model
-(0.71 to 0.75 against 0.77): its labels are the frozen key, which does not grow, so a
-nightly retrain spent minutes of the host's CPU to throw the result away. It is now
-retrained by hand, `tracker suspect train --transformer`, once its labels have grown.
-
-**What the passes find is kept.** At the end of each night every ranked value a pass
-changed, kept, or left alone with a reason is filed with the signals and the
-probability it had when ranked (`data/runs/suspect-outcomes.jsonl`). That is the honest
-test of the ranking, and `tracker suspect train` reports its running score. It also
-fixes the probability the agent is told: set by the key alone, it runs far too high —
-values put at 86% were changed 54% of the time, values at 60% one time in ten. Once 50
-outcomes are filed, the probability is mapped onto what the passes actually found; the
-order of the list never changes.
+**What it left.** `tracker export training` still writes the table it learned from, and
+`tracker answers apply` still keeps the key's labels as they stood before it corrects a
+row (`data/models/key-labels-frozen.jsonl`), which nothing could recover afterwards. The
+findings and verdicts the night logs for both stay (`tracker/labels.py`). Anything learned
+next should answer the question a changed value raises, old sentence beside new: keep it,
+replace it, or leave the field empty. That needs a labelled sample first.
 
 ## What the stored data actually rests on
 

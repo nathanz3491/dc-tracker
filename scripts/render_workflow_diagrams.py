@@ -331,7 +331,7 @@ def enrich() -> Canvas:
 
     order = c.box(
         278, 196, 178, 270, "Rows, ordered",
-        ["closest to the target first,", "capacity breaks the tie;", "finished rows, and rows with", "nothing fillable left to ask,", "are passed over", "", "--basics: fewest defining", "fields missing first", "--t2: fewest T2 gaps first", "--pipeline: being built, no", "date or MW, largest first", "--fresh: none asked today", "--group A: that test group", "--rank table: best yield per", "yuan first, a tenth at random", "--segment: analyst's weights", "--budget is the real ceiling"],
+        ["closest to the target first,", "capacity breaks the tie;", "finished rows, and rows with", "nothing fillable left to ask,", "are passed over", "", "--basics: fewest defining", "fields missing first", "--t2: fewest T2 gaps first", "--pipeline: being built, no", "date or MW, largest first", "--fresh: none asked today", "--group A: that test group", "--rank table: best yield", "first, a third never searched", "--segment: analyst's weights", "--budget is the real ceiling"],
         role="cool2",
     )
     for b in (ids, sel, allr, basc):
@@ -444,7 +444,7 @@ def enrich() -> Canvas:
     # not making a call, which is the only saving worth the name at this price.
     c.box(
         802, 826, 208, 166, "and what it is not asked",
-        ["rows the budget never harvested", "fields already looked for twice", "without success, until an article", "published since reopens them", "--token-budget stops BETWEEN rows", "eight reads, four searches a row;", "told to answer two turns early;", "--t2: only the gaps T2 counts;", "--pipeline: only date and MW;", "a struck fact counts as tried"],
+        ["rows the budget never harvested", "fields looked for twice in vain, until", "a month's wait and a newer article", "no searches left: no row is started", "--token-budget stops BETWEEN rows", "eight reads, four searches a row;", "told to answer two turns early;", "--t2: only the gaps T2 counts;", "--pipeline: only date and MW;", "a struck fact counts as tried"],
         role="red", title_size=11.5, sub_size=9,
     )
     c.arrow([agent.bottom(), (agent.cx, 826)], colour=RED)
@@ -856,7 +856,7 @@ def logic() -> Canvas:
     )
     c.box(
         736, 792, 380, 306, "logic resolve · settles what it can, then asks",
-        ["1  drift repair, free. A row whose stored value its own sources no", "   longer support: re-running the declared policy is arithmetic, not", "   an opinion. The only mechanical fix in the whole report.", "", "2  answered by comparison, free. A read of data already stored,", "   never a judgement between two sourced figures. Five codes clear", "   that bar; three were 448 of 536 resolvable findings.", "", "3  what is left goes to the agent (default), the older fixed menu", "   (--llm), or to you at the keyboard, the likeliest-wrong values", "   first (tracker suspect). --auto stops after step 2.", "", "A finding answered on its row is not offered again; one the agent", "could not settle waits until its citations change. A ruling must move", "the row's value: X -> X is reported apart, and reopens.", "", "--suspects N: instead of findings, the N values the suspicion score", "ranks likeliest wrong tonight, a fifth drawn at random; a value", "already judged waits until the citations claiming it change.", "--survival N: N of last night's search finds, at random per test", "group, filed as held or ruled out to teach the search ranking."],
+        ["1  drift repair, free. A row whose stored value its own sources no", "   longer support: re-running the declared policy is arithmetic, not", "   an opinion. The only mechanical fix in the whole report.", "", "2  answered by comparison, free. A read of data already stored,", "   never a judgement between two sourced figures. Five codes clear", "   that bar; three were 448 of 536 resolvable findings.", "", "3  what is left goes to the agent (default), the older fixed menu", "   (--llm), or to you at the keyboard. --auto stops after step 2.", "", "A finding answered on its row is not offered again; one the agent", "could not settle waits until its citations change. A ruling must move", "the row's value: X -> X is reported apart, and reopens.", "", "--survival N: instead of findings, N of last night's search finds,", "at random per test group, filed as held or ruled out to teach the", "search ranking. --values re-reads named values the same way."],
         role="orange", title_size=13, align="left", sub_size=10.2,
     )
     c.box(

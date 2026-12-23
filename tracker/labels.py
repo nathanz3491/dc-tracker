@@ -1,9 +1,9 @@
 """What the tracker learns about its own values, kept as training labels.
 
-The suspicion score that aims re-checks (docs: "prediction head") learns from labels,
-and the scarce ones — an answer key researched by hand — are a few hundred. The
-tracker already makes judgements about its own values every night and throws the
-record away. This keeps two of them:
+Anything that learns which stored values are wrong learns from labels, and the scarce
+ones — an answer key researched by hand — are a few hundred. The tracker already makes
+judgements about its own values every night and throws the record away. This keeps two
+of them:
 
 * **Verdicts.** Every paid pass that re-reads sources and writes what it decides —
   `logic resolve`, `audit resolve`, `duplicates resolve`, `risks confirm`,

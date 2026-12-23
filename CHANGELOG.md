@@ -12,6 +12,44 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Half the campuses are now searched in the order that pays.** The nightly search passes took
+  their campuses in close to the reverse of it. Over 6,249 row passes from 11-06 to 12-22, a
+  campus searched for the first time gained a field 35% of the time and one whose last five
+  passes had found nothing, 1%. One campus was searched 64 times in 47 nights for nothing,
+  while 666 that lacked a basic field had had no pass at all. The ranking table of 12-20
+  started empty and was to wait until 12-29. It now starts from what those passes found (counts
+  per kind of campus, no names), and group A uses it from the next night; group B keeps today's
+  order as the control. A campus drops with every empty pass in a row, a third of the places
+  are kept for campuses never searched, those lacking three or more fields first, and a tenth
+  stay random. Tried on the 34 passes of 12-13 to 12-22, the first half of each pass held 176
+  of the 224 values found, against 72 today; for the same money the gain is a third to two
+  fifths. Each order is kept with its night, so the ranking can be judged later.
+  (`tracker/night/ranking.py`; `tracker/seed/search-yield.toml`; `tracker/night/groups.py`;
+  `tracker/night/outcomes.py`; `tracker/cli/enrich.py`)
+- **A field searched for twice in vain waits at least a month before it is searched for
+  again.** Any new article about the campus used to reopen it, and a busy campus has one every
+  few nights. It now waits 30 days, and 30 more for each further empty search, up to half a
+  year. That would have held back 1,765 of 5,431 row passes since 11-06, which found 0.05
+  values each against 0.15 for the rest. A field that has not had its two searches never waits.
+  The tier goes by the same rule, so 12 rows return to T2 on the 12-23 copy. A campus owed no
+  search and with nothing new to search for is passed over too: 153 such passes found nothing.
+  (`tracker/attempts.py` — `Attempt.waiting`, `owed`; `tracker/ingest/enrich.py` —
+  `worth_a_pass`, `new_queries`; `tracker/gaps.py`)
+- **No search pass runs once there are no searches left.** When the night's cap is spent, or
+  Serper has said its credit is, the pass is skipped with one line saying why, and one already
+  running stops before its next campus. On 12-22 such a pass took 53 minutes and ¥2.57 for
+  nothing; once the prepaid credit runs out, every pass would have been like it, up to ¥12 a
+  night. (`tracker/ingest/search.py` — `out_of_searches`; `tracker/overnight.py` —
+  `Night.no_search`; `tracker/ingest/enrich.py` — `run_many`; `tracker/gapfill.py`)
+- **When a verified answer goes wrong, the night names the step that did it.** It went by the
+  day the page was first downloaded, so a page read again from its saved copy was never named:
+  of the ten answers lost from 12-16 to 12-23 it could put two to a step, and now puts all ten.
+  The rule that pauses a search pass after it breaks an answer was as blind. A page a step only
+  looked at does not count against it, nor does an answer lost before the step began. A field
+  the key says to leave empty no longer pauses a pass when it is filled, since a source may
+  have just stated it; it is still listed. (`tracker/night/guard.py`; `tracker/overnight.py` —
+  `Night.checked`, `watch_accuracy`; `tracker/expiry.py` — `last_reads`;
+  `tracker/night/analyst.py`)
 - **The nightly news watch sends its searches six at a time.** Each is two or three seconds
   of waiting on Google, and they went out one after another: 656 in 27.7 minutes on 12-22.
   Only the waiting overlaps. A company's next page is still asked for only when its last came
@@ -572,6 +610,17 @@ initial build of the v1 PRD.
   November model on single rows; the logistic regression that ranks the night's
   re-reads is still refitted each night. `tracker suspect train --transformer`
   retrains it by hand once there are new labels.
+
+### Removed
+
+- **The suspicion score and the nightly re-read it chose.** It pointed at the right values: a
+  wrong one ranked above a right one 81% of the time. The look it bought did not pay. From
+  11-12 to 12-22 it re-read 1,340 values for ¥60, 1,775 searches and 472 minutes, and on the
+  verified answers put one right and lost two; its wrong rulings then spread to every repeat of
+  the figure. Gone are the step, `tracker suspect`, `logic resolve --suspects`, `overnight.sh
+  --suspects` (now refused as an unknown option), the agents' `check_suspicion` tool, the
+  nightly refit and the transformer. The training export and the answer key's saved labels
+  stay. (`tracker/training.py`; `tracker/night/steps.py`; `docs/data-quality.md`)
 
 ### Fixed
 

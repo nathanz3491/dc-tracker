@@ -913,10 +913,17 @@ class CachedProvider:
         key = hashlib.sha1(f"{self.NAME}\n{limit}\n{query}".encode()).hexdigest()
         return self.root / f"{key}.json"
 
+    def holds(self, query: str, *, limit: int = 10) -> bool:
+        """Whether this query would be answered from disk, sending nothing."""
+        try:
+            return time.time() - self._path(query, limit).stat().st_mtime < self.days * 86_400
+        except OSError:
+            return False
+
     def search(self, query: str, *, limit: int = 10) -> list[SearchHit]:
         path = self._path(query, limit)
         try:
-            if time.time() - path.stat().st_mtime < self.days * 86_400:
+            if self.holds(query, limit=limit):
                 stored = json.loads(path.read_text(encoding="utf-8"))
                 return [SearchHit(**hit) for hit in stored["hits"]]
         except (OSError, ValueError, KeyError, TypeError):
@@ -952,6 +959,29 @@ def cached(provider: object, settings: Settings | None = None) -> object:
 
 class QuotaExhausted(SearchError):
     """The daily search allowance is spent. Not a failure worth retrying today."""
+
+
+def out_of_searches(settings: Settings | None = None) -> str:
+    """Why no web search can be sent now, in words, or "" while one can. Sends nothing.
+
+    The night's cap is reached (`Settings.search_cap`, counted off the spend ledger), or
+    Serper said within the hour that its credit is used up. A pass that looks for values
+    asks before each row: from 2026-11-05 to 12-22 seven that ran without a search cost
+    ¥5.5 and 113 minutes for 6 values, and on 11-05 another ¥2.8 went on the rows a pass
+    took after the night's last search. A backend that is not configured is not out of
+    searches: every other harvester still runs, as it always did.
+    """
+    settings = settings or get_settings()
+    if settings.resolve_search_provider() == "serper" and SerperProvider._credit_gone():
+        return SERPER_CREDIT_GONE
+    cap = settings.search_cap
+    if cap is None or settings.spend_ledger is None:
+        return ""
+    from tracker import spend
+
+    if spend.searches(spend.read(settings.spend_ledger)) < cap:
+        return ""
+    return f"the night's {cap:,} web searches are spent"
 
 
 # --- Query generation -------------------------------------------------------
@@ -1600,6 +1630,7 @@ __all__ = [
     "hits_to_candidates",
     "is_useful_host",
     "known_projects",
+    "out_of_searches",
     "plan_queries",
     "provider_name",
     "rank_places",

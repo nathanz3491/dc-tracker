@@ -653,10 +653,11 @@ def unpublished(project: Project) -> set[str]:
     """Gaps already looked for twice with nothing found, and nothing published since.
 
     `tracker.attempts` records each search; two empty ones mean nobody has published
-    the fact. The field reopens by itself the moment the row gains a citation
-    published on or after the last search (`attempts.published_since`), so this is a
-    statement about the evidence so far, not a permanent pass — but an older article
-    the crawler attaches later does not reopen it, having been out there to find.
+    the fact. The field reopens by itself once its wait is over (`Attempt.waiting`) and
+    the row holds a citation published on or after the last search
+    (`attempts.published_since`), so this is a statement about the evidence so far, not a
+    permanent pass — but an older article the crawler attaches later does not reopen it,
+    having been out there to find.
     """
     from tracker import attempts
 

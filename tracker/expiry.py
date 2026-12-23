@@ -549,12 +549,12 @@ def reopen_rulings(session: Session, project_ids: list[int] | None = None) -> li
     return out
 
 
-def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
-    """The day each citation's page was last read, by source id.
+def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.datetime]:
+    """When each citation's page was last read (naive UTC), by source id.
 
     `Source.fetched_at` stays at the first read: a re-read of a page on file rewrites the
-    claims and moves only `ingest_url.last_tried_at`, so the later of the two is the day
-    the claims standing now were written.
+    claims and moves only `ingest_url.last_tried_at`, so the later of the two is when the
+    claims standing now were written.
     """
     # The status is tested here and not in the query: asked for both, SQLite goes by the
     # status index, a third of the queue, 64 ms a campus against 1.
@@ -564,9 +564,9 @@ def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
     tried = {url: when for url, when, status in session.execute(query) if status in READ_STATUSES}
     out = {}
     for source in sources:
-        days = [d.date() for d in (source.fetched_at, tried.get(source.url)) if d is not None]
-        if days:
-            out[source.id] = max(days)
+        times = [t for t in (source.fetched_at, tried.get(source.url)) if t is not None]
+        if times:
+            out[source.id] = max(times)
     return out
 
 
@@ -702,7 +702,7 @@ def carry_misreads(session: Session, project_ids: list[int] | None = None) -> li
                 source = by_url.get(claim.url)
                 if source is None or source.id not in read_on:
                     continue
-                read = read_on[source.id]
+                read = read_on[source.id].date()
                 earlier = sorted(
                     (
                         (ruling.made, other)

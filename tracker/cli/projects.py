@@ -887,10 +887,10 @@ def export_cmd(
     its tier (confirmed, directory, derived, inferred, unconfirmed, ruled out), the
     quote, the citation, and whether it is the value the campus holds.
 
-    `training` is the suspicion score's training table (`tracker.training`): one JSON
-    line per campus and judged field, with its claims, the row's identity, the
-    value's history across `--snapshots`, the night checks' findings and outcomes, the
-    paid passes' verdicts, and the answer key's verdict where there is one.
+    `training` is a table to learn from (`tracker.training`): one JSON line per campus
+    and judged field, with its claims, the row's identity, the value's history across
+    `--snapshots`, the night checks' findings and outcomes, the paid passes' verdicts,
+    and the answer key's verdict where there is one.
 
     Output is deterministic: the same data exports byte-identically every time,
     unless you ask for --stamp.

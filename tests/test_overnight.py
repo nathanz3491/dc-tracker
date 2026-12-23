@@ -505,7 +505,6 @@ TWIN_SINCE = "2026-10-26 22:01:00"
 STARTED_UTC = "2026-10-29 22:01:00"
 
 ROUND_ONE = [
-    ("suspect", "score"),
     ("discover", "--no-show"),
     ("news", "--baselines", "300", "--max-queries", "1200"),
     ("ingest", "queue", "--new-first", "--limit", "1350", "--screen"),
@@ -526,7 +525,6 @@ ROUND_ONE = [
     ("audit", "resolve", "--no-ask", "--limit", "60"),
     ("risks", "confirm", "--limit", "40"),
     ("logic", "resolve", "--limit", "60"),
-    ("logic", "resolve", "--suspects", "25", "--limit", "25"),
     # Last night's search finds, a sample re-read to learn which held: round 1 only.
     ("logic", "resolve", "--survival", "20", "--limit", "20"),
     ("tranches", "review", "--limit", "20"),
@@ -550,8 +548,6 @@ ROUND_TWO = [
     ("audit", "resolve", "--no-ask", "--limit", "60"),
     ("risks", "confirm", "--limit", "40"),
     ("logic", "resolve", "--limit", "60"),
-    # The next 25 likeliest-wrong values, on a fixed night (`steps.SECOND_SUSPECTS`).
-    ("logic", "resolve", "--suspects", "25", "--limit", "25"),
     ("tranches", "review", "--limit", "20"),
     ("enrich", "--select", "45", "--pipeline", "--budget", "180", "--fresh"),
     ("enrich", "--select", "75", "--t2", "--target", "0", "--budget", "300", "--fresh"),
@@ -571,7 +567,6 @@ def _report(snap: Path) -> list[tuple[str, ...]]:
         ("invariants", "--record"),
         ("duplicates",),
         ("duplicates", "mixed"),
-        ("suspect", "train", "--snapshots", str(snap.parent)),
         ("news", "report", "--since", STARTED_UTC),
         # Before the list of changes, so it shows what the rows hold by morning.
         ("checks", "swaps", "--against", str(snap), "--apply"),
@@ -698,22 +693,15 @@ def test_a_night_with_nothing_left_stops_settled(tmp_path):
 CEILINGS = [
     ("news", (), ("news", "--baselines", "300", "--max-queries", "1200"), ("ingest", "queue")),
     ("conditions", (), ("ingest", "geo"), ("conditions", "read")),
-    ("conditions", ("--discover", "0"), ("suspect", "score"), ("conditions", "read")),
     ("duplicates", (), ("conditions", "read"), ("duplicates", "resolve")),
     ("duplicates", ("--discover", "0"), ("logic", "resolve", "--auto", "--apply"), ("duplicates",)),
     ("audit", ("--discover", "0"), ("duplicates", "resolve"), ("audit",)),
     ("risks", ("--discover", "0"), ("audit",), ("risks",)),
     ("logic", ("--discover", "0"), ("risks",), ("logic", "resolve", "--limit")),
     (
-        "suspects",
-        ("--discover", "0"),
-        ("logic", "resolve", "--limit"),
-        ("logic", "resolve", "--suspects"),
-    ),
-    (
         "survival",
         ("--discover", "0"),
-        ("logic", "resolve", "--suspects"),
+        ("logic", "resolve", "--limit"),
         ("logic", "resolve", "--survival"),
     ),
     ("tranches", ("--discover", "0"), ("logic", "resolve", "--survival"), ("tranches",)),
@@ -978,7 +966,7 @@ def test_the_defaults_are_the_shells():
     assert (o.discover, o.screen, o.baselines, o.search_cap) == (1350, True, 300, 1700)
     assert (o.dates, o.reread, o.recheck, o.min_confidence) == (150, 180, 180, "0.85")
     assert o.conditions == 150
-    assert (o.suspects, o.survival) == (25, 20)
+    assert o.survival == 20
     assert (o.merge, o.cny, o.tokens, o.backup_every) == (True, None, None, 5)
     assert (o.judgement_effort, o.extraction_effort, o.agent_effort) == ("high", None, None)
     assert o.local_judgement is False
@@ -1070,8 +1058,7 @@ def test_discover_0_skips_the_news_and_places_rows_in_the_free_phase(tmp_path):
     firsts = {c[0] for c in run.stub.calls}
     assert "discover" not in firsts
     assert not any(c[:2] in {("ingest", "queue"), ("news", "--baselines")} for c in run.stub.calls)
-    assert run.stub.calls[:4] == [
-        ("suspect", "score"),
+    assert run.stub.calls[:3] == [
         ("conditions", "read", "--limit", "150"),
         ("backfill", "dates", "--apply", "--refetch", "--yes", "--limit", "150"),
         ("ingest", "geo"),
@@ -1629,7 +1616,7 @@ def test_a_directed_night_runs_the_frame_then_the_directors_steps_inside_the_rul
     # then the stop, with the floors still run.
     assert _kinds(run) == [
         "news", "conditions", "twins", "free", "duplicates", "logic", "enrich",
-        "audit", "risks", "logic", "suspects", "survival", "tranches", "reread", "recheck",
+        "audit", "risks", "logic", "survival", "tranches", "reread", "recheck",
     ]  # fmt: skip
     assert [r.origin for r in run.night.records][1:4] == ["frame"] * 3
     assert ("conditions", "read", "--limit", "150") in run.stub.calls
@@ -1668,7 +1655,7 @@ def test_a_directed_night_runs_the_frame_then_the_directors_steps_inside_the_rul
     assert "the director stopped the night: nothing left worth the money" in run.text
     assert "how the night was chosen" in run.text
     lines = (tmp_path / "steps.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 15
+    assert len(lines) == 14
 
 
 def test_both_readers_of_the_log_follow_a_directed_night(tmp_path):
@@ -1719,10 +1706,10 @@ def test_a_director_that_fails_mid_round_hands_the_rest_of_the_round_over(tmp_pa
     run = go(directed(tmp_path, Plan(steps=[Step("audit", size=30)]), DirectorFailed("timeout")))
     assert _kinds(run) == [
         "news", "conditions", "twins", "free", "duplicates", "audit", "risks",
-        "logic", "suspects", "survival", "tranches", "pipeline", "enrich", "reread", "recheck",
+        "logic", "survival", "tranches", "pipeline", "enrich", "reread", "recheck",
     ]  # fmt: skip
     # The fixed schedule takes the rest of the round without reading the rules again.
-    assert [r.origin for r in run.night.records][7:] == ["fallback"] * 8
+    assert [r.origin for r in run.night.records][7:] == ["fallback"] * 7
     assert sum(1 for c in run.stub.calls if c[:2] == ("conditions", "read")) == 1
 
 

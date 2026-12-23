@@ -145,14 +145,12 @@ changes by itself, each applied from the next night (`tracker/night/powers.py`):
 
 | Change | Bounds |
 | --- | --- |
-| leave out (`exclude`) or move up (`boost`) rows of one kind in group A's search order, by stage, missing field, company type or state | group A only, so each is measured against group B, which never carries one; it weighs the ranking table's scores (a boost doubles a row's), so it acts only once group A is ranked |
+| leave out (`exclude`) or move up (`boost`) rows of one kind in group A's search order, by stage, missing field, company type or state | group A only, so each is measured against group B, which never carries one; it weighs the ranking table's scores (a boost doubles a row's) |
 | run an upkeep step at another size | between its nightly minimum and 1.5 times its default; upkeep is not split by group, so this one acts on the whole night |
 | attach a note for the search agents to group A's passes | chosen by number from the person's library (`tracker analyst notes --add`); never new text, which could carry web text into the agents' prompts |
 
-Segments and notes reach group A's passes only from the night those are ranked by the
-table, a week after the test groups were drawn ([enrich](workflows/enrich.md)): that
-first week runs both groups alike, to measure how far they drift apart by chance, and a
-change on group A would spoil the measure. A segment reaches the pass as checked
+Segments and notes reach only group A's passes, which take their rows in the ranking
+table's order ([enrich](workflows/enrich.md)). A segment reaches the pass as checked
 parameters (`enrich --segment exclude:stage=announced`), never as the analyst's words.
 
 Each change lasts three nights unless the person confirms it, and making it again does

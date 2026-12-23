@@ -46,7 +46,7 @@ import sqlite3
 import textwrap
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -152,6 +152,11 @@ _NIGHT_FILE: Final = re.compile(r"^analyst-(\d{8}-\d{6})\.json$")
 #: The night's first snapshot is taken minutes after it starts; one this far after is
 #: another night's.
 _FIRST_WITHIN: Final = dt.timedelta(hours=12)
+#: A page visited this long after its first download was visited again; sooner, it is the
+#: end of the first visit, which fetches a batch before it reads it. Of the 25,617 read
+#: citations on 12-23, 12,170 were last visited within three hours of their download, 59
+#: between three and twelve, and 11,989 later.
+_VISITED_AGAIN: Final = dt.timedelta(hours=12)
 
 _NUDGE: Final = (
     "Text alone is not an answer. Call flag_values, propose if you have a proposal, and "
@@ -540,6 +545,7 @@ class Reader:
     def row_history(self, id: int, field: str) -> str:
         from sqlalchemy import select
 
+        from tracker.expiry import last_reads
         from tracker.models import Fact, Project
         from tracker.spotcheck import fmt
 
@@ -573,9 +579,10 @@ class Reader:
                     lines.append("no citation states this field")
                 else:
                     lines.append(f"what each citation states ({len(facts)}), oldest first:")
+                    last = last_reads(session, project.sources)
                     for fact in facts[:STATEMENTS_SHOWN]:
                         source = sources.get(fact.source_id) if fact.source_id else None
-                        lines.append(self._statement(fact, source, field))
+                        lines.append(self._statement(fact, source, field, last))
                     if len(facts) > STATEMENTS_SHOWN:
                         lines.append(f"… and {len(facts) - STATEMENTS_SHOWN} more")
                 lines.append("</data>")
@@ -609,7 +616,16 @@ class Reader:
             out.append(f"  {_when(stamp):%Y-%m-%d %H:%M}: {text}{changed}")
         return out
 
-    def _statement(self, fact: Any, source: Any, field_name: str) -> str:
+    def _reading(self, when: dt.datetime) -> str:
+        """When a page was read, and by which step, if one on record was running."""
+        during = step_at(self.records, when)
+        return f"{when:%Y-%m-%d %H:%M} UTC" + (
+            f" during the {during.kind} step of night {during.night}" if during else ""
+        )
+
+    def _statement(
+        self, fact: Any, source: Any, field_name: str, last: Mapping[int, dt.datetime]
+    ) -> str:
         from tracker import conflicts
         from tracker.answer_why import step_of
 
@@ -626,10 +642,12 @@ class Reader:
             status += ", the value the row holds"
         if source is None:
             return f"  (no citation) {value} — {status}"
-        during = step_at(self.records, source.fetched_at)
-        read = f"read {source.fetched_at:%Y-%m-%d %H:%M} UTC" + (
-            f" during the {during.kind} step of night {during.night}" if during else ""
-        )
+        read = f"read {self._reading(source.fetched_at)}"
+        # A page read again from its saved copy keeps its first date, and the later
+        # reading may be the one that wrote what it says now.
+        again = last.get(source.id)
+        if again is not None and again - source.fetched_at > _VISITED_AGAIN:
+            read += f", last visited {self._reading(again)}"
         try:
             where = urlsplit(source.url).hostname or source.url
         except ValueError:
@@ -883,7 +901,7 @@ class Reader:
                 "set_segment",
                 "Leave out (exclude) or move up (boost: double its score) rows of one kind in "
                 "group A's search order from tomorrow night, by stage, missing field, company "
-                "type or state. It acts once group A's passes are ranked by the table.",
+                "type or state.",
                 {
                     "type": "object",
                     "properties": {
@@ -912,8 +930,7 @@ class Reader:
             Tool(
                 "attach_note",
                 "Attach a note from the person's library to group A's search passes, by its "
-                "number, once those are ranked by the table. "
-                f"The library: {notes or 'empty'}.",
+                f"number. The library: {notes or 'empty'}.",
                 {
                     "type": "object",
                     "properties": {"note": {"type": "string"}, **why},
@@ -1227,8 +1244,8 @@ def _changes_text(runs: Path, today: dt.date) -> str:
         )
     lines = [
         "The person reviews weekly: your three changes are on (set_segment, set_upkeep, "
-        "attach_note). Segments and notes act on group A's passes only once those are ranked "
-        "by the table, a week after the groups were drawn; upkeep sizes act at once."
+        "attach_note). Segments and notes act on group A's passes, upkeep sizes on the whole "
+        "night."
     ]
     live = powers.active(runs, today)
     lines += [f"in force: {c.line()}" for c in live] or ["in force: none"]

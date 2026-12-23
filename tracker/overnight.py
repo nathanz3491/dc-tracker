@@ -76,7 +76,7 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             One call per finding on the fixed-menu path, so it is also cheap.
   risks     reads the article behind each unquoted obstacle. Also T3, also cheap.
   logic     the agent: reads sources, rules wrong claims out of the merge.
-  survival  first round only, after the suspects: the logic agent re-reads 20 values
+  survival  first round only, after the logic step: the logic agent re-reads 20 values
             the previous night's search passes found, drawn at random and half per
             test group (`logic resolve --survival`), and files whether each held
             (`data/runs/survival.jsonl`). Without it a find would count as right for
@@ -110,10 +110,10 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             It picks rows with `--t2` — the ones below T2 for missing fields,
             fewest missing first — where `--target 0` alone had sorted the
             FULLEST rows first and spent every round on rows already past the bar.
-            Each pass runs once per test group (`tracker.night.groups`). From a
-            week after the groups were drawn, group A's passes take their rows in
-            the ranking table's order instead (`enrich --rank table`: what rows
-            like each have yielded per yuan, a tenth drawn at random;
+            Each pass runs once per test group (`tracker.night.groups`). Group A's
+            passes take their rows in the ranking table's order instead (`enrich
+            --rank table`: what rows like each have yielded per yuan, a third kept
+            for campuses no pass has ever worked on, a tenth drawn at random;
             `tracker.night.ranking`) while group B's keep the order above, and the
             morning report compares the two night by night.
   reread    first round only: re-reads, from the cache, up to `--reread` articles
@@ -170,19 +170,27 @@ priced at the 90th percentile of its recent price per unit, and the pass's comma
 get a ceiling that much lower (`Night.reserve`); with nothing left over, the pass does
 not run. The night's own ceiling is unchanged.
 
+NO SEARCHES, NO SEARCH PASS, since 2026-12-24. Once the night's search cap is spent, or
+Serper has said its credit is, a search pass is not run, with one line saying why
+(`Night.no_search`), and one already running stops before its next row
+(`search.out_of_searches`). On 12-22 the third round's pass started after the last
+search: 53 minutes and ¥2.57 for nothing. Without this every search pass would be like
+that one from the night the credit runs out until it is topped up, up to ¥12 a night.
+
 TEST GROUPS, since 2026-12-20. Each search pass runs once per group of rows, A and B,
 on half its rows and articles (`tracker.night.groups`). A change to a pass runs on A
 while B keeps today's rule, and the morning report compares the two on values found
 per yuan, night by night: the amount of news and the money move both alike, so what
 is left is the change's own. Comparing whole nights could not see one; the search
-passes' yield swings by 80% of its mean from night to night. Until a change is chosen
-both groups run the same rule, which measures how far two groups drift by chance.
+passes' yield swings by 80% of its mean from night to night. What A tries since
+2026-12-24 is the order it takes its rows in (`tracker.night.ranking`).
 
 THE PAUSE, since 2026-12-20. After each round of a fixed night the free accuracy check
 runs, and a search pass whose reading made a verified answer wrong does not run again
 that night, in either group (`Night.watch_accuracy`). It replaces the director's
 hand-back, which counted answers moved by anything and would have fired on 6 of 17
-fixed nights from 11-15 to 12-17.
+fixed nights from 11-15 to 12-17. A page read again from its saved copy counts since
+2026-12-24 (`tracker.night.guard`).
 
 A ceiling in tokens (`--tokens`, still honoured) mostly counted cached prompt,
 which is billed at a fiftieth of the rate; about 93% of the money is the reply,
@@ -444,11 +452,6 @@ class Options:
     audit: int = 60
     risks: int = 40
     nest: int = 20
-    # Values the suspicion score ranks most likely wrong, re-read by the logic agent
-    # in round 1 (`logic resolve --suspects`): the top of the ranking and a random
-    # fifth. Each answer lands in the verdict log the score is retrained from. A fixed
-    # night re-reads the next batch in round 2 (`steps.SECOND_SUSPECTS`).
-    suspects: int = 25
     # The previous night's search finds the logic agent re-reads in round 1 (`logic
     # resolve --survival`), drawn at random, half per test group: whether each held is
     # what the ranking of the search passes learns from (`tracker.night.ranking`).
@@ -583,13 +586,6 @@ def parser() -> argparse.ArgumentParser:
     a("--pairs", type=int, default=d.pairs, help="duplicate pairs per round (default 40)")
     a("--audit", type=int, default=d.audit, help="audit findings per round (default 60)")
     a("--risks", type=int, default=d.risks, help="obstacles per round (default 40)")
-    a(
-        "--suspects",
-        type=int,
-        default=d.suspects,
-        help="values the suspicion score ranks most likely wrong, re-read in round 1 "
-        "and, on a fixed night, the next batch in round 2 (default 25; 0 turns it off)",
-    )
     a(
         "--survival",
         type=int,
@@ -1053,6 +1049,8 @@ class Night:
     #: The rows' test groups (`groups.Draw`): each search pass runs once per group.
     #: None: every pass runs over every row, as before 2026-12-20.
     draw: groups_mod.Draw | None = None
+    #: Why no web search can be sent now, or "" while one can (`search.out_of_searches`).
+    no_search: Callable[[], str] = lambda: ""
     night_id: str = ""
     version: str = ""
 
@@ -1084,6 +1082,9 @@ class Night:
         self.guard_items: list[str] = []
         #: The latest check's answers lost net, the one number a hand-back is decided on.
         self.guard_net: int | None = None
+        #: (row, field, kind) -> when the page behind each item of the latest check was read,
+        #: as the check that first found it tonight said (`checked`).
+        self.first_read: dict[tuple[int, str, str], dt.datetime | None] = {}
         self.placed = False
         #: Records already told to the director.
         self.reported = 0
@@ -1093,6 +1094,8 @@ class Night:
         self.paused: dict[str, str] = {}
         #: What the night held back from its search passes for upkeep, one line each.
         self.kept: list[str] = []
+        #: The search passes not run because no search was left, one line each.
+        self.unsearched: list[str] = []
         #: The counts when the night began, for the morning's summary.
         self.first_metrics: record_mod.Metrics | None = None
         #: (step kind, group, row) for each verified answer lost tonight, by the step
@@ -1224,11 +1227,6 @@ class Night:
         # The free checks' findings, each with the value it flagged, before the night
         # can change either: what later happens to that value is the finding's label.
         log.line(f"    findings recorded for training: {self.findings()}")
-        # Rank tonight's values by the suspicion score, free, before anything changes
-        # them; round 1's suspects phase re-reads the top of it.
-        if o.suspects > 0:
-            log.say("suspicion score")
-            self.tracker("suspect", "score")
         self.metrics = self.take_metrics()
         self.first_metrics = self.metrics
 
@@ -1480,7 +1478,7 @@ class Night:
             number,
             paid=self.paying(),
             order=self.group_order(),
-            ranked=self.ranked_groups(),
+            ranked=groups_mod.RANKED_GROUPS,
         )
         if self.director is not None:
             plan = [s for s in plan if self.fixed_allowed(s, fallback=True)]
@@ -1505,11 +1503,9 @@ class Night:
         """The analyst's upkeep sizes, and its segments and library note on group A's
         search passes.
 
-        Group B never carries either: it is what they are measured against. Nor does
-        group A until its passes are ranked by the table (`groups.Draw.ranked`), a week
-        after the draw: that first week runs both groups alike to measure how far they
-        drift apart by chance, and a segment weighs the table's scores, so it has
-        nothing to act on before.
+        Group B never carries either: it is what they are measured against. Nor does a
+        pass that runs in its own order: a segment weighs the table's scores, so it has
+        nothing to act on there.
         """
         changes = self.changes()
         if not changes:
@@ -1533,13 +1529,6 @@ class Night:
         if self.draw is None:
             return ()
         return groups_mod.order(self.started.date())
-
-    def ranked_groups(self) -> frozenset[str]:
-        """The test groups whose search passes take their rows in the ranking table's
-        order tonight: group A, from a week after the draw (`groups.Draw.ranked`)."""
-        if self.draw is None:
-            return frozenset()
-        return self.draw.ranked(self.started.date())
 
     def paying(self) -> frozenset[str]:
         """The enrich kinds whose last pass tonight filled enough values to earn another.
@@ -1596,7 +1585,8 @@ class Night:
 
         A search pass may spend only what the upkeep after it in the round does not need
         (`reserve`): its commands are held to a lower ceiling, and it is not run at all
-        when nothing is left over. The night's own ceiling is unchanged.
+        when nothing is left over. Nor is it run when no web search can be sent any more
+        (`no_search`). The night's own ceiling is unchanged.
         """
         for i, step in enumerate(plan):
             if self.shadow is not None and i % CHECK_IN_EVERY == 0:
@@ -1606,6 +1596,13 @@ class Night:
                 who = f"{step.kind} {step.group}".strip()
                 self.log.line(f"    {who}: not run — paused tonight: {self.paused[step.kind]}")
                 continue
+            if step.kind in steps_mod.FILL and not step.skip_search:
+                why_not = self.no_search()
+                if why_not:
+                    who = f"{step.kind} {step.group}".strip()
+                    self.log.line(f"    {who}: not run — {why_not}")
+                    self.unsearched.append(f"{who} in round {number}: {why_not}")
+                    continue
             if step.kind in steps_mod.FILL:
                 kept, kinds = self.reserve(plan[i + 1 :])
                 if kept > 0:
@@ -1634,8 +1631,8 @@ class Night:
 
     def fixed_allowed(self, step: Step, *, fallback: bool = False) -> bool:
         """After a director ran part of the night: no once-a-night step past what a fixed
-        night runs of it (the suspects twice, `steps.SECOND_SUSPECTS`; the rest once),
-        no third enrich pass, and a second one only on rows not yet asked today."""
+        night runs of it, no third enrich pass, and a second one only on rows not yet
+        asked today."""
         kind = steps_mod.KINDS[step.kind]
         if fallback:
             step.origin = "fallback"
@@ -1658,7 +1655,7 @@ class Night:
         plan = [
             s
             for s in steps_mod.fixed_round(
-                self.options, number, order=self.group_order(), ranked=self.ranked_groups()
+                self.options, number, order=self.group_order(), ranked=groups_mod.RANKED_GROUPS
             )
             if s.kind not in ran and self.fixed_allowed(s, fallback=True)
         ]
@@ -1894,12 +1891,29 @@ class Night:
         rows = [f"r{r.round} {record_line(r)}" for r in self.records] or ["nothing has run yet"]
         return "\n".join([*rows, self.limits_text()])
 
+    def checked(self) -> Any:
+        """The accuracy check against the night's first snapshot, each item with the reading
+        it had when a check first found it tonight.
+
+        It runs after every round, and a page's last read moves whenever a search pass visits
+        the rows that cite it, changed or not. So an answer the re-read of round 1 lost would
+        be put to round 2's pass, and pause it, for a page it only looked at.
+        """
+        found = self.guard(self.first_snapshot)
+        seen = {}
+        for i, item in enumerate(found.items):
+            key = (item.project_id, item.field, item.kind)
+            seen[key] = self.first_read.get(key, item.read_at)
+            found.items[i] = dataclasses.replace(item, read_at=seen[key])
+        self.first_read = seen
+        return found
+
     def check_accuracy(self) -> None:
         """The accuracy check after a directed round; a net loss hands the night back."""
         if self.guard is None or self.first_snapshot is None:
             return
         try:
-            found = self.guard(self.first_snapshot)
+            found = self.checked()
         except Exception as exc:
             self.log.line(f"{ACCURACY_LINE}could not be checked: {exc}")
             return
@@ -1974,16 +1988,18 @@ class Night:
         Replaces the director's hand-back on nights code plans. That counted answers
         lost by anything, and on 6 of 17 fixed nights from 11-15 to 12-17 it would have
         fired on churn no step chose. This acts only on an answer the answer key held
-        right that a search pass's reading made wrong tonight: that kind of pass does
-        not run again tonight, in either test group. On 12-02 an investment fill put a
-        wrong $15.3 billion on a campus, and the reaction then was to stop those fills;
-        this makes that reaction a rule. The other steps are left alone: their readings
-        are the news and the rulings, which every night needs.
+        right that a search pass's reading made wrong tonight, a page read again from its
+        saved copy included: that kind of pass does not run again tonight, in either test
+        group. On 12-02 an investment fill put a wrong $15.3 billion on a campus, and the
+        reaction then was to stop those fills; this makes that reaction a rule. A field the
+        key says to leave empty does not count: a source may have just stated it, which
+        makes the key out of date and not the fill wrong (`guard`). The other steps are left
+        alone: their readings are the news and the rulings, which every night needs.
         """
         if self.guard is None or self.first_snapshot is None:
             return
         try:
-            found = self.guard(self.first_snapshot)
+            found = self.checked()
         except Exception as exc:
             self.log.line(f"{ACCURACY_LINE}could not be checked: {exc}")
             return
@@ -2020,6 +2036,7 @@ class Night:
                 f"({last.below - first.below:+d})"
             )
         out += [f"    kept for upkeep: {line}" for line in self.kept]
+        out += [f"    not run: {line}" for line in self.unsearched]
         out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
         changes = self.changes()
         if changes:
@@ -2058,16 +2075,6 @@ class Night:
         # figures are a mixture. Read-only — the count and the worst row; a person
         # splits them.
         self.tracker("duplicates", "mixed", head=2)
-        # Refit the suspicion score's logistic regression on everything the night added
-        # (verdicts, findings, the snapshots' history). Free; it keeps its old weights
-        # unless the refit ranks the answer key at least as well. Not the transformer:
-        # every nightly retrain from 2026-11-02 to 11-28 lost to the 11-01 model (0.71-0.75
-        # against 0.77), so it is retrained by hand, when its labels have grown.
-        log.say("retrain the suspicion score")
-        if self.first_snapshot is not None:
-            self.tracker("suspect", "train", "--snapshots", self.first_snapshot.parent)
-        else:
-            self.tracker("suspect", "train")
 
         elapsed = int((self.clock() - self.started).total_seconds()) // 60
         log.say(f"{COMPLETE} — {elapsed}m, {self.spend_summary()}")
@@ -2196,7 +2203,7 @@ class Night:
             )
         if self.guard is not None and self.first_snapshot is not None:
             try:
-                found = self.guard(self.first_snapshot)
+                found = self.checked()
                 out.append(f"{ACCURACY_LINE}{found.summary()}")
                 lines = [self.attribute(i) for i in getattr(found, "items", ())] or found.detail
                 out += [f"      {line}" for line in lines[:12]]
@@ -2298,6 +2305,7 @@ def build(o: Options, stream: BinaryIO) -> Night:
     """The real night: phases as processes, counts and snapshots on the configured DB."""
     from tracker import __version__
     from tracker.config import get_settings
+    from tracker.ingest.search import out_of_searches
     from tracker.night import guard as guard_mod
 
     settings = get_settings()
@@ -2331,6 +2339,10 @@ def build(o: Options, stream: BinaryIO) -> Night:
         rules_read=lambda since: record_mod.rules_tonight(db, since),
         prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
         draw=groups_mod.load(ledger.parent, started.date()),
+        # This process is not under the settings it gives its commands (`night_env`).
+        no_search=lambda: out_of_searches(
+            settings.model_copy(update={"search_cap": o.search_cap, "spend_ledger": ledger})
+        ),
         night_id=f"{started:%Y%m%d-%H%M%S}",
         version=__version__,
     )

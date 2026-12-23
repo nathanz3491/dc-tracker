@@ -1324,6 +1324,38 @@ def test_an_hour_old_credit_refusal_is_asked_about_again():
     assert not srch.SerperProvider._credit_gone()
 
 
+def test_the_nights_searches_are_known_to_be_spent_without_sending_one(tmp_path):
+    """The step after the last search ran 53 minutes and ¥2.57 for nothing on 12-22."""
+    ledger = tmp_path / "overnight-20261222-180107.spend"
+    line = "2026-12-22T10:01:45Z\t1\tnews\tserper\t0\t0\t0\t0\tsearch\n"
+    ledger.write_text(line * 3, encoding="utf-8")
+
+    def left(cap, **kwargs):
+        return srch.out_of_searches(
+            settings_with(serper_api_key="k", search_cap=cap, spend_ledger=ledger, **kwargs)
+        )
+
+    assert left(4) == "" and left(None) == ""
+    assert left(3) == "the night's 3 web searches are spent"
+    assert srch.out_of_searches(settings_with(search_cap=1)) == "", "no ledger, no count"
+
+
+def test_a_credit_refusal_means_no_search_until_it_is_an_hour_old():
+    import os
+    import time
+
+    serper = settings_with(serper_api_key="k")
+    assert srch.out_of_searches(serper) == ""
+    mark = srch.SerperProvider._credit_mark()
+    mark.write_text("HTTP 402", encoding="utf-8")
+    assert srch.out_of_searches(serper) == srch.SERPER_CREDIT_GONE
+    assert srch.out_of_searches(settings_with(brave_api_key="k")) == "", "another backend's"
+    assert srch.out_of_searches(settings_with()) == "", "no backend is not out of searches"
+    old = time.time() - srch.SerperProvider.CREDIT_GONE_FOR_S - 60
+    os.utime(mark, (old, old))
+    assert srch.out_of_searches(serper) == "", "asked about again, so a top-up is noticed"
+
+
 def test_serper_searches_share_one_connection_pool():
     """A fresh connection per search cost ~0.6 s of handshake each, ~900 a night."""
     assert srch._search_client() is srch._search_client()

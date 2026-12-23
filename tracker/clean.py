@@ -478,8 +478,8 @@ def card(session: Session, project: Project, *, shared: _Shared | None = None) -
     # as broken — a target nothing could reach, which is a target nobody uses.
     #
     # A field searched twice with nothing published counts as answered
-    # (`gaps.unpublished`); it reopens when the row gains a citation published since
-    # the last search, and `fields_published` below keeps it visible.
+    # (`gaps.unpublished`); it reopens once its wait is over and the row holds a citation
+    # published since the last search, and `fields_published` below keeps it visible.
     gapped = sorted(gaps.t2_gaps(project))
     add("fields_present", not gapped, f"missing {', '.join(gapped)}" if gapped else "")
 

@@ -634,19 +634,9 @@ def finding_subject(finding: Any) -> str:
 
 
 def finding_evidence(finding: Any, project: Any) -> str:
-    """Fingerprint of a finding as the agent is shown it: the question and the row.
-
-    A suspicion-score re-read (`suspect.suspects`) is the exception: its wording
-    carries the night's rank and probability, and the question it asks is about one
-    value, so it is keyed on that value and the citations claiming it
-    (`declines.value_evidence`) — or a value left alone came back every night.
-    """
+    """Fingerprint of a finding as the agent is shown it: the question and the row."""
     from tracker import declines
-    from tracker.suspect import CODE_PREFIX
 
-    code = str(getattr(finding, "code", ""))
-    if code.startswith(CODE_PREFIX) and finding.fields:
-        return declines.value_evidence(project, finding.fields[0])
     return declines.fingerprint(
         finding.code,
         finding.summary,
@@ -773,8 +763,8 @@ def triage_findings(
         on_start=on_start,
         label="logic",
         fields=lambda f: [(f.project_id, name) for name in f.fields],
-        # A provider error ("overloaded", HTTP 429) cost 17 suspect re-reads in ten
-        # nights; one more try after the rest of the round usually lands.
+        # A provider error ("overloaded", HTTP 429) cost 17 re-reads in ten nights;
+        # one more try after the rest of the round usually lands.
         retry_errors=True,
     )
 

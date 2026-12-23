@@ -455,6 +455,7 @@ _PHASES: Final = (
     (re.compile(r"^audit — implausible figures, (\d+)"), "audit"),
     (re.compile(r"^risks — unquoted obstacles, (\d+)"), "risks"),
     (re.compile(r"^logic — a model reads the sources, (\d+)"), "logic"),
+    # Nights before 2026-12-24 also ran the suspicion score's re-read.
     (re.compile(r"^suspects — a model re-reads the (\d+)"), "suspects"),
     (re.compile(r"^tranches — a model nests the tranches of (\d+)"), "tranches"),
     (re.compile(r"^enrich — (\d+) campus\(es\) being built.*?, (\d+) article budget"), "pipeline"),
@@ -666,14 +667,11 @@ def group_report(records: Sequence[StepRecord], drawn: str, night: str) -> list[
     """The test groups' search passes side by side, tonight and since the draw.
 
     Each night's difference is group A's values per yuan less group B's, paired by
-    night so the news and the money move both alike. For the first week after the draw
-    both groups run the same rule, and the difference shows how far two groups drift
-    apart by chance alone: the yardstick the change is then held to. From then on group
-    A's passes take their rows in the ranking table's order (`groups.Draw.ranked`), and
-    the report gives the difference before and since apart.
+    night so the news and the money move both alike. Group A's passes take their rows in
+    the ranking table's order (`groups.RANKED_GROUPS`); on the nights of a draw before
+    they did, both groups ran the same rule and their difference is chance alone, so the
+    report gives the difference before and since apart.
     """
-    from tracker.night.groups import RANK_AFTER_DAYS
-
     rows = group_nights(records, drawn.replace("-", ""))
     out = [f"    drawn {drawn}; group A takes a change under test, group B keeps today's rule"]
     since = ranked_since(records, drawn)
@@ -683,13 +681,9 @@ def group_report(records: Sequence[StepRecord], drawn: str, night: str) -> list[
             "the nights before, both groups ran today's rule"
         )
     else:
-        try:
-            start = (dt.date.fromisoformat(drawn) + dt.timedelta(days=RANK_AFTER_DAYS)).isoformat()
-        except ValueError:
-            start = f"{RANK_AFTER_DAYS} days after the draw"
         out.append(
-            f"    group A is ranked by the table from {start}; until then both groups run "
-            "today's rule, which measures chance alone"
+            "    no pass of group A has been ranked by the table yet; until one is, both "
+            "groups run today's rule, which measures chance alone"
         )
     tonight = [g for g in rows if g.night == night]
     for g in tonight:

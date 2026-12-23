@@ -516,8 +516,9 @@ def lessons() -> str:
             "A second enrich pass over the same rows the same night paid for the same pages: "
             "86% of a September bill for one new fact. The referee makes a second pass --fresh.",
             "On 11-04, enrich's second pass on rows below T2 ran after the search cap with no "
-            "searches and still gave 18 rows a fact (round 1, with 481 searches: 7). Re-reading "
-            "attached articles can beat searching; one night is not proof.",
+            "searches and still gave 18 rows a fact (round 1, with 481 searches: 7). One night was "
+            "not proof: the seven such passes after it found 6 values for ¥5.5, and since 12-24 "
+            "no search pass runs once the night's searches are spent.",
             "While DeepSeek's balance is zero, every page escalated to its fetch tool is refused: "
             "pages our own clients cannot load stay unread.",
             "About 290 open findings are tranche identity, which the logic agent cannot answer. "

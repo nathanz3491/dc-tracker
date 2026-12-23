@@ -77,8 +77,8 @@ fixed`, the default, runs no model at all.
 
 ## A directed night
 
-1. The frame, which the director cannot change: counts, the snapshot, the suspicion
-   score. Round 1 always starts with the **news** (the director sets its searches,
+1. The frame, which the director cannot change: counts and the snapshot. Round 1
+   always starts with the **news** (the director sets its searches,
    queue size and first looks, inside a floor of 400 searches), then the **rule
    reader**, then the **twin pass**, then the **free phase**. Every later round starts
    with the free phase. The frame is placed by the referee (`referee.frame`), the same
@@ -125,11 +125,8 @@ fixed`, the default, runs no model at all.
 - **The menu only.** Unknown steps and the frame's steps (the news, the rule reader,
   the twins, the free phase) are refused. The plan's schema does not offer the rule
   reader, and the referee refuses it if a plan names it anyway.
-- **Once a night**: the news, the rule reader, the twins, the suspects, the survival
-  re-read of last night's finds, reread, recheck. A frame step that has already run is
-  not placed again. (A fixed night
-  re-reads a second batch of suspects in round 2, and a night that falls back to the
-  fixed schedule may too, up to what a fixed night runs.)
+- **Once a night**: the news, the rule reader, the twins, the survival re-read of last
+  night's finds, reread, recheck. A frame step that has already run is not placed again.
 - **Ranges.** Every size and budget is clamped to its kind's range
   (`steps.KINDS`). An enrich step with no budget gets four articles a row, the fixed
   schedule's ratio.
@@ -137,14 +134,13 @@ fixed`, the default, runs no model at all.
   asks of it: the median over the record's fixed nights once there are three, the
   fixed schedule's sizes until then. One night's odd result cannot swing the plan.
 - **Floors**, added to round 1 when the plan leaves a kind short: duplicates 20
-  pairs, audit 30, risks 20, logic 60 findings, the suspects 25, the survival re-read
+  pairs, audit 30, risks 20, logic 60 findings, the survival re-read
   20 values (the ranking of the search passes learns from it which finds hold;
   [logic](workflows/logic.md)), tranches 10, reread and recheck 180 each (their
   backlogs at the fixed pace until empty). A floor the
   night's options turned off is not added. A revised plan that drops a floor step gets
-  it back. Logic and the suspects have floors since 2026-11-07: the first directed night
-  ran six findings and no suspects, and open findings rose by 17 against 6 the fixed
-  night before.
+  it back. Logic has one since 2026-11-07: the first directed night ran six findings, and
+  open findings rose by 17 against 6 the fixed night before.
 - **Enrich passes.** A second selecting pass of `pipeline` or `enrich` the same night
   is `--fresh`; there is no third. On 2026-09-24 to 09-29 a second pass over the same
   rows was 86% of the bill for one new fact.
@@ -152,8 +148,8 @@ fixed`, the default, runs no model at all.
   step and six such steps a night. The attempt limit (`tracker/attempts.py`) is not a
   knob: a field tried twice with nothing found stays closed.
 - **Effort.** Raised anywhere; lowered only on the enrich steps, whose agent looks for
-  pages. Steps that rule on published values — audit, risks, tranches, logic and the
-  suspects, duplicates, the news read, reread and recheck — never go below today's
+  pages. Steps that rule on published values — audit, risks, tranches, logic, the
+  survival re-read, duplicates, the news read, reread and recheck — never go below today's
   setting. On 2026-09-30 the audit at `low` replaced a campus's $600M with a statewide
   "$20 billion+ in Ohio".
 - **Notes** are cut to 300 characters and reach only agent steps, at the end of the
@@ -161,7 +157,7 @@ fixed`, the default, runs no model at all.
   confidence floors are code, so a note can steer where an agent looks but never what
   counts as evidence.
 - **Order** within a round: duplicates before every step that pays to read a row the
-  duplicate pass may fold; logic and the suspects before the tranche review.
+  duplicate pass may fold; logic before the tranche review.
 - **Size of a night**: at most 60 steps.
 
 ## The rule reader
@@ -259,8 +255,7 @@ It steers within the rules; it cannot lift a ceiling or a floor.
   **result** is the change in its kind's count, signed so that more is better;
 - the **prediction**, when there was one;
 - for a search pass, the **test group** it ran on and whether it took its rows in the
-  ranking table's order (`policy: ranked`, group A from a week after the draw;
-  [enrich](workflows/enrich.md));
+  ranking table's order (`policy: ranked`, group A's passes; [enrich](workflows/enrich.md));
 - the code version.
 
 `data/runs/director-<night>.jsonl` holds what a night's director was told and decided:
@@ -316,11 +311,27 @@ the 43 with a verified answer the figure was right in 23 and wrong in 20; cleari
 them would have made 10 right and lost the 23. A rule keeping a ruled-out figure out
 would lose more answers than it gains, so a returned figure is left to the next ruling.
 
-**Every item names the step that moved it.** The check records when the citation
-behind each moved value was read; the night matches that time to the step running
-then, and says so — "read by the news step, round 1 (placed by the night; no director
-chooses it)" — or that no citation was read tonight, so a ruling, a merge or a re-derive
-moved it. The director reads these lines at each check-in and the morning report prints
-them on every night. On 2026-11-06, the first directed night, the director was told only
-"1 stopped being right", blamed the rulings, and ran six logic findings all night; the
-news read had moved the answer.
+**Every item names the step that moved it.** The check records when the page behind each
+moved value was read; the night matches that time to the step running then, and says so —
+"read by the news step, round 1 (placed by the night; no director chooses it)" — or that
+no citation was read tonight, so a ruling, a merge or a re-derive moved it. The director
+reads these lines at each check-in and the morning report prints them on every night. On
+2026-11-06, the first directed night, the director was told only "1 stopped being right",
+blamed the rulings, and ran six logic findings all night; the news read had moved the
+answer.
+
+It goes by when the page was **last read**, and only when what the page says about the
+field is new since the night began (since 2026-12-24). It used to go by the first
+download, which a page read again from its saved copy keeps: of the ten answers that
+stopped being right between 12-16 and 12-23 it could put two to a step, and this puts all
+ten. The second half matters because a search pass visits every citation of the rows it
+works and most are found unchanged; without it the pass would be blamed for what a ruling
+did to those rows. For the same reason a page first fetched tonight goes by that time, not
+by a later visit, and an answer keeps the reading it had when a round's check first found
+it moved (`Night.checked`): a pass cannot lose an answer that was lost before it began.
+
+**A search pass that loses an answer is paused for the rest of the night**, in both test
+groups (`Night.watch_accuracy`), on the same attribution. A field the key says to leave
+empty does not count: such an answer holds only until a source states the field, and the
+check cannot tell whether one just has, so a filled one may be the key out of date rather
+than the fill wrong. It is still counted and listed.

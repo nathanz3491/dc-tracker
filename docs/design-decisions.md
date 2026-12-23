@@ -450,9 +450,9 @@ because the facts missing were ones nobody publishes:
   None reached T2 by this alone — each lacked other facts too — so it changes what
   is asked for, not the count. A `paused` campus is still asked: it may resume.
 * **A field searched twice with nothing published counts as answered**
-  (`gaps.unpublished`, from the `tracker.attempts` ledger). It reopens the moment the
-  row gains a citation published since the last search, so it records the evidence so
-  far rather than granting a permanent pass, and the reported condition
+  (`gaps.unpublished`, from the `tracker.attempts` ledger). It reopens once a wait is over
+  and the row holds a citation published since the last search, so it records the evidence
+  so far rather than granting a permanent pass, and the reported condition
   `fields_published` keeps naming it on every card. With both, 58 rows moved to T2 on
   a copy of production. T2 therefore means *complete as far as anything has been
   published*, and the unknowns are listed rather than hidden.
@@ -464,6 +464,12 @@ because the facts missing were ones nobody publishes:
   fetched no later than it. Each such row fell out of T2 and was the next night's
   first pick for the same search. An article that was there to be found, and that the
   extractor has since read without finding the figure, is not new evidence about it.
+
+  And not before a wait that grows with every empty look, from 2026-12-24
+  (`attempts.WAIT_DAYS`): 30 days after the second, 60 after the third, never more than
+  half a year. The next article about a busy campus is a few nights away, has been read,
+  and is silent on the field; searching again on the strength of it found a third as much
+  as other searches did ([enrich](workflows/enrich.md)).
 
 The definition is calibrated rather than asserted: a test says that if a
 fully-answered row cannot score T3, the definition is wrong and `clean.py` changes —

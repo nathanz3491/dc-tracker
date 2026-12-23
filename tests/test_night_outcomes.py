@@ -98,6 +98,8 @@ def test_a_chosen_row_carries_what_it_lacked_and_how_often_each_was_looked_for(s
         "developer",
         False,
     )
+    assert (picked.lacks, picked.looked) == (3, True), "its first-announced date is missing too"
+    assert not outcomes.chosen(session, add_project(session, city="Mesa"), "pipeline").looked
 
     add_source(session, row.id, "https://e.test/later", published_at=dt.datetime(2026, 12, 5))
     session.refresh(row)
@@ -114,7 +116,9 @@ def test_each_kind_asks_for_its_own_fields(session):
 
 def test_a_line_per_row_worked_and_none_for_a_row_never_reached():
     rows = {
-        1: outcomes.Chosen(1, "construction", "developer", ("mw_planned", "expected_online")),
+        1: outcomes.Chosen(
+            1, "construction", "developer", ("mw_planned", "expected_online"), lacks=3, looked=True
+        ),
         2: outcomes.Chosen(2, "permitting", "other", ("expected_online",)),
     }
     held = {1: {"expected_online": dt.date(2027, 6, 1), "city": "Mesa"}}
@@ -122,6 +126,7 @@ def test_a_line_per_row_worked_and_none_for_a_row_never_reached():
         night="20261220", kind="pipeline", group="A", rows=rows, held=held
     )
     assert line["gained"] == ["expected_online"]
+    assert (line["lacks"], line["looked"]) == (3, True)
     assert line["values"] == {"expected_online": "2027-06-01"}
     assert (line["night"], line["kind"], line["group"], line["project_id"]) == (
         "20261220",
@@ -331,12 +336,33 @@ def test_the_agent_rereads_last_nights_finds_and_files_which_held(db, monkeypatc
     assert "of 2 value(s) put to the agent: 1 held, 1 ruled out, 0 not decided" in result.output
 
 
+def test_a_reread_names_the_citations_that_state_the_value(session):
+    """So the agent starts from them: 28 re-reads in ten nights ended without finding the
+    citation behind the figure in a long list."""
+    row = add_project(session, phase="construction", mw_planned=300.0)
+    for name, mw, ruled in (
+        ("states", 300, None),
+        ("other", 500, None),
+        ("struck", 300, "misread"),
+    ):
+        source = add_source(session, row.id, f"https://e.test/{name}")
+        source.claims = json.dumps({"mw_planned": mw})
+        source.unconfirmed_reasons = json.dumps({"mw_planned": ruled} if ruled else {})
+    session.refresh(row)
+    states = next(s for s in row.sources if s.url.endswith("states"))
+
+    find = outcomes.Find("20261223", "enrich", "A", row.id, "mw_planned", 300.0)
+    finding = outcomes.reread_finding(session, find)
+
+    assert f"The citation(s) stating it: {states.id} — " in finding.summary
+    assert "field=mw_planned" in finding.summary and finding.code == "survival_mw_planned"
+
+
 @pytest.mark.parametrize(
     "args",
     [
         ("--values", "12:name"),
         ("--values", "x:mw_planned"),
-        ("--survival", "4", "--suspects", "4"),
         ("--survival", "4", "--values", "1:mw_planned"),
         ("--survival", "4", "--auto"),
     ],
