@@ -433,7 +433,8 @@ def ingest_queue(
         bool,
         typer.Option(
             "--new-first",
-            help="Read the news first, then articles naming no tracked campus, newest first.",
+            help="Read the news first, then articles naming no tracked campus, the most "
+            "promising headline first within each.",
         ),
     ] = False,
     screen_headlines: Annotated[
@@ -463,10 +464,10 @@ def ingest_queue(
 
     Then the queue is read in order — the news-watch results that decide a flag, the
     weekly checks, then with `--new-first` the recent news and the articles naming no
-    tracked campus — up to `--limit`. `--screen` first has a model read the headlines
-    and set aside what cannot be campus news; the limit then counts what it kept. A new
-    page whose text then looks unlikely to give anything is set aside unread by the page
-    score (`tracker queue score`).
+    tracked campus — up to `--limit`, each part with the most promising headlines first
+    (`tracker queue score`). `--screen` first has a model read the headlines and set aside
+    what cannot be campus news; the limit then counts what it kept. A new page whose text
+    then looks unlikely to give anything is set aside unread by the page score.
     """
     _use_llm(llm_provider)
     from tracker.ingest import discover as disc

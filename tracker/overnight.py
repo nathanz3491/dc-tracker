@@ -36,9 +36,10 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             decided or built, a year back on its first look, up to `--baselines`
             first looks a night); the queue read then takes `--discover` queued
             articles, the news first, then what the watch and the newsrooms found,
-            then campuses the database has not heard of, through its identity check. A
-            new page whose text looks unlikely to give anything is set aside before it
-            is paid for: see PAGES SET ASIDE UNREAD. Then the Census lookup places the new rows
+            then campuses the database has not heard of, the most promising headline
+            first within each, through its identity check. A new page whose text
+            looks unlikely to give anything is set aside before it is paid for: see
+            PAGES SET ASIDE UNREAD. Then the Census lookup places the new rows
             (county, town centre), and one duplicate attempt is made per row created
             in the last `TWIN_DAYS` days, `TWINS` at most; the night's progress
             counts are re-taken after that, since the news adds work by design.
@@ -132,10 +133,9 @@ THE PHASE ORDER IS THE ARGUMENT. The news first, then cheapest and most-blocking
             article is taken once. Existing rows only.
   (news)    see the top: what used to be the `discover` phase here, last, now
             runs before everything else. Everything published within the email's
-            two-month window is read first, newest first, whatever campus it
-            names, because what is read tonight is mailed tomorrow: a 09-21
-            lawsuit against a tracked campus once waited behind the backlog until
-            10-03 and was mailed as news.
+            two-month window is read first, whatever campus it names, because what
+            is read tonight is mailed tomorrow: a 09-21 lawsuit against a tracked
+            campus once waited behind the backlog until 10-03 and was mailed as news.
 
 WHAT IT COSTS, AND THE CEILING. The ceiling is money, priced from the spend ledger by
 `tracker.spend` at OpenCode Go's rates for the hour each call was made. By default it

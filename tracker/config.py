@@ -749,8 +749,9 @@ class Settings(BaseSettings):
     spend_ceiling_tokens: int | None = Field(default=None, ge=0)
 
     #: Let the page score set aside, unread, new pages whose text looks unlikely to give
-    #: anything (`tracker.ingest.pagescore`). `false` reads every page; pages already set
-    #: aside come back with `tracker queue score --undo`.
+    #: anything, and order the queue by headline (`tracker.ingest.pagescore`). `false`
+    #: reads every page in the old order; pages already set aside come back with `tracker
+    #: queue score --undo`.
     page_score: bool = True
 
     # --- merge policy -----------------------------------------------------

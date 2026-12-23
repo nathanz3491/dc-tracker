@@ -109,7 +109,7 @@ that came nearest to being read, for a person to look over.
 ## Switching it off, and putting pages back
 
 ```bash
-TRACKER_PAGE_SCORE=false        # in .env: every page is read
+TRACKER_PAGE_SCORE=false        # in .env: every page is read, in the old order
 tracker queue score --undo      # queue every page it set aside, to be read whatever it scores
 tracker queue score --train     # fit a model now, instead of waiting for the week
 ```
@@ -120,6 +120,14 @@ with the date, the reads it learned from and its scores inside; the cut is
 `data/models/page-score-cut.json`. Deleting both starts again from a new back-test. Nothing
 is deleted by setting a page aside: its queue row says `skipped` with its score, never
 "read", and its text stays in the cache.
+
+## The order of the queue
+
+The same model fitted on the headline and address alone, which are known before a page is
+fetched, orders `ingest queue --new-first` **inside** the classes it already had (the recent
+news, then what was looked for, then unheard-of campuses). It costs nothing when it is wrong,
+and matters when the money runs out part-way: over five weeks the first half of a night's news
+reads held 76% of the useful pages with the best headline first, 42% with the newest first.
 
 ## What it was measured to do
 

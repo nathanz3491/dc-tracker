@@ -212,9 +212,9 @@ flags that mean something to it. `--prompt`, `--browser`, `--dry-run`, `--no-cac
 - **`ingest queue`** is the nightly loop's read of the news. It tidies the queue first —
   the same step `sync`'s extract phase takes ([the queue's rules](workflows/sync.md#where-the-queued-rows-come-from)) —
   then reads it in order up to `--limit`. `--new-first` reads the recent news and the
-  articles naming no tracked campus first; `--screen` has a model read the headlines
-  first and set aside the pages about a place abroad. A new page whose text looks
-  unlikely to give anything is then **set aside unread
+  articles naming no tracked campus first, the most promising headline first within each;
+  `--screen` has a model read the headlines first and set aside the pages about a place
+  abroad. A new page whose text looks unlikely to give anything is then **set aside unread
   by the page score**, and one in twenty of those is read anyway to learn what that costs
   ([the page score](page-score.md)). `enrich` and `sync` ask it too; the three commands
   that read a page you name, or one read before, never do.

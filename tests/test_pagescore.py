@@ -70,7 +70,7 @@ def liking(bright: str = "zzbright", dull: str = "zzdull", *, start: float = 0.2
         "adds": 0.79,
         "start": start,
     }
-    return pagescore.Model(scorer, about)
+    return pagescore.Model(scorer, scorer, about)
 
 
 @pytest.fixture
@@ -247,6 +247,7 @@ def test_it_can_be_switched_off(session, model, monkeypatch):
     monkeypatch.setenv("TRACKER_PAGE_SCORE", "false")
     get_settings.cache_clear()
     assert gate(session, url) is None
+    assert pagescore.headline_ranks(session, []) == {}
 
 
 # --- the decision -----------------------------------------------------------------------
@@ -563,6 +564,41 @@ def test_a_story_set_aside_is_settled_for_its_other_copies(session):
 
     kept.error = "not an English-language article"
     assert discover.drop_same_story(session)[1] == 2, "nothing judged the story after all"
+
+
+# --- the queue's order ------------------------------------------------------------------
+
+
+def test_the_best_headline_goes_first_inside_each_class_of_the_queue(session, db_path):
+    now = utcnow()
+
+    def row(name: str, days: int, title: str, feed: str) -> None:
+        queued(
+            session, f"https://{name}.example/x", title, feed=feed, published_at=now - days * DAY
+        )
+
+    row("news-dull", 1, "zzdull story", "feed-a")
+    row("news-plain", 2, "A story", "feed-a")
+    row("news-bright", 9, "zzbright story", "feed-a")
+    row("watch-plain", 200, "A find", "watch:#1")
+    row("watch-bright", 300, "zzbright find", "watch:#2")
+    row("old-dull", 400, "zzdull old", "feed-b")
+    row("old-bright", 500, "zzbright old", "feed-b")
+    session.commit()
+
+    def order() -> list[str]:
+        found = discover.pending(session, new_first=True)
+        return [r.url.split("//")[1].split(".")[0] for r in found]
+
+    assert order() == [
+        "news-dull", "news-plain", "news-bright", "watch-plain", "watch-bright",
+        "old-dull", "old-bright",
+    ], "no model: newest first inside each class, as before"  # fmt: skip
+    pagescore.save(db_path, liking())
+    assert order() == [
+        "news-bright", "news-plain", "news-dull", "watch-bright", "watch-plain",
+        "old-bright", "old-dull",
+    ]  # fmt: skip
 
 
 # --- what a read gave -------------------------------------------------------------------

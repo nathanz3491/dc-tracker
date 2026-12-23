@@ -678,14 +678,21 @@ them come the night's weekly checks** of publishers refusing every read, one pag
 (`pending(probes=)`): a check that sat behind the limit would not be made.
 
 `tracker ingest queue --new-first` asks a different question, and is what the
-nightly loop's discovery step runs. **The news goes first:** every article the
+nightly loop's discovery step runs. It reads the classes below in turn, and **within each
+the most promising headline first** (`pagescore.headline_ranks`: rule 8's score from the
+headline and address alone, which are known before a page is fetched), newest first between
+equals or when no model has been fitted. Over five weeks of news reads the first half of a
+night held 76% of the pages that added something read that way, and 42% newest first, which
+matters on a night the money or the limit runs out part-way.
+
+**The news goes first:** every article the
 feeds and archives offered that was published within the email's window
-(`feed.REPORT_WINDOW_DAYS`, 60 days), newest first,
+(`feed.REPORT_WINDOW_DAYS`, 60 days),
 whatever campus it names, because what the crawl reads tonight is mailed tomorrow. A
 2026-09-21 report of a lawsuit against a *tracked* campus used to sort behind 1,600
 backlog articles; it was read on 10-03 and mailed on 10-04 as news. **Then what was
-looked for on purpose**, the two taking turns, each newest first: the news watch's
-results, whatever their date (last night's follow-ups lead its share), and a
+looked for on purpose**, the two taking turns: the news watch's
+results, whatever their date, and a
 builder's own posts — those its newsroom added since the night before
 (`seen_url.reason` = `NEWSROOM_NEW`) and those about a campus the database does not
 hold, which is how a campus Meta announced and the database never had comes in. An
@@ -696,10 +703,10 @@ first look queued about 5,000 results on 2026-10-19, about 350 inside the window
 Counted as news, those took every one of the first 400 reads after the feeds' 124,
 and read one after the other the rest would have kept the 703 builder posts about
 unknown campuses waiting two weeks. Then
-the articles naming **no** tracked campus, newest published first, then
+the articles naming **no** tracked campus, then
 the rest — rule 4 applying throughout. A date more than a day in the future is no
 date: an event page dated 2026-12-01 led the order on 2026-10-17. **The news group
-is read in turn across its sources** (`discover.in_turn`), newest first within each:
+is read in turn across its sources** (`discover.in_turn`):
 a directory re-dated 60 pages in one site-wide edit on 10-14 and, read newest first,
 they took 60 of the night's first reads. Enrich reads for
 one row and creates none, so that step is the loop's only source of new campuses;
@@ -1138,7 +1145,7 @@ Touching any of these means the poster is in scope. Re-render with
 | Headlines-only feeds | `tracker/seed/feeds.toml` — `headlines_of`, `news_search`, `news_pages`; `tracker/ingest/search.py` — `SerperProvider.news`; `tracker/ingest/discover.py` — `news_headlines`, `search_news`, `_poll_news`, `_news_date`, `parse_headlines`, `follow_headlines`, `same_story`, `copies_headline`, `MAX_HEADLINE_LOOKUPS` |
 | A page no campus story can be in is set aside | `tracker/ingest/screen.py` — `not_news`, `file_kind`, `translation`, `site_kind`, `_NOT_NEWS_HOSTS`, `_QUOTE_PAGES`, `_LISTINGS`, `builder_aside`, `abroad`, `us_places`, `post_year`, `_CAMPUS_EVENT`, `off_topic`, `SET_ASIDE`, `summary`; `tracker/ingest/discover.py` — `set_aside_not_news`; `tracker/ingest/watch.py` — `_screened`, `judge`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue aside` |
 | A page set aside by its headline (`--screen`) | `tracker/ingest/headlines.py` — `KINDS`, `SYSTEM`, `STAMP`, `ASIDE`, `BATCH`, `judge`, `names_us_place`, `places_held`, `screen_queue`, `measure`; `tracker/ingest/screen.py` — `us_places`, `UsPlaces`; `tracker/cli/ingest.py` — `ingest_queue` (`--screen`), `_screen_headlines`; `tracker/cli/queue.py` — `queue screen`; `tracker/overnight.py` — `Options.screen` |
-| A new page set aside unread by its score | `tracker/ingest/pagescore.py` — `gate`, `Gate.judge`, `Held.new_campus`, `sampled`, `ASIDE`, `PUT_BACK`, `put_back`, `was_set_aside`, `is_set_aside`, `loss`, `tune`, `close_night`, `train`, `backtest`, `gave`; `tracker/ingest/crawl.py` — `extract_one(gate=)`, `run(gate=)`, `ExtractionOutcome.decision`; `tracker/ingest/records.py` — `IngestReport.set_aside`; `tracker/ingest/discover.py` — `_what_it_said`, `drop_same_story`; `tracker/conditions.py` — `pages`; `tracker/cli/ingest.py` — `_read(unscored=)`, `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue score`; `tracker/overnight.py` — `Night.morning_report`; `tracker/config.py` — `page_score` |
+| A new page set aside unread by its score; the best headline first | `tracker/ingest/pagescore.py` — `gate`, `Gate.judge`, `Held.new_campus`, `sampled`, `ASIDE`, `PUT_BACK`, `put_back`, `was_set_aside`, `is_set_aside`, `headline_ranks`, `loss`, `tune`, `close_night`, `train`, `backtest`, `gave`; `tracker/ingest/crawl.py` — `extract_one(gate=)`, `run(gate=)`, `ExtractionOutcome.decision`; `tracker/ingest/records.py` — `IngestReport.set_aside`; `tracker/ingest/discover.py` — `pending`, `_what_it_said`, `drop_same_story`; `tracker/conditions.py` — `pages`; `tracker/cli/ingest.py` — `_read(unscored=)`, `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue score`; `tracker/overnight.py` — `Night.morning_report`; `tracker/config.py` — `page_score` |
 | A story's second copy is set aside | `tracker/ingest/discover.py` — `drop_same_story`, `SAME_STORY`, `SAME_STORY_WORDS`, `SAME_STORY_WORDS_ACROSS_SITES`, `_headline`, `_page_key`; `tracker/ingest/discover.py` — `prepare_queue`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/cli/sync.py` — `sync` (extract); `tracker/cli/queue.py` — `queue duplicates` |
 | Pages nothing can read leave the queue, or go last | `tracker/ingest/discover.py` — `closed_domains`, `unreadable_test` (`refusing=`, `probing=`), `unreadable_now`, `prepare_queue`, `QueuePrep`, `discard_unreadable` (`refusing=`), `requeue_reopened`, `DISCARDED_UNREADABLE`, `DISCARDED_REFUSING`, `readable_first`, `pending(unreadable=)`, `retryable(unreadable=)`; `tracker/ingest/crawl.py` — `stale_sources(unreadable=)`; `tracker/cli/sync.py` — `sync` (extract, retry fill, refresh); `tracker/cli/ingest.py` — `ingest_queue`, `_print_prepared`; `tracker/cli/queue.py` — `queue unreadable`, `queue duplicates`; `tracker/ingest/enrich.py` — `run` |
 | Publishers that refuse every read, learned | `tracker/ingest/discover.py` — `refusing_publishers`, `Refusing`, `Refusing.due`, `publisher_of`, `_refused`, `_what_it_said`, `_TRIED`, `REFUSAL_STATUS`, `REFUSING_AFTER`, `REFUSING_DAYS`, `probe_refusing`, `pending(probes=)`, `follow_headlines(refusing=)`; `tracker/ingest/fetch.py` — `fetch_all`, `should_escalate` (what "after the ladder" means); `tracker/ingest/crawl.py` — `record_url`; `tracker/ingest/watch.py` — `_screened` (why the watch still queues them); `tracker/ingest/discover.py` — `prepare_queue(probe=)`; `tracker/cli/ingest.py` — `ingest_queue`; `tracker/ingest/desk.py` — `Desk.lines` |

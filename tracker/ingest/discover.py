@@ -2311,12 +2311,11 @@ def pending(
 
     ``new_first`` is the nightly loop's order, and it starts with the **news**:
     every article the feeds and archives offered that was published within the
-    email's window (`feed.REPORT_WINDOW_DAYS`), newest first, whatever campus it
-    names. Then the articles that name **no**
-    tracked campus, newest published first, then the rest in the usual order —
-    those are where a campus the database has never heard of can turn up. Each is
-    read by the normal crawl, whose identity check decides whether a record is a new
-    campus or an existing one under another name before anything is inserted.
+    email's window (`feed.REPORT_WINDOW_DAYS`), whatever campus it names. Then the
+    articles that name **no** tracked campus, where one the database has never heard of
+    can turn up, then the rest. Each is read by the normal crawl, whose identity check
+    decides whether a record is a new campus or an existing one under another name
+    before anything is inserted.
 
     The news goes first because what the crawl learns tonight is mailed tomorrow.
     An update about a *tracked* campus used to sort behind every untracked article
@@ -2333,9 +2332,8 @@ def pending(
     builder's own posts -- those its newsroom added since the last walk
     (:func:`watch_newsrooms`), and those about a campus the database does not hold,
     which is how a campus Meta announced and the database never had comes in. The
-    two take turns, each newest first, so last night's follow-ups lead the watch's
-    share. The watch's first look at every campus queued about 5,000 results on
-    2026-10-19, about 350 of them inside the email's window: counted as news, those
+    two take turns. The watch's first look at every campus queued about 5,000 results
+    on 2026-10-19, about 350 of them inside the email's window: counted as news, those
     filled the first 400 reads after the feeds' 124, and read one after the other the
     rest would have kept the 703 builder posts about unknown campuses -- the misses
     this whole order exists for -- waiting two weeks. Both are about a campus by
@@ -2345,10 +2343,15 @@ def pending(
     **A date in the future is no date.** An event page dated 2026-12-01 led the
     news-first order on 2026-10-17; such a row sorts as undated.
 
-    **The news is read in turn across its sources**, newest first within each
-    (:func:`in_turn`): a directory that re-dates 60 pages in one site-wide edit would
-    otherwise fill the night's reads before another source's story from yesterday was
-    reached.
+    **The news is read in turn across its sources** (:func:`in_turn`): a directory that
+    re-dates 60 pages in one site-wide edit would otherwise fill the night's reads before
+    another source's story from yesterday was reached.
+
+    **Within all of these, the most promising headline first** (`pagescore.headline_ranks`),
+    and newest first between equals or when there is no model to ask. The classes above
+    decide what kind of page is read; the headline says which of a kind is worth the money
+    if it runs out part-way. Over five weeks of news reads, newest first put 42% of the
+    pages that added something in the first half of a night and best headline first 76%.
 
     **Before any of it, in every order, the results that decide a flag**
     (:func:`deciding`): the news watch's finds about a campus that is late by the
@@ -2371,6 +2374,7 @@ def pending(
         from tracker.feed import REPORT_WINDOW_DAYS
 
         rows = list(session.scalars(stmt))
+        promise = pagescore.headline_ranks(session, rows)
         now = utcnow()
         cutoff = now - dt.timedelta(days=REPORT_WINDOW_DAYS)
         ceiling = now + dt.timedelta(days=1)
@@ -2383,14 +2387,17 @@ def pending(
             dated = sorted((r for r in group if when(r)), key=lambda r: (when(r), r.id))
             return dated[::-1] + [r for r in group if not when(r)]
 
+        def best(group: list[IngestUrl]) -> list[IngestUrl]:
+            """The most promising headline first; the group's own order between equals."""
+            return sorted(group, key=lambda r: -promise.get(r.id, 0.0))
+
         def watched(row: IngestUrl) -> bool:
             return (row.feed or "").startswith("watch:")
 
         news = [
             row for row in rows if not watched(row) and (w := when(row)) is not None and w >= cutoff
         ]
-        news.sort(key=lambda row: (when(row), row.id), reverse=True)
-        news = in_turn(news, key=lambda row: _source_of(row.feed))
+        news = in_turn(best(newest(news)), key=lambda row: _source_of(row.feed))
         taken = {row.id for row in news}
         from tracker.models import SeenUrl
 
@@ -2421,9 +2428,9 @@ def pending(
         taken |= {row.id for row in fresh}
         ordered = (
             news
-            + in_turn(newest(sought), key=lambda row: "watch" if watched(row) else "builder")
-            + newest(fresh)
-            + [row for row in rows if row.id not in taken]
+            + in_turn(best(newest(sought)), key=lambda row: "watch" if watched(row) else "builder")
+            + best(newest(fresh))
+            + best([row for row in rows if row.id not in taken])
         )
     elif known_first:
         # Scored in Python: the match needs slug normalization that SQL cannot do,
