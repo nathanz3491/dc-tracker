@@ -417,7 +417,8 @@ def test_a_run_whose_every_fact_failed_is_asked_again_another_night(session, thi
 
 
 def test_a_provider_error_is_not_a_look(session, thin, cached):
-    """The call failed, so nobody looked: rolled back, and asked again."""
+    """The call failed, so nobody looked: rolled back, and asked again the same night. Held
+    like an answer that could not be used, an outage in one pass would cost the next too."""
     from tracker.llm import LLMError
 
     class Down(_Model):
@@ -430,7 +431,8 @@ def test_a_provider_error_is_not_a_look(session, thin, cached):
     assert (out.filled.verdict, out.filled.kept) == ("error", [])
     assert (_looks(thin), len(thin.sources)) == ({}, 1)
 
-    assert _night(session, thin, _Model(_COST), "investment_usd").filled.verdict == "kept"
+    again = _night(session, thin, _Model(_COST), "investment_usd", same=True)
+    assert again.filled.verdict == "kept"
 
 
 def test_a_refused_search_leaves_only_the_find_on_record(session, thin, monkeypatch):

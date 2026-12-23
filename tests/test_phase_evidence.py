@@ -138,6 +138,24 @@ def test_unquoted_disagreement_is_not_called_different_scopes(session):
     assert env["set_aside"] == "Not weighed against it: 1 without a usable quote."
 
 
+def test_a_date_refused_for_what_it_dates_is_not_called_another_campuses(session):
+    """Digital Gateway's "full buildout expected by 2030" is about that campus, and not the
+    day it opens. Six campuses would have said of such a date, on 2026-12-23, that it was
+    "not this campus's figure"."""
+    project = _campus(session)
+    for source, date, why in zip(
+        project.sources, ("2030-01-01", "2036-06-01"), ("build_out", "misread"), strict=False
+    ):
+        source.claims = json.dumps({"phase": "announced", "expected_online": date})
+        source.unconfirmed_fields = "expected_online"
+        source.unconfirmed_reasons = json.dumps({"expected_online": why})
+    session.flush()
+    recompute_from_sources(session, project)
+    assert export._claims_json(project)["expected_online"]["set_aside"] == (
+        "None of these is used: 1 refused as the date the whole campus is finished; 1 ruled out."
+    )
+
+
 # --- a forecast is not a milestone ---------------------------------------------------
 
 

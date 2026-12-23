@@ -612,6 +612,8 @@ def _set_aside(
         why = said.reason(source, field)
         if why in DECIDED_REASONS:
             return "ruled out"
+        if why == "build_out":  # this campus's date, of something else
+            return "refused as the date the whole campus is finished"
         if _answered(field, why):
             return "refused as not this campus's figure"
         if why == AGENT_ONLY or (why is None and source and field in _withheld(source)):

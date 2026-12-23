@@ -488,7 +488,7 @@ def apply_facts(
             for name in sorted(AGENT_WITHHELD & facts.keys())
         }
         # With its figure, because the citation may already hold another (`_standing`),
-        # and then this note is where it is.
+        # and then this note is where it is, until the page is read again.
         found = [
             f"{name} = {facts[name][0]} (which it may not set)" if name in filed else name
             for name in sorted(facts)
@@ -749,9 +749,9 @@ def fill_rows(
     **An answer that could not be used is not asked for again the same night.** Nor is a
     field whose every fact failed the quote check in an answer that was otherwise good.
     The night's next pass met the same pages: of 22 such repeats from 2026-12-18 to 12-22,
-    14 failed the same way, 5 came back with nothing, 1 with a figure it may not set, and 2
-    filled the field. It counts toward no cap (`attempts.note_unusable`), so it is asked the
-    next night.
+    14 failed the same way, 4 came back with nothing, 1 ended in an error, 1 found a figure it
+    may not set, and 2 filled the field. It counts toward no cap (`attempts.note_unusable`), so
+    it is asked the next night.
 
     **A run whose only find is a figure it may not set is an answer** (verdict "kept").
     From 2026-12-18 to 12-22 it counted as unusable, so its evidence and its look were

@@ -449,7 +449,7 @@ A citation holds one figure a field, so on such an article one of the two goes
 | --- | --- |
 | No investment, or one with no usable sentence | it is kept, with its sentence |
 | The same figure, ruled out or refused | the ruling or refusal stands: the figure is answered |
-| Another figure, ruled out | the ruling stands, because it guards the next reading; the find is only in the row's notes, and the run says "not kept" |
+| Another figure, ruled out | the ruling stands, because it guards the next reading; the run says "not kept", and the find is only in the row's notes, until the page is read again |
 | Another figure, refused for its own sentence | the find is kept: the price of the land says nothing of the campus's cost |
 | Another figure, quoted | that one stands, and the field is set |
 | A find of an earlier look | the earlier one stands; the other is in the row's notes, until the page is read again |
@@ -477,10 +477,10 @@ and 14 rows below T2 for nothing else.
 **An answer that could not be used is not asked for again the same night**
 (`attempts.note_unusable`, `attempts.resting`). It left no record at all, so the night's
 next pass took the row up again: 22 times in those five nights, 14 of them to fail the same
-way, 5 to come back with nothing, 1 with an investment figure and 2 to fill the field. Now
-every field an unusable run was asked rests until the next day (UTC), as does a misquoted
-field of a run that was otherwise good. It still counts toward nothing: the field is asked
-the next night, and only two real looks settle it.
+way, 4 to come back with nothing, 1 to end in an error, 1 to find an investment figure and 2 to
+fill the field. Now every field an unusable run was asked rests until the next day (UTC), as
+does a misquoted field of a run that was otherwise good. It still counts toward nothing: the
+field is asked the next night, and only two real looks settle it.
 
 **The sentence has to state the value, as it does on the crawl path.** Until
 2026-12-04 this pass checked only that the quote was *published* — `agent.verbatim`
