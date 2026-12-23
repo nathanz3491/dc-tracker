@@ -408,7 +408,9 @@ overnight loop's morning report ends with `tracker changes`: each value that mov
 old and new, the sentence now standing behind it, the rows created and removed, and
 every decision noted on a row. It compares against the `VACUUM INTO` snapshot the
 loop takes before round 1, and an id reused after a merge is reported as a new row,
-not as an edit of the old one.
+not as an edit of the old one. A snapshot over two weeks old is compressed
+(`tracker/snapshots.py`); this and every other `--against` open it by the name it was
+taken under.
 
 The sentence is looked for where the value came from, not only among the citations'
 claims. A blocker is the summary of an open obstacle, so its sentence is the

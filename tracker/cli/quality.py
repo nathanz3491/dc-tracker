@@ -18,7 +18,7 @@ from rich.markup import escape
 from rich.table import Table
 from sqlalchemy import func, select
 
-from tracker import __version__
+from tracker import __version__, snapshots
 from tracker.cli._render import (
     _dedupe_risks,
     _print_risk_detail,
@@ -2237,7 +2237,7 @@ def changes(
     """
     from tracker import changes as changes_mod
 
-    if not against.is_file():
+    if snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
         return
     engine = _read_engine()
@@ -2287,7 +2287,7 @@ def losses(
     from tracker import losses as losses_mod
     from tracker.ingest.fetch import cache_path
 
-    if not against.is_file():
+    if snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
         return
     root = article_cache("articles")

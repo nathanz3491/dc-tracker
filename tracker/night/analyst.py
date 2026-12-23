@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
 
+from tracker import snapshots as snapshots_mod
 from tracker.night import record as record_mod
 from tracker.night.briefing import Lookups, clip
 
@@ -146,8 +147,6 @@ COMMANDS: Final = ("tracker",)
 CHANGING: Final = ("set_segment", "set_upkeep", "attach_note")
 ANSWERING: Final = ("flag_values", "propose", "write_note")
 
-_SNAPSHOT_GLOB: Final = "tracker.backup-overnight-*.db"
-_SNAPSHOT_STAMP: Final = re.compile(r"tracker\.backup-overnight-(\d{8}-\d{6})\.db$")
 _NIGHT_FILE: Final = re.compile(r"^analyst-(\d{8}-\d{6})\.json$")
 #: The night's first snapshot is taken minutes after it starts; one this far after is
 #: another night's.
@@ -370,8 +369,8 @@ def own_spend(ledger: Path | str | None) -> float:
 
 
 def _snapshot_stamp(path: Path) -> str | None:
-    found = _SNAPSHOT_STAMP.search(path.name)
-    return found.group(1) if found else None
+    at = snapshots_mod.taken(path)
+    return f"{at:%Y%m%d-%H%M%S}" if at else None
 
 
 def _when(stamp: str) -> dt.datetime:
@@ -394,7 +393,7 @@ def first_snapshot(db: Path, night: str) -> Path | None:
     found = sorted(
         (stamp, path)
         for directory in snapshot_dirs(db)
-        for path in directory.glob(_SNAPSHOT_GLOB)
+        for path in snapshots_mod.nightly(directory)
         if (stamp := _snapshot_stamp(path)) is not None
         and dt.timedelta(0) <= _when(stamp) - start <= _FIRST_WITHIN
     )
@@ -407,7 +406,7 @@ def nightly_snapshots(db: Path, first: Path | None) -> list[Path]:
     stamped = {
         path: stamp
         for directory in dirs
-        for path in directory.glob(_SNAPSHOT_GLOB)
+        for path in snapshots_mod.nightly(directory)
         if (stamp := _snapshot_stamp(path)) is not None
     }
     return sorted(stamped, key=lambda p: stamped[p], reverse=True)
@@ -420,13 +419,14 @@ def snapshot_value(path: Path, project_id: int, field_name: str) -> tuple[Any, s
     """
     if field_name not in FIELDS:  # interpolated below: only a known column name
         raise ValueError(f"not a field it reads: {field_name!r}")
-    con = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
-    try:
-        row = con.execute(
-            f"SELECT {field_name}, dedup_key FROM project WHERE id = ?", (int(project_id),)
-        ).fetchone()
-    finally:
-        con.close()
+    with snapshots_mod.opened(path) as file:
+        con = sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                f"SELECT {field_name}, dedup_key FROM project WHERE id = ?", (int(project_id),)
+            ).fetchone()
+        finally:
+            con.close()
     return (row[0], row[1]) if row else None
 
 
@@ -1062,7 +1062,8 @@ def _accuracy_text(
     """The check `Night.choice_report` prints, against the snapshot the night began with."""
     from tracker.night import guard
 
-    if first is None or not first.is_file():
+    first = snapshots_mod.find(first) if first is not None else None
+    if first is None:
         return "no snapshot from the night's start was found, so the check could not run"
     since = dt.datetime.fromtimestamp(first.stat().st_mtime, dt.UTC).replace(tzinfo=None)
     found = guard.check(db, first, guard.week_old(first.parent, now.astimezone()), since=since)

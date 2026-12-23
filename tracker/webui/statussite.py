@@ -12,8 +12,9 @@ Four sources, none of them the dataset's own tables:
   writes down each page it could not build (`webui/faults.py`), and one that fails for
   everybody is an incident here.
 * **The nightly log.** Whether the night's update started, finished, stopped at a
-  ceiling or was cut off, read from `data/runs/overnight.log` — so the history is
-  there from the first day, not from the day this module shipped.
+  ceiling or was cut off, read from `data/runs/overnight.log` and the months moved out
+  of it — so the history is there from the first day, not from the day this module
+  shipped.
 * **The database**, read-only, for when an article was last read and a value last
   changed.
 
@@ -578,6 +579,8 @@ def parse_nights(lines: Iterable[str], *, tz: dt.tzinfo, running: bool = False) 
             if seen < night.started_at:
                 seen += dt.timedelta(days=1)
             night.last_seen_at = max(night.last_seen_at or seen, seen)
+    if not nights:  # no log yet, or one just emptied into its month's file
+        return []
     # A start that another start follows within hours was stopped by hand and run
     # again, not cut off: it is not a night anybody missed.
     nights = [
@@ -617,6 +620,24 @@ def loop_running(runs_dir: Path) -> bool:
 
 
 _night_cache: dict[str, Any] = {}
+
+#: Each log file's lines that `parse_nights` reads, until the file changes: a month moved
+#: out of the log never does, so only the current month's is read again during a night.
+_line_cache: dict[Path, tuple[tuple[int, int], list[str]]] = {}
+
+
+def _night_lines(path: Path) -> list[str]:
+    stat = path.stat()
+    key = (stat.st_mtime_ns, stat.st_size)
+    held = _line_cache.get(path)
+    if held is None or held[0] != key:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            # Only the lines this reads, so a long log costs one pass and no copy.
+            wanted = [
+                line for line in handle if line.startswith(("[", "--- ", overnight.STEPS_LINE))
+            ]
+        held = _line_cache[path] = (key, wanted)
+    return held[1]
 
 
 def _ledger_last(runs_dir: Path, night: Night) -> dt.datetime | None:
@@ -658,24 +679,24 @@ def _ledger_last(runs_dir: Path, night: Night) -> dt.datetime | None:
 def read_nights(runs_dir: Path) -> list[Night]:
     """The nightly log's nights, re-read only when the log changes.
 
-    Each of the last `NIGHTS_SHOWN` nights is then given its last moment of work
-    from its spend ledger, which moves while the log is quiet.
+    The log holds the current month, and the months before it have files of their own
+    (`overnight.log_files`): as many are read as the page's history goes back. Each of
+    the last `NIGHTS_SHOWN` nights is then given its last moment of work from its spend
+    ledger, which moves while the log is quiet.
     """
-    path = runs_dir / "overnight.log"
     running = loop_running(runs_dir)
-    try:
-        stat = path.stat()
-    except OSError:
-        return []
-    key = (str(path), stat.st_mtime_ns, stat.st_size, running)
+    months = HISTORY_DAYS // 28 + 1
+    lines: list[str] = []
+    key: list[Any] = [running]
+    for path in overnight.log_files(runs_dir / "overnight.log")[-months - 1 :]:
+        try:
+            lines += _night_lines(path)
+        except OSError:
+            continue
+        key.append((path, _line_cache[path][0]))
     if _night_cache.get("key") != key:
         tz = dt.datetime.now().astimezone().tzinfo
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            # Only the lines this reads, so a 13 MB log costs one pass and no copy.
-            wanted = (
-                line for line in handle if line.startswith(("[", "--- ", overnight.STEPS_LINE))
-            )
-            _night_cache["nights"] = parse_nights(wanted, tz=tz, running=running)
+        _night_cache["nights"] = parse_nights(lines, tz=tz, running=running)
         _night_cache["key"] = key
     nights = [Night(**vars(night)) for night in _night_cache["nights"]]
     for night in nights[-NIGHTS_SHOWN:]:

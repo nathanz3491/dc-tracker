@@ -711,7 +711,8 @@ night's update run, and how fresh is the data.
 - *The console's own pages.* An address can answer while a page behind the sign-in
   shows every reader an error. One that cannot be built is an incident, and marks the
   console degraded until it can ([above](#a-page-that-cannot-be-shown)).
-- *The nightly update* is read from `data/runs/overnight.log`: a night is from one
+- *The nightly update* is read from `data/runs/overnight.log` and the months moved out
+  of it (`overnight-YYYYMM.log`), as far back as the page goes: a night is from one
   "overnight starting" to the next, finished if it printed "overnight complete",
   running if the loop holds its lock with a live pid, cut off otherwise. A run
   restarted by hand within three hours is a false start, not a missed night. The

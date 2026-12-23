@@ -299,11 +299,21 @@ class Live:
 
 
 def read_log(path: Path) -> list[Night]:
-    try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            return parse(line for line in handle if wanted(line))
-    except OSError:
-        return []
+    """The nights in the log, with the month before it while its own month is young.
+
+    A month's first night moves the nights before it into a file of their own
+    (`overnight.rotate_log`), and the history shown reaches back past that.
+    """
+    nights: list[Night] = []
+    for file in reversed(overnight.log_files(path)):
+        if len(nights) > NIGHTS_SHOWN:
+            break
+        try:
+            with file.open(encoding="utf-8", errors="replace") as handle:
+                nights = [*parse(line for line in handle if wanted(line)), *nights]
+        except OSError:
+            continue
+    return nights
 
 
 def loop_running(runs: Path) -> bool:

@@ -14,6 +14,7 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from tracker import snapshots
 from tracker.cli._shared import (
     _db_path,
     _fail,
@@ -179,7 +180,11 @@ def ranking_cmd(
 @director_app.command("backfill")
 def backfill_cmd(
     log: Annotated[
-        Path | None, typer.Option("--log", help="The loop's log (default data/runs/overnight.log).")
+        Path | None,
+        typer.Option(
+            "--log",
+            help="One log file (default: data/runs/overnight.log and every month moved out of it).",
+        ),
     ] = None,
     since: Annotated[
         str, typer.Option("--since", help="Only nights from this stamp (YYYYMMDD).")
@@ -197,13 +202,17 @@ def backfill_cmd(
     Results are left unknown: a round's counts cannot be split between its steps
     after the fact. Nights the record already holds are skipped.
     """
+    from tracker import overnight
+
     runs = _runs()
     path = runs / record_mod.FILENAME
     have = {r.night for r in record_mod.read(path)}
     tz = dt.datetime.now().astimezone().tzinfo
+    logs = [log] if log else overnight.log_files(runs / "overnight.log")
     found = [
         r
-        for r in record_mod.backfill(log or runs / "overnight.log", runs, tz, since=since)
+        for each in logs
+        for r in record_mod.backfill(each, runs, tz, since=since)
         if r.night not in have
     ]
     nights = sorted({r.night for r in found})
@@ -226,7 +235,7 @@ def guard_cmd(
     """The accuracy check a directed night runs each round. Reads only."""
     from tracker.night import guard
 
-    if not against.is_file():
+    if snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
     found = guard.check(_db_path(), against, week)
     if json_mode():

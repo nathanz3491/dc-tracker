@@ -360,6 +360,53 @@ def test_a_quiet_night_takes_its_last_moment_from_its_spend_ledger(tmp_path):
     assert night.outcome == "interrupted"
 
 
+def test_no_log_and_an_empty_one_are_no_nights(tmp_path):
+    statussite._night_cache.clear()
+    assert statussite.read_nights(tmp_path) == []
+    (tmp_path / "overnight.log").write_bytes(b"")
+    assert statussite.read_nights(tmp_path) == []
+
+
+def test_the_page_keeps_its_history_when_a_month_leaves_the_log(tmp_path):
+    """`overnight.log` holds one month (`overnight.rotate_log`), the page shows fourteen
+    nights and ninety days of what went wrong."""
+    from tracker import overnight
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    log = runs / "overnight.log"
+    days = [dt.date(2026, 8, 20) + dt.timedelta(days=n) for n in range(0, 125, 5)]
+    log.write_text(
+        "".join(
+            f"[{day} 18:01:00] overnight starting  (pid 3)\n"
+            + ("" if n % 3 == 0 else f"[{day} 20:21:00] overnight complete — 140m, ¥2.00\n")
+            for n, day in enumerate(days)
+        ),
+        encoding="utf-8",
+    )
+
+    def shown():
+        statussite._night_cache.clear()
+        return [n.as_json() for n in statussite.read_nights(runs)]
+
+    whole = shown()
+    assert len(whole) == len(days) == 25
+    overnight.rotate_log(log, dt.date(2026, 12, 24))
+    after = shown()
+    assert after == whole[-len(after) :]
+    oldest = dt.datetime.fromisoformat(after[0]["started_at"].replace("Z", "+00:00"))
+    ninety = dt.datetime(2026, 12, 24, tzinfo=UTC) - dt.timedelta(days=statussite.HISTORY_DAYS)
+    assert oldest < ninety, "as far back as the page goes"
+
+    # The first evening of January: December has just left, and the log is empty.
+    overnight.rotate_log(log, dt.date(2027, 1, 1))
+    assert log.read_bytes() == b"" and shown()[-1] == whole[-1]
+    # A line more in the log is seen, with the months before it still there.
+    log.write_text("[2027-01-01 18:01:00] overnight starting  (pid 9)\n", encoding="utf-8")
+    nights = statussite.read_nights(runs)
+    assert nights[-1].started_at.date() == dt.date(2027, 1, 1) and len(nights) > 14
+
+
 # --- the hostnames ----------------------------------------------------------------
 
 

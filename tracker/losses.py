@@ -47,6 +47,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tracker import snapshots
 from tracker.db import make_engine, session_scope
 from tracker.models import Project, Source
 from tracker.normalize import url_identity
@@ -114,22 +115,23 @@ class Found:
 
 def _snapshot(path: Path) -> tuple[dict[int, Any], dict[int, list[Any]]]:
     """The snapshot's rows and citations, read-only and by explicit column."""
-    engine = make_engine(path, readonly=True)
-    try:
-        with session_scope(engine, commit=False) as s:
-            rows = {
-                r.id: r
-                for r in s.execute(
-                    select(Project.id, Project.name, Project.company, *map(_col, FIELDS))
-                ).all()
-            }
-            cited: dict[int, list[Any]] = {}
-            columns = [getattr(Source, c) for c in _SOURCE_COLUMNS]
-            for r in s.execute(select(*columns)).all():
-                cited.setdefault(r.project_id, []).append(r)
-            return rows, cited
-    finally:
-        engine.dispose()
+    with snapshots.opened(path) as file:
+        engine = make_engine(file, readonly=True)
+        try:
+            with session_scope(engine, commit=False) as s:
+                rows = {
+                    r.id: r
+                    for r in s.execute(
+                        select(Project.id, Project.name, Project.company, *map(_col, FIELDS))
+                    ).all()
+                }
+                cited: dict[int, list[Any]] = {}
+                columns = [getattr(Source, c) for c in _SOURCE_COLUMNS]
+                for r in s.execute(select(*columns)).all():
+                    cited.setdefault(r.project_id, []).append(r)
+                return rows, cited
+        finally:
+            engine.dispose()
 
 
 def _col(name: str) -> Any:

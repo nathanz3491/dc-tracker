@@ -11,6 +11,7 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from tracker import snapshots
 from tracker.cli._shared import (
     _fail,
     _read_engine,
@@ -94,7 +95,7 @@ def draw_cmd(
     from tracker import changes as changes_mod
     from tracker import spotcheck
 
-    if not against.is_file():
+    if snapshots.find(against) is None:
         _fail(f"no snapshot at {against}")
         return
     day = dt.date.fromisoformat(night) if night else spotcheck.night_of(against)

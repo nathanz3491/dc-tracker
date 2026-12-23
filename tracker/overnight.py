@@ -6,6 +6,7 @@ script keeps and why. Everything that decides what the night does is here::
 
     python -m tracker.overnight run [options]    # the night (overnight.sh runs this)
     python -m tracker.overnight check [options]  # parse the options and exit
+    python -m tracker.overnight rotate LOG       # move past months out of the log
 
 Every other script does one pass over one thing. This runs every phase that can
 improve a row, in dependency order, in rounds, until they stop improving it.
@@ -285,7 +286,9 @@ SAFETY, since nobody is watching:
 
 * a `VACUUM INTO` snapshot before the first merge and every `--backup-every` rounds
   (`tracker.db.take_snapshot`, verified; a snapshot that fails stops the rounds,
-  because the next phase may delete a row);
+  because the next phase may delete a row). None is ever deleted: the night's last act,
+  at the lowest priority, is to compress those over two weeks old
+  (`tracker.snapshots`);
 * one run at a time — the shell's lock;
 * every phase is its own `tracker` process, and its exit status is ignored: a
   provider failure at 3am, a crash or a kill loses that phase, not the night, and
@@ -302,7 +305,7 @@ line names `overnight.sh` — so the lock is taken by the shell, held by the she
 released by the shell's EXIT trap, and the shell runs this module as a child rather
 than `exec`-ing into it. It also keeps `--status`, the wait for a running deployer,
 the PATH and venv, the per-night spend ledger (`TRACKER_SPEND_LEDGER`, named
-`overnight-YYYYMMDD-HHMMSS.spend`), the read of tonight's allowance, and the `tee`
+`overnight-YYYYMMDD-HHMMSS.spend`), the read of tonight's allowance, and the stream
 into `data/runs/overnight.log`. And the night's copy of the code: it exports the
 commit into `~/dev/tracker/night/` and starts itself again from there, so this module
 and every phase import the copy (`PYTHONPATH`, `PYTHONSAFEPATH`) while `TRACKER_HOME`
@@ -317,6 +320,12 @@ line (`tracker.loopstatus`), and
 constants below, imported from here by both readers, and the formats — `[YYYY-MM-DD HH:MM:SS] msg`, `--- HH:MM:SS  msg`,
 `  round N: findings A -> B (+d) ...` — are byte-for-byte what the shell printed, so
 every old log still parses.
+
+A MONTH TO A FILE. `overnight.log` holds this month's nights. The first start of a new
+month moves the ones before it into `overnight-YYYYMM.log` beside it (`rotate_log`):
+it had been one file from the first night on, 107 MB by 2026-12-23, read whole at each
+`tracker loop` and each time the status page was asked during a night. A reader that
+wants last month's nights too asks `log_files`.
 """
 
 from __future__ import annotations
@@ -327,6 +336,7 @@ import dataclasses
 import datetime as dt
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -336,7 +346,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Final, NamedTuple, Protocol
 
-from tracker import spend
+from tracker import snapshots, spend
 from tracker.night import groups as groups_mod
 from tracker.night import powers as powers_mod
 from tracker.night import record as record_mod
@@ -400,6 +410,76 @@ MINUTES: Final = re.compile(re.escape(COMPLETE) + r" — (\d+)m")
 LEDGER_PREFIX: Final = "overnight-"
 LEDGER_STAMP: Final = "%Y%m%d-%H%M%S"
 LEDGER_SUFFIX: Final = ".spend"
+
+
+def log_files(log: Path) -> list[Path]:
+    """The log and the months moved out of it (`rotate_log`), oldest first."""
+    months = log.parent.glob(f"{log.stem}-*{log.suffix}")
+    named = re.compile(rf"{re.escape(log.stem)}-\d{{6}}")
+    return [*sorted(p for p in months if named.fullmatch(p.stem)), log]
+
+
+def _month_begun(line: bytes) -> str | None:
+    """`202612` when `line` opens a night of December 2026; None for every other line."""
+    if not line.startswith(b"["):
+        return None
+    stamped = STAMPED.match(line.decode("utf-8", "replace").rstrip())
+    if stamped is None or not stamped[2].startswith(STARTING):
+        return None
+    return stamped[1][:7].replace("-", "")
+
+
+def rotate_log(log: Path, today: dt.date) -> list[Path]:
+    """Move the nights of past months out of `log`, each month into a file of its own.
+
+    Whole nights, by the month they started in, so a night over New Year is December's.
+    Returns the files written; none when the log's oldest night is this month's, which
+    is every night but a month's first.
+
+    For the shell to call before it opens the log, and only while no night is running: a
+    night goes on writing to the file it opened, wherever that file has gone since. Each
+    file is written under another name first and the log is replaced last, so a run cut
+    short leaves the log as it was.
+    """
+    if not log.is_file():
+        return []
+    this_month = f"{today:%Y%m}"
+    with log.open("rb") as lines:
+        month = next(filter(None, map(_month_begun, lines)), this_month)
+    if month >= this_month:
+        return []
+    parts: dict[str, Path] = {}
+    out: BinaryIO | None = None
+    try:
+        with log.open("rb") as lines:
+            for line in lines:
+                month = _month_begun(line) or month
+                due = this_month if month >= this_month else month
+                if due not in parts:
+                    if out is not None:
+                        out.close()
+                    parts[due] = log.with_name(f"{log.stem}-{due}{log.suffix}.part")
+                    out = parts[due].open("wb")
+                out.write(line)
+    finally:
+        if out is not None:
+            out.close()
+    rest = parts.pop(this_month, None)
+    moved = []
+    for part in parts.values():
+        target = part.with_suffix("")
+        if target.exists():  # nights of a month moved out once already
+            with part.open("rb") as nights, target.open("ab") as held:
+                shutil.copyfileobj(nights, held)
+            part.unlink()
+        else:
+            os.replace(part, target)
+        moved.append(target)
+    if rest is None:
+        log.write_bytes(b"")
+    else:
+        os.replace(rest, log)
+    return moved
 
 
 def ledger_name(at: dt.datetime) -> str:
@@ -550,8 +630,8 @@ def parser() -> argparse.ArgumentParser:
             "  tmux new -s tracker\n"
             "  caffeinate -i ~/dev/tracker/repo/scripts/overnight.sh --hours 10\n"
             "  # ctrl-b d to detach, `tmux attach -t tracker` to return\n\n"
-            "Everything is appended to data/runs/overnight.log; the morning report is the "
-            "last thing in it."
+            "Everything is appended to data/runs/overnight.log, this month's nights; the "
+            "months before are beside it, in overnight-YYYYMM.log."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -988,7 +1068,7 @@ def snapshot_db(db: Path, repo: Path, now: dt.datetime) -> Path:
     beside = repo.parent / "backups"
     directory = beside if beside.is_dir() else repo / "data" / "backups"
     directory.mkdir(parents=True, exist_ok=True)
-    dest = directory / f"tracker.backup-overnight-{now:%Y%m%d-%H%M%S}.db"
+    dest = directory / snapshots.name_at(now)
     try:
         problems = take_snapshot(db, dest)
     except Exception as exc:
@@ -1041,6 +1121,9 @@ class Night:
     director_spent: Callable[[], float] = lambda: 0.0
     #: Runs once the morning report is written (a directed night clears the operator's note).
     on_finish: Callable[[], Any] = lambda: None
+    #: Compresses the snapshots over two weeks old in the folder it is given, and says
+    #: what it did (`pack_snapshots`), or None to leave them.
+    pack: Callable[[Path], list[str]] | None = None
     #: What the rule reader and the matching did since the night began (naive UTC), for
     #: the morning report (`record.rules_tonight`), or None to leave the line out.
     rules_read: Callable[[dt.datetime], record_mod.RulesTonight] | None = None
@@ -1259,7 +1342,23 @@ class Night:
         # Tidying up after the night must not fail it.
         with contextlib.suppress(Exception):
             self.on_finish()
+        self.pack_old()
         return 0
+
+    def pack_old(self) -> None:
+        """Compress the snapshots nobody has read for two weeks. The last thing a night
+        does, after tonight's own was taken and everything that reads one has read it.
+        """
+        if self.pack is None or self.first_snapshot is None:
+            return
+        try:
+            said = self.pack(self.first_snapshot.parent)
+        except Exception as exc:  # a full disk costs the tidying, never the night
+            said = [f"could not be tidied: {type(exc).__name__}: {exc}"]
+        if said:
+            self.log.say("old snapshots")
+        for line in said:
+            self.log.line(f"    {line}")
 
     def list_losses(self) -> None:
         """List what the night dropped with nothing deciding it (`tracker.losses`).
@@ -2327,6 +2426,7 @@ def build(o: Options, stream: BinaryIO) -> Night:
         director_spent=lambda: director_spend(ledger),
         rules_read=lambda since: record_mod.rules_tonight(db, since),
         unshown=lambda: console_faults(db),
+        pack=pack_snapshots,
         prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
         draw=groups_mod.load(ledger.parent, started.date()),
         night_id=f"{started:%Y%m%d-%H%M%S}",
@@ -2477,6 +2577,18 @@ def known_conditions(settings: Any) -> list[str]:
     return out
 
 
+def pack_snapshots(directory: Path) -> list[str]:
+    """`snapshots.pack_old`, giving way to anything else that wants the machine.
+
+    The console is serving readers from the same one, and nothing follows this in the
+    night's own process, so its priority is not put back. The first night has every old
+    snapshot to do; after that it is one a night, a few seconds.
+    """
+    if hasattr(os, "nice"):
+        os.nice(19)
+    return snapshots.pack_old(directory, _local_now())
+
+
 def console_faults(db: Path) -> list[str]:
     """What the console beside `db` could not show when it last tried, one line each.
 
@@ -2507,6 +2619,11 @@ def night_findings(db: Path, now: dt.datetime) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["rotate"] and len(args) == 2:
+        moved = rotate_log(Path(args[1]), _local_now().date())
+        if moved:
+            print(f"past months moved out of the log: {', '.join(p.name for p in moved)}")
+        return 0
     if not args or args[0] not in {"run", "check"}:
         print(
             "usage: python -m tracker.overnight {run|check} [options]  (--help for options)",

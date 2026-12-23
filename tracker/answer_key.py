@@ -246,8 +246,8 @@ def _number(raw: Any) -> float | None:
 Held = dict[str, tuple[Any, str | None]]
 
 
-def held_values(project: Project) -> Held:
-    """What a row holds for every field the key can judge."""
+def held_values(project: Any) -> Held:
+    """What a row, a campus or a snapshot's, holds for every field the key can judge."""
     out: Held = {}
     for name in FIELDS:
         precision = getattr(project, f"{name}_precision", None) if name in DATES else None
@@ -333,15 +333,25 @@ def score(
 
 
 def snapshot_rows(path: Path) -> dict[int, Held]:
-    """Every row's judgeable values in another database file, opened read-only."""
-    from tracker.db import open_db, session_scope
+    """Every row's judgeable values in another database file, opened read-only.
 
-    engine = open_db(path)
-    try:
-        with session_scope(engine, commit=False) as other:
-            return {p.id: held_values(p) for p in other.scalars(select(Project))}
-    finally:
-        engine.dispose()
+    By named column, and without asking whether the file has every migration. A
+    snapshot is as old as the night it was taken, and through `open_db` each new
+    migration made `tracker answers --against` refuse every one taken before it,
+    though all of them hold these columns.
+    """
+    from tracker import snapshots
+    from tracker.db import make_engine, session_scope
+
+    names = [*FIELDS, *(f"{f}_precision" for f in DATES if hasattr(Project, f"{f}_precision"))]
+    with snapshots.opened(path) as file:
+        engine = make_engine(file, readonly=True)
+        try:
+            with session_scope(engine, commit=False) as other:
+                rows = other.execute(select(Project.id, *(getattr(Project, n) for n in names)))
+                return {row.id: held_values(row) for row in rows}
+        finally:
+            engine.dispose()
 
 
 @dataclass(frozen=True)

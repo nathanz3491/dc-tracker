@@ -40,6 +40,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from tracker import labels
+from tracker import snapshots as snapshots_mod
 
 FIELDS = labels.FIELDS
 IDENTITY = ("name", "company", "city", "county", "state", "customer")
@@ -49,7 +50,7 @@ _NIGHT = re.compile(r"(\d{4})(\d{2})(\d{2})-(\d{6})")
 def snapshot_nights(directory: Path) -> list[tuple[str, Path]]:
     """(night, file) for each dated snapshot, the last one taken on each day."""
     by_day: dict[str, tuple[str, Path]] = {}
-    for path in sorted(Path(directory).glob("*.db")):
+    for path in sorted([*Path(directory).glob("*.db"), *Path(directory).glob("*.db.gz")]):
         m = _NIGHT.search(path.name)
         if not m:
             continue
@@ -66,27 +67,28 @@ def history(directory: Path | None, project_ids: set[int]) -> dict[tuple[int, st
     if directory is None:
         return out
     for night, path in snapshot_nights(directory):
-        try:
-            con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-        except sqlite3.Error:
-            continue
-        try:
-            have = {row[1] for row in con.execute("PRAGMA table_info(project)")}
-            cols = [f for f in FIELDS if f in have]
-            if not cols:
+        with snapshots_mod.opened(path) as file:
+            try:
+                con = sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True)
+            except sqlite3.Error:
                 continue
-            for row in con.execute(f"SELECT id, {', '.join(cols)} FROM project"):
-                pid = int(row[0])
-                if pid not in project_ids:
+            try:
+                have = {row[1] for row in con.execute("PRAGMA table_info(project)")}
+                cols = [f for f in FIELDS if f in have]
+                if not cols:
                     continue
-                for f, value in zip(cols, row[1:], strict=True):
-                    series = out[(pid, f)]
-                    if not series or series[-1]["value"] != value:
-                        series.append({"night": night, "value": value})
-        except sqlite3.Error:
-            continue
-        finally:
-            con.close()
+                for row in con.execute(f"SELECT id, {', '.join(cols)} FROM project"):
+                    pid = int(row[0])
+                    if pid not in project_ids:
+                        continue
+                    for f, value in zip(cols, row[1:], strict=True):
+                        series = out[(pid, f)]
+                        if not series or series[-1]["value"] != value:
+                            series.append({"night": night, "value": value})
+            except sqlite3.Error:
+                continue
+            finally:
+                con.close()
     return out
 
 
