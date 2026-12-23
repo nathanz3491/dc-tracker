@@ -495,10 +495,12 @@ def last_reads(session: Session, sources: list[Source]) -> dict[int, dt.date]:
     claims and moves only `ingest_url.last_tried_at`, so the later of the two is the day
     the claims standing now were written.
     """
-    query = select(IngestUrl.url, IngestUrl.last_tried_at).where(
-        IngestUrl.url.in_([s.url for s in sources]), IngestUrl.status.in_(READ_STATUSES)
+    # The status is tested here and not in the query: asked for both, SQLite goes by the
+    # status index, a third of the queue, 64 ms a campus against 1.
+    query = select(IngestUrl.url, IngestUrl.last_tried_at, IngestUrl.status).where(
+        IngestUrl.url.in_([s.url for s in sources])
     )
-    tried = dict(session.execute(query).tuples().all())
+    tried = {url: when for url, when, status in session.execute(query) if status in READ_STATUSES}
     out = {}
     for source in sources:
         days = [d.date() for d in (source.fetched_at, tried.get(source.url)) if d is not None]
