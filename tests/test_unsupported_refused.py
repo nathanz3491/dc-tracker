@@ -13,7 +13,7 @@ import json
 from tracker.models import Project, Source
 from tracker.upsert import (
     CLAIM_OWNED_FIELDS,
-    DEFAULT_PHASE,
+    LAST_RESORT_FIELDS,
     claims_by_field,
     contenders,
     recompute_from_sources,
@@ -90,8 +90,10 @@ def test_every_kind_of_missing_sentence_is_refused(session):
     assert project.first_announced is None
 
 
-def test_an_unstated_stage_falls_back_to_the_default(session):
-    project = _row(session, phase="construction")
+def test_an_unstated_stage_still_beats_the_default(session):
+    """The one field with no empty: refused, the claim gave way to `announced`, which
+    nobody had said (`tests/test_stage_rules.py`)."""
+    project = _row(session)
     _cite(
         session,
         project,
@@ -101,7 +103,7 @@ def test_an_unstated_stage_falls_back_to_the_default(session):
         reasons={"phase": "quote_off_target"},
     )
     recompute_from_sources(session, project)
-    assert project.phase == DEFAULT_PHASE
+    assert project.phase == "construction"
 
 
 def test_a_quoted_value_still_decides(session):
@@ -135,7 +137,9 @@ def test_the_refused_claim_is_out_of_every_reader_of_the_contest(session):
 
 
 def test_only_a_campus_own_fields_are_refused():
-    assert all(unsupported(name, confirmed=False) for name in CLAIM_OWNED_FIELDS)
+    refused = {name for name in CLAIM_OWNED_FIELDS if unsupported(name, confirmed=False)}
+    assert refused == CLAIM_OWNED_FIELDS - LAST_RESORT_FIELDS
+    assert {"phase"} == LAST_RESORT_FIELDS
     assert not unsupported("mw_planned", confirmed=True)
     assert not unsupported("county", confirmed=False)
     # The seed file's placeholders exist to fill a smoke-test row.

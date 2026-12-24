@@ -62,7 +62,7 @@
 | {{v:derived|Loudoun County}} | 推导（derived）：查得或计算得出，而非报道所得。 |
 | {{v:unconfirmed|1,200 MW}} | 待确认：已提取，但还没有原句佐证。 |
 | {{v:inferred|电网容量}} | 推断（inferred）：模型的判断。 |
-| {{v:defaulted|announced}} | 默认值（default）：没有人说过；这是兜底值。 |
+| {{v:defaulted|not stated}} | 默认值（default）：没有来源说明过阶段。筛选和统计时按 *announced* 处理。 |
 | {{v:missing|—}} | 空。 |
 
 [数值从哪里来](provenance)逐一解释了这些标签。数字上的小标记也很重要：

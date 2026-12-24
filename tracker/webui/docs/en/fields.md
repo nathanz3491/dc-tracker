@@ -2,7 +2,7 @@
 
 Every field a campus has, what it means, and how the tracker chooses its value when sources disagree. Column names are as they appear in [Projects](projects); the name in `code` is the field's internal name, used on a [project's page](project-page).
 
-Before a field's own rule applies, every field follows the same order: a ruled-out claim no longer counts, a quoted claim beats a 待确认 one (which never fills a campus's own field), a whole-campus figure beats one building's, and a first-hand source beats a directory. A new investment, planned capacity or online date that would replace a stored one can also be asked to wait: when only one publisher states it, the stored value may stay until a second publisher reports the new one, and the claim list marks it *waiting for a second report*. See [Where a value came from](provenance).
+Before a field's own rule applies, every field follows the same order: a ruled-out claim no longer counts, a quoted claim beats a 待确认 one (which never fills a campus's own field, except its phase), a whole-campus figure beats one building's, and a first-hand source beats a directory. A new investment, planned capacity or online date that would replace a stored one can also be asked to wait: when only one publisher states it, the stored value may stay until a second publisher reports the new one, and the claim list marks it *waiting for a second report*. See [Where a value came from](provenance).
 
 ## The twelve tracked fields
 
@@ -13,7 +13,7 @@ Before a field's own rule applies, every field follows the same order: a ruled-o
 | **Buyer** | `customer` | The tenant that will occupy it and use the compute. | The strongest, latest source. If none names one, it may come from a company named as customer or from the tenant of its largest building, labelled *derived*. |
 | **City** | `city` | The town it is filed under. | First seen. |
 | **State** | `state` | Two-letter US state. | First seen. |
-| **Phase** | `phase` | How far along it is. See [Phases and progress](progress). | A stop (paused, cancelled, denied) from a credible source wins; otherwise the furthest-along phase a quoted source supports — and never below a milestone the campus has reached: an approved permit means at least permitting, a groundbreaking at least construction. |
+| **Phase** | `phase` | How far along it is. See [Phases and progress](progress). | A stop (paused, cancelled, denied) from a credible source wins; otherwise the furthest-along phase a quoted source supports, or a 待确认 one when nothing quoted gives a phase — and never below a milestone the campus has reached: an approved permit means at least permitting, a groundbreaking at least construction. |
 | **Planned (MW)** | `mw_planned` | Planned capacity, meant as computing (IT) load, in megawatts. | The strongest, latest source. A building's figure only when nothing covers the whole campus. |
 | **Running (MW)** | `mw_built` | Capacity switched on today. | The **largest** figure any source gives. *n/a* until something is running. |
 | **Investment (USD)** | `investment_usd` | Announced investment in the campus, in US dollars. | The strongest, latest source. Programme, regional and portfolio totals are kept out. |

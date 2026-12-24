@@ -227,7 +227,7 @@ and printed with its reason. That reason is **not always "the better source won"
 | --- | --- |
 | `mw_built` | the largest **claimed** figure; energised capacity only grows, but the row's own value is not one of its candidates |
 | `first_announced` | the earliest **claimed** date; that is what "first" means |
-| `phase` | furthest along, unless a source says it stopped and no newer, quoted, first-hand report shows it moving again |
+| `phase` | furthest along, unless a source says it stopped and no newer, quoted, first-hand report shows it moving again. A directory's later stage counts when something else bears it out |
 | `name`, `company`, `city`, … | first seen, never overwritten; churn beats staleness |
 | everything else | credibility, then recency |
 
@@ -561,12 +561,13 @@ value, shown amber, and read and summed like any other. The first spot check dre
 of them in fifteen; Amazon's Bridgefield went from 121.62 MW to a 50 MW its only
 sentence did not state.
 
-Now, for the seven fields a campus's value must come from a citation (stage, planned
-and built capacity, investment, the two dates, customer — `upsert.CLAIM_OWNED_FIELDS`),
-an unconfirmed claim leaves the merge as a ruled-out one does (`upsert.unsupported`).
+Now, for the fields a campus's value must come from a citation (planned and built
+capacity, investment, the two dates, customer — `upsert.CLAIM_OWNED_FIELDS`), an
+unconfirmed claim leaves the merge as a ruled-out one does (`upsert.unsupported`).
 It stays on its citation with its reason, where the evidence list still shows it and a
-re-read that finds the sentence brings it back. A field nothing quoted states is empty;
-a stage falls back to *announced*. The clearing is written into the row's notes.
+re-read that finds the sentence brings it back. A field nothing quoted states is empty.
+The clearing is written into the row's notes. The stage was under the same rule until
+2026-12-24; the next section says why it no longer is.
 
 Measured on a copy of production on 2026-11-17, against the same copy re-derived by
 the code before the change:
@@ -585,6 +586,50 @@ present. They are below T2 again, so the nightly enrich puts them back in its qu
 and searches for a sentence. The kilowatt rule (an unquoted figure a thousand times a
 quoted one held out as kilowatts read as megawatts) was retired with this: it only
 ever acted on unquoted figures, which no longer take part.
+
+## A stage is not a figure
+
+Two rules that are right for figures were wrong for how far a campus has got. Together
+they left 223 of 1,890 campuses at the wrong stage on 2026-12-24, 172 of them reading
+*announced*.
+
+**An unquoted stage is a last resort again** (`upsert.LAST_RESORT_FIELDS`). Refusing an
+unquoted figure leaves a gap. The stage column cannot be empty, so refusing an unquoted
+stage put *announced* there, which nobody had said: 316 of the 561 campuses reading
+*announced* had no quoted stage at all, and for 165 of them a citation gave another one.
+They were mostly running sites, since a page about one says what it offers and rarely
+prints a sentence saying it is open: Apple's Prineville, Google's Douglas County. The
+claim still loses to any quoted one, and still shows as 待确认. Where nobody has given a
+stage the console prints *not stated*; the column, the filter and the API keep
+`announced`, labelled a default.
+
+**A directory's later stage counts when something else bears it out**
+(`upsert._later_stages`). A first-hand report beats a directory because it says what a
+figure is. But a stage moves, one way, and a report is of the day it was written: a 2022
+article held Google's Clarksville at *announced* over a directory listing it running. Of
+17 judged nights a stage went back while a quoted directory still gave the later one, 12
+were made wrong and one right. Every directory's word would be too much — read by hand,
+about one in four of the later stages they gave was wrong, "This facility has been
+commissioned" of a site awaiting its rezoning among them. So it counts only when
+
+- another directory gives a stage at least as late;
+- it says *operational* and a quoted source gives megawatts running; or
+- every first-hand report of a stage is dated, and more than a year older.
+
+A stop is untouched: a directory's *cancelled* beside a report of work stays out, and
+nothing a directory says lifts a campus a first-hand source calls stopped. The nightly
+dispute step is not asked about these either, since a rule has settled them.
+
+Measured on the 313 judged changes of a stage, merged again from the citations of each
+night: where the right stage is known, 61 that came out wrong come out right, and one the
+other way. 50 of the 61 are from 2026-11-18, the night the first rule began. The second
+rule was written with some of the other eleven in view, so expect it to do a little less
+well than that. The verified answers do not move (47 of 52 stages right), nor do the
+contradiction and audit findings, and one campus drops below T2.
+
+Tried and dropped: never letting a *superseded* ruling lower a stage. It would have been
+right on the judged nights (ten to one) and wrong on what is on file now, where most of
+the struck stages are sentences about work still to come.
 
 ## The answer key
 

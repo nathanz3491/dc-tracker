@@ -18,7 +18,7 @@ The first four are a ladder. *Paused*, *cancelled* and *denied* stand outside it
 
 When sources disagree on the phase, the furthest-along phase that a quoted source supports wins — unless a source says the campus stopped. Named buildings can also move a campus forward: if a source says a named building is running, the campus is at least operational. A campus is only cancelled through its buildings when *every* one of them is stopped.
 
-If no source states a phase at all, the row shows **announced** as a [default](provenance), not as a reported fact.
+If no source gives a phase at all, the row shows {{v:defaulted|not stated}}, a [default](provenance). It is filtered and counted with the *announced* campuses.
 
 [Capex](capex) leaves paused, cancelled and denied campuses out of its totals.
 

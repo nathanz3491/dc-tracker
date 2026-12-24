@@ -343,7 +343,9 @@ both: an unconfirmed claim stayed on its citation *and* filled the campus's fiel
 whenever nothing quoted stated it, shown amber and summed like any value. For the
 seven fields a campus's value must come from a citation it now does only the first
 (`upsert.unsupported`): 403 values on 363 campuses moved on the day it shipped, 386 of
-them to empty. See `docs/data-quality.md`, "A value no sentence states is not stored".
+them to empty. The stage was one of the seven until 2026-12-24: it has no empty, so the
+refused claim gave way to *announced*, which nobody had said. See `docs/data-quality.md`,
+"A value no sentence states is not stored" and "A stage is not a figure".
 
 `agent_only` is the one reason that is about who found the figure rather than what the
 sentence says. The search agent may look for investment and never set it, and a rule
@@ -440,8 +442,8 @@ Two definitional choices are load-bearing. `NOT_APPLICABLE` counts as complete �
 of rows, which is a target nobody can use. And 待确认 counts as *backed*: the gate
 declaring it could not confirm a value is the gate **working**, so only
 `confirmed_without_quote` fails the condition. Since 2026-11-17 that applies to few
-values: a 待确认 claim no longer fills stage, capacity, investment, the two dates or
-the customer, so a row missing a quoted one of those is short of the field, not
+values: a 待确认 claim no longer fills capacity, investment, the two dates or the
+customer, so a row missing a quoted one of those is short of the field, not
 backed. That moved 142 rows below T2 on the day.
 
 Two more were added on 2026-10-05, when 439 rows sat at T1 short of a field and the
@@ -755,11 +757,13 @@ building's figures for the whole site. The quote rule still comes first: a
 directory's quoted figure beats a report's unquoted one, which is not evidence of
 anything yet.
 
-The cost is on fields that only move forward. A 2021 article saying
-"construction" now outranks a 2026 directory saying "operational" — on a copy of
-production that moved six phases back, some of them plausibly wrong — and the
-honest fix is a first-hand source saying the site opened, which is what `enrich`
-looks for. A directory that is the only voice on a field still fills it.
+The cost was on the one field that only moves forward. A 2021 article saying
+"construction" outranked a 2026 directory saying "operational", and the fix was left
+to `enrich`: find a first-hand source saying the site opened. Nobody writes that story
+for most sites. So since 2026-12-24 a directory's **later stage counts beside the
+first-hand reports when something else bears it out** (`upsert._later_stages`; the
+three ways are in `docs/data-quality.md`, "A stage is not a figure"). A directory that
+is the only voice on a field still fills it.
 
 `updated_at` means "a field changed". `last_verified_at` means "an operator says
 this row is right" (PRD open question Q4), and it is the only path from a single

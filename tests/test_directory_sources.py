@@ -79,14 +79,15 @@ def test_a_directory_fills_a_field_nothing_first_hand_states(session):
 
 def test_the_rule_reaches_policies_that_scan_every_claim(session):
     """`mw_built` takes the largest figure, so a filter applied only to the ordering
-    would have let a directory's bigger number win anyway."""
+    would have let a directory's bigger number win anyway. So would the stage ladder,
+    which takes a directory's word only when something bears it out
+    (`tests/test_stage_rules.py`)."""
     project = _campus(
         session,
-        _cite(REPORT, when=OLD, mw_built=200.0, phase="construction"),
-        _cite(DIRECTORY, when=NEW, mw_built=340.0, phase="operational"),
+        _cite(REPORT, when=OLD, mw_built=200.0),
+        _cite(DIRECTORY, when=NEW, mw_built=340.0),
     )
     assert project.mw_built == 200.0
-    assert project.phase == "construction"
 
 
 def test_a_quoted_directory_figure_still_beats_an_unquoted_report(session):

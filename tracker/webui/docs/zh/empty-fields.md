@@ -34,7 +34,7 @@
 
 有两种情况看起来已填写，但分量很轻：
 
-- {{v:defaulted|announced}} **默认值（default）** 阶段：没有任何来源说明过阶段；
+- {{v:defaulted|not stated}} **默认值（default）** 阶段：没有任何来源说明过阶段；
 - {{v:unconfirmed|1,200 MW}} **待确认**的值：从文章中读出，但没有原句支持。
 
 参见[数值从哪里来](provenance)。

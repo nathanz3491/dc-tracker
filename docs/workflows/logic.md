@@ -306,6 +306,14 @@ Three stages before anything is put to a model:
    ruled *superseded* rather than misread still lets its article's tranches lift: the
    article was right in its day, and counting it lowered five running campuses.
 
+   A stage is decided unlike a figure in two more ways (2026-12-24). An unquoted one is
+   still a last resort (`upsert.LAST_RESORT_FIELDS`), because the column cannot be empty
+   and refusing it put `announced` on 172 campuses whose sources say otherwise. And a
+   directory's *later* stage counts beside the first-hand reports when a second directory
+   agrees, when megawatts are quoted as running, or when every report is more than a year
+   older (`upsert._later_stages`). That is a rule, so the dispute step below is not asked
+   about it.
+
    The same holds for capacity. Since 2026-11-17 a figure no sentence states never
    sets a campus's value at all (`upsert.unsupported`), which retired the rule that
    held out an unquoted figure a thousand times a quoted one as kilowatts read as
@@ -782,7 +790,7 @@ Touching any of these means the poster is in scope. Re-render with
 | The four layers, and a reply cut off before its answer | `tracker/logic.py` — `review`; `tracker/llm.py` — `complete_json`, `ran_out_of_room` |
 | Rules | `tracker/logic.py` — `check_rules`, `_check_stored_against_evidence`, `_nested_blocks`, `dedupe`, `ERROR`, `WARNING`; `tracker/blocks.py` — `structure`, `rollup` |
 | Suspected delays, and tranches past their date | `tracker/delays.py` — `assess`, `suspected_delay`, `suspected`, `tranche_state`, `period_end`, `read_as` |
-| Collisions and the per-field policy | `tracker/logic.py` — `check_collisions`, `why_decided`, `decision`; `tracker/upsert.py` — `FIELD_POLICY`, `Policy`, `resolve_field`, `claims_by_field` (the order), `stale_claims`, `STALE_AFTER`, `_moving_again` |
+| Collisions and the per-field policy | `tracker/logic.py` — `check_collisions`, `why_decided`, `decision`; `tracker/upsert.py` — `FIELD_POLICY`, `Policy`, `resolve_field`, `claims_by_field` (the order), `stale_claims`, `STALE_AFTER`, `_later_stages`, `LAST_RESORT_FIELDS`, `_moving_again` |
 | Judgement and the evidence audit | `tracker/logic.py` — `examine`, `audit_evidence`, `parse_contradictions`, `parse_evidence_findings`, `AUDIT_VERDICTS`, `auditable_fields` |
 | Actions, and which codes have none | `tracker/logic.py` — `ACTIONS`, `_stating`, `resolvable`, `free_answer`, `FREE_CODES`, `_resolve_finished_obstacles`, `_reported_after_finish`, `_drop_derived_delays`, `_drop_restated_delays`, `_clear_built`, `record_decision`; `tracker/audit.py` — `_rule_against`; `tracker/upsert.py` — `_record_slippage`, `_later_date_is_newer_news`; `tracker/delays.py` — `restates`, `period_end` |
 | Drift repair | `tracker/logic.py` — `resolve_drift`, `check_collisions`; `tracker/upsert.py` — `recompute_from_sources`, `unsupported`, `settle_capacity`, `_cap_tranche_built`, `_raise_tranche_plan`; `tracker/blocks.py` — `settled_phase`, `lifting_blocks`, `phase_after_milestones`, `MILESTONE_PHASE`, `phase_after_blocks`, `raise_phase` |

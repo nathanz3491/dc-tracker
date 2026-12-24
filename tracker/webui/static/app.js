@@ -155,7 +155,7 @@ const TIER = {
 };
 const TIER_NOTE = {
   missing: "Empty. Nobody has said. That is often the right answer rather than a gap — most projects have no problem to report and no named tenant.",
-  defaulted: "Nobody has said, and this field cannot be left blank, so it is showing the fallback. Treated as a guess, not a fact.",
+  defaulted: "Nobody has said, and this field cannot be left blank. It is counted and filtered as the fallback: a guess, not a fact.",
   unconfirmed: "待确认 — a source gave this figure but we could not find a sentence proving it. Kept so it can be checked later, and it counts for nothing until then.",
 };
 /* Phase hue lives on the map only, where a legend explains it. */
@@ -346,6 +346,8 @@ const MODALITY_NOTE = {
  * published. `normalize.parse_date` has always known the difference. */
 const DATE_PRECISION_FMT = { year: 4, month: 7, quarter: 4, half: 4 };
 const tierOf = (p, key) => (p[key] == null || p[key] === "") ? "missing" : (provOf(p, key)?.tier || "reported");
+/* What a phase nobody has given reads as. Stored, filtered and exported as `announced`. */
+const UNSAID = "not stated";
 /* Why a 待确认 value is 待确认.
  *
  * One tier, two causes, opposite remedies. The ordinary one is that nothing
@@ -574,11 +576,14 @@ function Value({ project, field, text, extra, onQuote }) {
   // "not stated": searched for twice, and nobody published it. A figure only the
   // search agent found reads "unconfirmed" — it may look, never set.
   const said = { not_stated: "not stated", unconfirmed_find: "found, unconfirmed" }[nullStatus];
+  // The column cannot be blank, so it holds "announced" where nobody gave a phase.
+  // Printed as such it read as somebody's report.
+  const unsaid = field === "phase" && tier === "defaulted" ? UNSAID : null;
   const axes = axesOf(project, field);
   // Two qualifiers that cost no space: the hedge the article used, and the
   // precision it gave a date to. Both make the cell *shorter* — "2024" instead
   // of "2024-01-01" — while claiming less.
-  let shown = text ?? (said || fmt(field, project[field]));
+  let shown = text ?? (said || unsaid || fmt(field, project[field]));
   if (axes && text == null) {
     const cut = DATE_PRECISION_FMT[axes.date_precision];
     if (cut && typeof shown === "string") shown = shown.slice(0, cut);
@@ -1665,7 +1670,7 @@ function ProjectPage({ id, data, onBack, watch, onGoto, onOpenCompany, onAllSour
           <span style=${{ color: "var(--border)" }}>·</span>
           <span class="dc-num" style=${{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
             ${place(p)}${p.iso ? " · " + p.iso : ""}</span>
-          <span style=${chip("--foreground", true)}>${p.phase}</span>
+          <span style=${chip("--foreground", true)}>${tierOf(p, "phase") === "defaulted" ? `phase ${UNSAID}` : p.phase}</span>
           <span style=${chip(p.confidence >= 3 ? "--success" : p.confidence === 2 ? "--chart-1" : "--warning")}
                 title="How much to trust this row without going and checking it yourself. 3 needs two independent sources, or a person signing it off.">
             confidence ${p.confidence}</span>

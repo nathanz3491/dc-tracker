@@ -62,7 +62,7 @@ Each value is drawn in a style that says where it came from, and hovering it (ta
 | {{v:derived|Loudoun County}} | Derived: looked up or worked out, not reported. |
 | {{v:unconfirmed|1,200 MW}} | 待确认: extracted, but no sentence backs it yet. |
 | {{v:inferred|grid capacity}} | Inferred: a model's judgement. |
-| {{v:defaulted|announced}} | Default: nobody said; this is the fallback. |
+| {{v:defaulted|not stated}} | Default: nobody gave a phase. Filtered and counted as *announced*. |
 | {{v:missing|—}} | Empty. |
 
 [Where a value came from](provenance) explains each one. Small marks on numbers matter too:

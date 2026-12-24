@@ -1168,6 +1168,11 @@ def why_decided(
             "a first-hand report outranks a directory, wiki or digest, which only "
             "fills a field nothing first-hand states"
         )
+    if decided_by == "later stage":
+        return (
+            "a directory gives a later stage than the first-hand reports, and another "
+            "directory, megawatts reported running or the reports' age bears it out"
+        )
     if decided_by == "site power":
         return (
             "the other figure is the computing load alone, by its own sentence, and this "
@@ -1250,7 +1255,7 @@ def _decided_by(policy, winner, rival, claims) -> str:
     if getattr(winner, "part", False) != getattr(rival, "part", False):
         return "whole site"
     if getattr(winner, "tertiary", False) != getattr(rival, "tertiary", False):
-        return "first-hand"
+        return "later stage" if getattr(winner, "borne_out", False) else "first-hand"
     if getattr(winner, "yields", False) != getattr(rival, "yields", False):
         return "site power"
     if getattr(winner, "held", False) != getattr(rival, "held", False):

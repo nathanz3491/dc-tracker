@@ -12,6 +12,26 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **Running data centers no longer read "announced".** On 12-24, 316 of the 561 campuses
+  showing that stage had no quoted sentence behind any stage, and for 165 of them a source
+  gave another one: Apple's Prineville, open since 2011, among them. Since 11-18 a value no
+  sentence states is refused, which leaves a figure empty; the stage cannot be empty, so it
+  fell to "announced", which nobody had said. An unquoted stage is a last resort again. It
+  loses to any quoted one and is marked 待确认. On the 12-24 copy 175 campuses move, 100 of
+  them from announced to operational. (`tracker/upsert.py` — `LAST_RESORT_FIELDS`,
+  `unsupported`; `docs/data-quality.md`, "A stage is not a figure")
+- **An old article no longer holds a campus back when directories say it has moved on.** A
+  first-hand report beats a directory, so a 2022 "Google will build" kept Clarksville at
+  announced over a directory listing it running. A directory's later stage now counts when a
+  second directory agrees, when it says operational and a quoted source gives megawatts
+  running, or when every first-hand report is more than a year older. One directory's bare
+  word still moves nothing: read by hand, about one in four was wrong. 48 campuses move
+  forward. Over the 313 judged changes of a stage the two rules put 61 right and one wrong;
+  the verified answers do not move. (`tracker/upsert.py` — `_later_stages`, `contenders`;
+  `tracker/logic.py` — `why_decided`)
+- **A stage nobody has given reads "not stated" in the console**, not "announced". It is
+  still filtered, counted and served by the API as announced, labelled a default.
+  (`tracker/webui/static/app.js`)
 - **The queue is read best headline first within each class.** The nightly read goes through
   the recent news, then what was looked for, then campuses nobody has heard of, and took
   each newest first, so when the money or the limit ran out part-way what went unread was a

@@ -10,7 +10,7 @@ Every value in the console carries a label saying who vouches for it. The label 
 | {{v:derived|Loudoun County}} | **derived** | Looked up or worked out, not reported: a county or coordinates from US Census data, compute from megawatts, a campus's tenant taken from its buildings. Checkable, but nobody said it about this campus. |
 | {{v:unconfirmed|1,200 MW}} | **待确认** | "To be confirmed." Read out of an article, but no sentence could be found that backs it. Kept so it can be checked; counts for nothing in [confidence](confidence) until then. |
 | {{v:inferred|grid capacity}} | **inferred** | A model's judgement from the facts stored. Only ever used for likely obstacles and what to watch for — never for a number, a date or a company. |
-| {{v:defaulted|announced}} | **default** | Nobody said anything, and the field cannot be blank, so it shows the fallback. In practice: a phase of *announced* that no source stated. |
+| {{v:defaulted|not stated}} | **default** | Nobody said anything, and the field cannot be blank. In practice: a phase no source gave. It is filtered, counted and exported as *announced*. |
 | {{v:missing|—}} | **null** | Empty. Often the right answer — see [Why a field is empty](empty-fields). |
 | {{v:na|—}} | **n/a** | Empty, and it could not be anything else: running capacity on a campus where nothing is built yet, or an online date for a cancelled or denied campus. |
 
@@ -26,7 +26,9 @@ Values are read out of articles by a language model. A model can misread, misatt
 
 A value that passes all three is **quoted**. One that fails is kept as **待确认**.
 
-A 待确认 value is kept on its source, never used as the campus's own. For stage, capacity, investment, the announcement and online dates and the customer, a field no quoted claim states is left empty (a stage reads *announced*), and the 待确认 claim is listed in the field's evidence, where a reader can still weigh it. Until 17 November 2026 it filled the field when nothing better did.
+A 待确认 value is kept on its source, never used as the campus's own. For capacity, investment, the announcement and online dates and the customer, a field no quoted claim states is left empty, and the 待确认 claim is listed in the field's evidence, where a reader can still weigh it. Until 17 November 2026 it filled the field when nothing better did.
+
+The phase is the exception. It cannot be empty, so when no quoted claim gives one, a 待确认 claim does, and is marked as such: a listing that says a site is running is better evidence than nothing.
 
 ## Two kinds of 待确认
 
@@ -51,9 +53,9 @@ Hovering a value opens a small card with:
 Each campus is rebuilt from what all its sources say, never edited by hand a little at a time. When sources disagree on a field, the tracker chooses in this order:
 
 1. A claim that has been ruled out — found to be about something else, or replaced by a later statement — no longer counts.
-2. A quoted claim beats a 待确认 one — and for a campus's own figures, dates, stage and customer, a 待确认 claim never decides the field at all.
+2. A quoted claim beats a 待确认 one — and for a campus's own figures, dates and customer, a 待确认 claim never decides the field at all.
 3. A figure for the whole campus beats a figure for one building.
-4. A first-hand source beats a directory or wiki, which only fills gaps.
+4. A first-hand source beats a directory or wiki, which only fills gaps. One exception: a directory's *later phase* counts too when a second directory agrees, when it says *operational* and a quoted source gives megawatts running, or when every first-hand report is more than a year older.
 5. A statement published more than a year before another of the same standing no longer wins for coming from a weightier source: a builder's 2016 press release does not outrank this year's report. The date is the one the sentence gives for the figure when it gives one, else the article's.
 6. A new investment, planned capacity or online date that only one publisher states can be asked to wait instead of replacing the stored value. It is marked *waiting for a second report*, and counts as soon as a second publisher says the same or nothing else is left.
 7. Then the field's own rule: the latest and strongest source for most fields, the largest for running capacity (it only grows), the earliest for the announcement date.

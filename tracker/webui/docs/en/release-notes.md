@@ -2,6 +2,14 @@
 
 Changes a reader of the console will notice, newest first. The console's version number is at the foot of the list of pages.
 
+## 25 December 2026
+
+### Campuses at the right phase
+
+- **About 220 campuses change phase, most of them to *operational*.** Since 18 November, sites that have run for years, such as Apple's Prineville, read *announced* because no article printed a sentence saying they are open. The phase their sources give is used again, marked 待确认 until a quoted sentence confirms it. See [Where a value came from](provenance).
+- **An old article no longer holds a campus back.** Google's Clarksville read *announced* from a 2022 article while directories list it running. A directory's later phase now counts when something else backs it.
+- **A phase nobody has given reads {{v:defaulted|not stated}}**, not *announced*. The **phase** filter still finds those campuses under *announced*.
+
 ## 24 December 2026
 
 ### Projects and Sources put right

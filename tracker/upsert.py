@@ -217,6 +217,9 @@ FIELD_POLICY: dict[str, Policy] = {
 #: party reconciles that run after the merge may still fill it from their own
 #: citations. `phase` empties to `DEFAULT_PHASE`, as it always has. A value cleared
 #: this way is recorded in the row's notes, so the history stays readable.
+#:
+#: An unquoted claim counts as no claim for six of them, and not for `phase`
+#: (:data:`LAST_RESORT_FIELDS`).
 CLAIM_OWNED_FIELDS: frozenset[str] = frozenset(
     {
         "customer",
@@ -228,6 +231,19 @@ CLAIM_OWNED_FIELDS: frozenset[str] = frozenset(
         "expected_online",
     }
 )
+
+
+#: The claim-owned field an unquoted claim may still set when nothing quoted states it.
+#:
+#: The other six empty without a quoted claim. `phase` cannot: the column is NOT NULL, so
+#: refusing the claim did not leave a gap, it put `announced` there, which nobody had said.
+#: From 2026-11-18 to 12-24 that was Apple's Prineville, open since 2011, and Google's
+#: Douglas County. On the night it began, 84 campuses went from operational to announced;
+#: a stronger reader judged 44 of them and found 37 wrong and none right. Of 561 campuses
+#: reading `announced` on 12-24, 316 had no quoted stage and 165 of those a citation that
+#: gave another one. A directory's bare "Operational" is weak evidence, and shown as such
+#: (待确认); it is better evidence than a default.
+LAST_RESORT_FIELDS: frozenset[str] = frozenset({"phase"})
 
 
 def unsupported(name: str, *, confirmed: bool, placeholder: bool = False) -> bool:
@@ -244,10 +260,17 @@ def unsupported(name: str, *, confirmed: bool, placeholder: bool = False) -> boo
     a ruled-out one does, and stays on its citation with its reason, where a reader
     can still find it and a better reading can confirm it.
 
-    A placeholder is exempt: the shipped seed file's claims are unconfirmed by
-    construction and exist to fill a smoke-test row (see `claims_by_field`).
+    Two exemptions. `phase` (:data:`LAST_RESORT_FIELDS`), which has no empty to fall
+    back to; there the claim is still the last resort, and any quoted one displaces it.
+    And a placeholder: the shipped seed file's claims are unconfirmed by construction
+    and exist to fill a smoke-test row (see `claims_by_field`).
     """
-    return name in CLAIM_OWNED_FIELDS and not confirmed and not placeholder
+    return (
+        name in CLAIM_OWNED_FIELDS
+        and name not in LAST_RESORT_FIELDS
+        and not confirmed
+        and not placeholder
+    )
 
 
 _PHASE_RANK = {name: i for i, name in enumerate(PHASE_PROGRESSION)}
@@ -595,6 +618,9 @@ class _Claim:
     #: (`claim_meta` axis `dated_by`, `ingest.dateline`). It fills a gap and never
     #: argues; see :func:`_only_where_undated`.
     by_article: bool = False
+    #: True for a directory's stage, later than any first-hand report's, that something
+    #: else bears out. It counts beside the first-hand ones; see :func:`_later_stages`.
+    borne_out: bool = False
 
     def recency(self, *, by_publication: bool) -> Any:
         """The timestamp this claim is ranked by.
@@ -831,6 +857,7 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
         )
 
     _only_where_undated(out)
+    _later_stages(out)
     for name, claims_list in out.items():
         rank(name, claims_list)
         if name != "mw_planned":
@@ -891,6 +918,69 @@ def _only_where_undated(out: dict[str, list[_Claim]]) -> None:
     out["first_announced"] = [
         _dataclass_replace(c, decided_against=True)
         if c.by_article and not c.decided_against and not stands(c)
+        else c
+        for c in claims
+    ]
+
+
+def _later_stages(out: dict[str, list[_Claim]]) -> None:
+    """Mark a directory's later stage that something else bears out. In place.
+
+    A first-hand report beats a directory because it says what a figure is, where the
+    directory copies one. A stage is not like a figure: it moves, one way, and a report is
+    of the day it was written. Google's Clarksville read `announced` on 2026-12-24 for a
+    2022 article ("Google said it will build"), over a directory that lists it operating.
+    Of 17 judged nights a stage went back while a quoted directory still gave the later
+    one, 12 were made wrong and one right.
+
+    Every directory's word would be too much: read by hand, about one in four of the later
+    stages they gave that day was wrong ("This facility has been commissioned", of a site
+    awaiting its rezoning). So one counts beside the first-hand reports only when
+
+    * **another directory** gives a stage at least as late;
+    * it says `operational`, and a quoted source gives the campus **megawatts running**; or
+    * every first-hand report of a stage is dated, and **more than a year older**
+      (:data:`STALE_AFTER`).
+
+    Only a rung of the ladder above the latest first-hand one: a directory's `cancelled`
+    beside a report of work stays out. A first-hand stop still wins (`_moving_again` hears
+    no directory).
+    """
+    claims = out.get("phase")
+    if not claims:
+        return
+    live = [c for c in claims if c.confirmed and not c.decided_against]
+    reports = [c for c in live if not c.tertiary]
+    listed = [c for c in live if c.tertiary and c.value in _PHASE_RANK]
+    if not reports or not listed:
+        return
+    reached = max((_PHASE_RANK.get(c.value, -1) for c in reports), default=-1)
+    running = any(
+        c.confirmed and not c.decided_against and _mw(c.value) is not None
+        for c in out.get("mw_built", [])
+    )
+    days = [_published_day(c) for c in reports]
+    last = None if any(d is None for d in days) else max(days)
+
+    def borne_out(claim: _Claim) -> bool:
+        rung = _PHASE_RANK[claim.value]
+        if rung <= reached:
+            return False
+        if running and claim.value == "operational":
+            return True
+        others = {
+            conf.registrable_domain(c.url) for c in listed if _PHASE_RANK[c.value] >= rung
+        } - {conf.registrable_domain(claim.url)}
+        day = _published_day(claim)
+        return bool(others) or (last is not None and day is not None and day - last > STALE_AFTER)
+
+    out["phase"] = [
+        _dataclass_replace(c, borne_out=True)
+        if c.tertiary
+        and c.confirmed
+        and not c.decided_against
+        and c.value in _PHASE_RANK
+        and borne_out(c)
         else c
         for c in claims
     ]
@@ -1026,9 +1116,9 @@ def contenders(claims: list[_Claim], *, waiting: bool = False) -> list[_Claim]:
        :data:`DECIDED_REASONS`.
     2. **Quote-backed beats unquoted.** A 待确认 claim is a last resort, used only
        when nothing confirmed states the field — and for a campus's own
-       :data:`CLAIM_OWNED_FIELDS` not even that: `claims_by_field` has already ruled
-       it out (:func:`unsupported`). It still applies to a tranche's status and the
-       other fields resolved here.
+       :data:`CLAIM_OWNED_FIELDS` not even that, bar its stage: `claims_by_field` has
+       already ruled it out (:func:`unsupported`). It still applies to the stage, a
+       tranche's status and the other fields resolved here.
     3. **The whole site beats one building.** A campus capacity or investment whose
        own sentence gives it to one building or phase fills the campus column only
        when nothing describes the whole site. It answers a different question —
@@ -1038,7 +1128,9 @@ def contenders(claims: list[_Claim], *, waiting: bool = False) -> list[_Claim]:
        first-hand citation states, and never displaces one that does. Applied after
        the quote rule, deliberately: a directory's quoted figure still beats a news
        figure nobody could find a sentence for, because the second is not evidence
-       of anything yet.
+       of anything yet. One exception: a directory's later *stage* that something else
+       bears out counts too (:func:`_later_stages`). `waiting` leaves that one out as
+       well: a rule has settled it, so it is no dispute to put to a model.
     5. **The site's power beats its computing load**, for planned megawatts: see
        :func:`it_load_beside_power`, which marks the claims (`yields`).
     6. **A held replacement waits.** A figure that replaced another, and that the swap
@@ -1057,7 +1149,7 @@ def contenders(claims: list[_Claim], *, waiting: bool = False) -> list[_Claim]:
     if any(not c.part for c in live):
         live = [c for c in live if not c.part]
     if any(not c.tertiary for c in live):
-        live = [c for c in live if not c.tertiary]
+        live = [c for c in live if not c.tertiary or (c.borne_out and not waiting)]
     if any(not c.yields for c in live):
         live = [c for c in live if not c.yields]
     if not waiting and any(not c.held for c in live):
@@ -1402,8 +1494,8 @@ def resolve(
     runs. The two are different questions: 待确认 measures the evidence, and an
     unquoted value is a last resort that still beats nothing, which is why the filter
     above is conditional on a confirmed rival existing. (For a campus's own
-    :data:`CLAIM_OWNED_FIELDS` it no longer beats nothing: :func:`unsupported` rules
-    it out before it gets here.) `superseded` records that a
+    :data:`CLAIM_OWNED_FIELDS`, bar its stage, it no longer beats nothing:
+    :func:`unsupported` rules it out before it gets here.) `superseded` records that a
     human or the conflict solver ruled the figure out, and it has to hold even when
     it is the only claim left — otherwise "no source we trust states this" resolves
     straight back to the figure nobody trusts. That was why clearing a capacity never

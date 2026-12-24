@@ -133,7 +133,8 @@ text word for word (`tests/test_judge.py`); when it has to change, teach the jud
   held 21 wrong ones and 13 right, the tenth of emptied fields 13 and 6: leaving a gap for one
   right value in three is no bargain.
 - Stages are not held either. Of 74 it would have kept 11 better ones and put off 8, among them
-  a denial, a cancellation and a pause.
+  a denial, a cancellation and a pause. What sends a stage back is a rule's business
+  ([data quality](data-quality.md), "A stage is not a figure").
 - It is taught by a stronger model's verdicts, not by people's. Where that reader is wrong in
   a regular way, so is the judge. The spot check a person answers each morning
   ([data quality](data-quality.md)) is the measure that does not share its mistakes.

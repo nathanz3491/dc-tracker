@@ -34,7 +34,7 @@ And sometimes a figure simply has not been reported in anything the tracker has 
 
 Two things look filled but carry little weight:
 
-- a {{v:defaulted|announced}} **default** phase: nobody stated one;
+- a {{v:defaulted|not stated}} **default** phase: nobody gave one;
 - a {{v:unconfirmed|1,200 MW}} **待确认** value: read out of an article but not backed by a sentence.
 
 See [Where a value came from](provenance).
