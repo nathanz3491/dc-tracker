@@ -100,7 +100,7 @@ written fresh for each run. Everything is allowed except:
 
 | denied | what it covers |
 | --- | --- |
-| reading or writing `~/dev/tracker/repo`, `ops`, `backups` | production's checkout, database and `.env`; the deployer; the backups |
+| reading or writing `~/dev/tracker/repo`, `ops`, `backups`, `night`, `judge` | production's checkout, database and `.env`; the deployer; the backups; the copy the night runs; the judge's weights |
 | reading or writing `~/.ssh`, `~/.cloudflared` | the deploy key and the tunnel credentials |
 | writing `~/Library/LaunchAgents`, `~/.local`, `~/.cache/uv`, `/opt/homebrew` | the launchd agents, the shared Python interpreter and uv cache, Homebrew |
 | any connection past loopback | the internet, and through it any API |

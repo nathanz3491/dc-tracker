@@ -22,7 +22,7 @@
 set -uo pipefail
 
 # Under ~/dev/tracker, beside the scratch clone: what a test may neither read nor write.
-PRODUCTION_DIRS=(repo ops backups)
+PRODUCTION_DIRS=(repo ops backups night judge)
 
 die() {
   printf 'remote suite: %s\n' "$*" >&2

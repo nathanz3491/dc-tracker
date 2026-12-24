@@ -179,7 +179,7 @@ def test_the_sandbox_denies_production_its_ports_and_the_internet(tmp_path):
     done = _host(tmp_path, "profile", "/Users/someone", "8765", "22")
     profile = done.stdout.decode().splitlines()
 
-    for part in ("repo", "ops", "backups"):
+    for part in ("repo", "ops", "backups", "night", "judge"):
         assert (
             f'(deny file-read* file-write* (subpath "/Users/someone/dev/tracker/{part}"))'
             in profile
