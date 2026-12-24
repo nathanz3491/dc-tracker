@@ -16,7 +16,7 @@ Changes a reader of the console will notice, newest first. The console's version
 ### Steadier figures
 
 - **Planned capacity is the power of the whole site when a source gives both that and the computing load.** About 17 campuses move up, such as Core Scientific's Muskogee to 1,500 MW. The **◒** mark now means a figure is the computing load alone, because no source gives the site's power. See [Numbers and dates](numbers-and-dates).
-- **A new investment, capacity or online date that only one publisher states can be asked to wait** before it replaces the stored one. It is listed with the other claims, marked *waiting for a second report*. See [Where a value came from](provenance).
+- **A new investment, capacity or online date that only one publisher states can be asked to wait** before it replaces the stored one. It is listed with the other claims, marked *waiting for a second report*. A small model on the tracker's own machine reads the sentences behind both values and helps decide which ones wait. See [Where a value came from](provenance).
 - **An announcement can be dated by its article**, when the article announces the project and nothing on the campus is older. The sentence says *dated by its article*.
 - **"No source published one" is said only when none did.** Where a source gave a value that was set aside, the empty cell says that instead. See [Why a field is empty](empty-fields).
 - **Fourteen campuses left the wrong place on the [Map](map).** Each had been put on a town of the same name in another county.

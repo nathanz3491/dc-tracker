@@ -505,16 +505,20 @@ campuses outside the answer key, swapping it was close to a coin toss: 148 bette
 worse. The merge takes the newest of equally good reports, and the newest is often about a
 phase, an older plan or the campus next door.
 
-**What tells the two apart is on the row**: how many publishers stand behind each figure,
-which was published last, whether either is undated, whether the figure shrank. A logistic
-regression on thirty such facts (`tracker/swapcheck.py`, weights in
-`tracker/seed/swapcheck.json`) scores 0.67 on campuses it has not seen, with a 95% interval
-of 0.60 to 0.73, reading each night from the nearest snapshot after it. (The fitting script
-reads one database and prints 0.71: a page read again keeps its first date, so a little of
-what came later leaks in.) The suspicion score, which was asked the same question, stayed at
-0.5 on new nights. It learned from 200 answers on sixty famous campuses and from what an agent
-had chosen to re-read; this one from a random draw of the loop's own changes, with those sixty
-left out.
+**What tells the two apart**, first, is on the row: how many publishers stand behind each
+figure, which was published last, whether the figure shrank. A logistic regression on thirty
+such facts (`tracker/swapcheck.py`, weights in `tracker/seed/swapcheck.json`) scores 0.71 on
+the changes the check may hold, on campuses it has not seen. Second, it is in the sentences,
+which the regression cannot read. So **a small model on the production host reads them**: both
+values, the sentence each came from with what stands around it, and the other statements on
+file. Its opinion joins the facts, and the two together score 0.76. [The judge](judge.md) has
+how it was taught, what it is shown and how it fails safe. When it cannot be asked the facts
+decide alone.
+
+Both were fitted on 613 judged replacements, each read from the nightly snapshot nearest after
+it, with the answer key's campuses left out. The suspicion score, which was asked the same
+question, stayed at 0.5 on new nights: it learned from 200 answers on sixty famous campuses and
+from what an agent had chosen to re-read.
 
 **What it does.** At the end of the night every replaced value is scored. A low-scoring
 investment, planned capacity or online date that one publisher states waits: the row keeps the
@@ -523,25 +527,26 @@ for a second report*. Nothing is ruled out. The wait ends when a second first-ha
 says the same, when the model that settles disputes reads the two sentences, when the reports
 of the old value fall away, or when a verified answer covers the field.
 
-**What it is worth.** Of the 80 judged changes it can hold it holds 51, and in 37 of them the
-value it keeps is the right one. The other 14 were improvements, and most of those are lost
+**What it is worth.** Of 448 judged changes it may hold it holds 232, and in 177 of them the
+value it keeps is the better one. The other 55 were improvements, and most of those are lost
 rather than late: another publisher ever repeated 46 of 814 judged swaps, so the dispute
-reading is the way out that counts. The answer key cannot show any of this: replaying 39 nights
-gives 131 right answers with the check and 130 without.
+reading is the way out that counts. The first version, live for one morning, had 80 verdicts to
+go by and looked right in 37 holds of 51; on 364 changes it had never seen it was right in 141
+of 239.
 
 **What it leaves alone.** Stage, first-announced date, running megawatts and tenant are scored
-and logged but never held. Holding a stage kept 4 right values and put off 8 better ones, many
-of them a refusal or a cancellation; a first-announced date, 1 and 3; the other two have nine
-verdicts between them. A figure somebody ruled on during the night, and a field a change report
-has reopened, are not held either.
+and logged but never held: holding a stage put off 8 better values for 11 it kept, among them a
+denial, a cancellation and a pause, and there are too few verdicts on the others. A figure
+somebody ruled on during the night, and a field a change report has reopened, are not held
+either.
 
 **One in ten it would hold goes through anyway**, chosen by the change itself and written to
 `data/runs/swaps.jsonl` with that probability. Without them no later verdict could say
-whether holding helps, because what it lets by is unlike what it stops. Refit with
-`scripts/fit_swapcheck.py` when there are new verdicts: fifteen spot checks a night become
-usable ones slowly, a few hundred judged at once quickly.
+whether holding helps, because what it lets by is unlike what it stops. When there are new
+verdicts, teach the judge and refit both ([how](judge.md#teaching-the-next-one)): fifteen spot
+checks a night become usable ones slowly, a few hundred judged at once quickly.
 
-Tried on the same verdicts and left out: fills (0.57 to 0.67, and holding one leaves a gap),
+Tried on the first verdicts and left out: fills (0.57 to 0.67, and holding one leaves a gap),
 emptied fields (0.62), and letting later reports do the judging. Up to six weeks on, only one
 swap in ten had been spoken to by another publisher. A later confirmation agreed with the
 verdict three times in four, and a later denial hardly more than half the time.

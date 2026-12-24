@@ -130,13 +130,14 @@ def swaps_cmd(
     """Hold the night's unlikeliest replacements until a second publisher reports them.
 
     Every value that replaced another since the snapshot is scored on what the row says
-    of both figures: how many publishers, how recent, what the sentence is about
-    (`tracker/swapcheck.py`). A low-scoring investment, planned capacity or online date
+    of both figures (how many publishers, how recent) and on what the judge, a small model
+    on this machine, makes of the sentences behind them (docs/judge.md; without it the
+    facts decide alone). A low-scoring investment, planned capacity or online date
     with one publisher behind it waits: the row keeps the value it had, the new claim
     stays on its citation, and it counts again when a second publisher says the same,
     when the two are settled by reading them, or when nothing else is left. One in ten
-    goes through anyway, so that later verdicts can tell whether holding helps. Free: no
-    model, no network. The night runs it with `--apply` just before it lists what it
+    goes through anyway, so that later verdicts can tell whether holding helps. Free:
+    nothing leaves this machine. The night runs it with `--apply` just before it lists what it
     changed.
     """
     from tracker import changes, spotcheck, swapcheck
@@ -158,6 +159,8 @@ def swaps_cmd(
                 "applied": apply,
                 "note": report.note,
                 "passed_over": report.passed_over,
+                "judge": report.judge,
+                "silent": report.silent,
                 "decisions": [vars(d) for d in report.decisions],
             }
         )
@@ -172,6 +175,15 @@ def swaps_cmd(
         f"draw, {report.count('stuck')} could not be held; {report.passed_over} not scored "
         "(nothing left behind the old value, or a verified answer covers the field)"
     )
+    asked = sum(d.leaning is not None for d in report.decisions)
+    if report.silent:
+        console.print(
+            f"[yellow]the judge ({escape(report.judge)}) stopped after {asked} and the facts "
+            f"on the row decided the rest: {escape(report.silent)}[/yellow]",
+            soft_wrap=True,
+        )
+    elif report.judge:
+        console.print(f"{asked} of them read by the judge ({escape(report.judge)})")
     for d in report.decisions:
         if d.action != "held":
             continue

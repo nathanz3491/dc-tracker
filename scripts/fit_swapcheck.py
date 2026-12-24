@@ -1,47 +1,51 @@
 """Fit the swap check's weights (`tracker/swapcheck.py`) on judged value changes.
 
-    python scripts/fit_swapcheck.py verdicts.json [--db data/tracker.db] [--write]
+    python scripts/fit_swapcheck.py judged.jsonl.gz [more.jsonl.gz]
+    python scripts/fit_swapcheck.py judged.jsonl.gz --opinions opinions.json --judge TAG --write
 
-`verdicts.json` is a list of judged changes, each
-``{"project_id", "field", "night", "before", "after", "after_verdict", "before_verdict"}``
-with verdicts right / wrong / unsure. The evidence is read from the database as it stood on
-that night: citations first read later are left out, and a claim ruled out later counts as
-the live claim it was. Campuses in the answer key are left out
-too, because the key's own corrections would teach the check to recognise a corrected row.
+The files are what `scripts/judge_data.py` writes: each judged change with the facts the check
+sees, read from the nightly snapshot nearest after it, so nothing that was learned later can
+leak into them. Campuses in the answer key are left out, because the key's own corrections
+would teach the check to recognise a corrected row.
 
-**One thing it cannot undo**: a page read again keeps the date it was first read, so what a
-later reading changed is taken for that night's evidence. It flatters the score a little.
-The verdicts of 2026-12-23 score 0.71 this way, and 0.67 (0.60 to 0.73) with each night read
-from the nearest snapshot taken after it.
+Two sets of weights come out, both on the question "which of the two values should the row
+hold?". One uses the facts alone; it decides when the judge cannot be asked. The other adds
+how much rather the judge would have the new value (`judge.leaning`), taken from
+``--opinions``: what `scripts/train_judge.py score` wrote, where every campus was read by a
+judge that had not been taught on it. ``TAG`` is the model's name on the Ollama server.
 
-Prints the score on campuses held out in eight folds, with a 95% interval from resampling
-campuses, and what the check would have kept and put off by holding the lowest-scoring part
-of what it can hold (`swapcheck.HOLDS`); `--write`
-replaces `tracker/seed/swapcheck.json`. No packages beyond the tracker's own: the regression
-is thirty-odd columns and a few hundred rows.
+Prints, for each, the score on campuses held out in eight folds, with a 95% interval from
+resampling campuses, and what holding below each cut would keep and put off among the changes
+the check may hold. The cut sits just under even odds: a held value that was the better one is
+mostly lost, not late, so it costs what a kept one gains. `--write` replaces
+`tracker/seed/swapcheck.json`. No packages beyond the tracker's own: the regression is
+thirty-odd columns and a few hundred rows.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import json
 import math
 import random
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tracker import swapcheck
 
-#: The cut is the score below which this share of all swaps falls: past three in ten, each
-#: further hold kept hardly more right values than it put off good ones.
-HOLD = 0.30
+#: Hold when the new value is likelier the worse one, and by a little more than a hair: on
+#: the verdicts of 2026-12-24 what fell between here and 0.5 came out level, and a hold that
+#: gains nothing still keeps a fresh report from the reader.
+CUT = 0.45
 #: Ridge penalty. Chosen once, on the first batch of verdicts, before the second was read.
 PENALTY = 12.0
 FOLDS = 8
+#: What the judge's opinion is called among the facts.
+OPINION = "leaning"
 
 
 def _solve(a: list[list[float]], b: list[float]) -> list[float]:
@@ -102,151 +106,138 @@ def auc(labels: list[int], scores: list[float]) -> float:
     return wins / max(1, len(pos) * len(neg))
 
 
-#: What `upsert.claims_by_field` reads of a citation.
-_READ = (
-    "id", "url", "source_type", "claims", "quotes", "claim_meta", "fields", "fetched_at",
-    "published_at", "extractor", "unconfirmed_fields", "unconfirmed_reasons",
-)  # fmt: skip
+def better(one: dict) -> str | None:
+    """Which value the row should hold, "new" or "old", or None where nobody can say."""
+    said = one.get("better")
+    if said is None:
+        said = {("right", "wrong"): "new", ("wrong", "right"): "old"}.get(
+            (one["after_verdict"], one["before_verdict"])
+        )
+    return said if said in ("new", "old") else None
 
 
-def _that_night(source, name: str, night: dt.date) -> SimpleNamespace:
-    """A citation without the ruling on `name` that was made after `night`."""
-    from tracker.conflicts import ruling_of
-
-    was = SimpleNamespace(**{column: getattr(source, column) for column in _READ}, rulings=None)
-    ruling = ruling_of(source, name)
-    if ruling is not None and ruling.on is not None and ruling.on > night:
-        reasons = json.loads(source.unconfirmed_reasons or "{}")
-        reasons.pop(name, None)
-        was.unconfirmed_reasons = json.dumps(reasons) if reasons else None
-        doubted = {f.strip() for f in (source.unconfirmed_fields or "").split(",") if f.strip()}
-        if name in (source.fields or ""):
-            doubted.discard(name)
-        was.unconfirmed_fields = ",".join(sorted(doubted)) or None
-    return was
-
-
-def _examples(path: Path, db: Path) -> tuple[list[dict], list[int], list[int], list[str], int]:
-    """Each usable verdict as (its facts, whether the new value was the right one, its
-    campus, its field), as four lists, and how many had nothing left behind one side."""
-    from tracker import answer_key
-    from tracker.db import open_db, session_scope
-    from tracker.models import Project
-    from tracker.upsert import claims_by_field
-
-    judged = json.loads(path.read_text(encoding="utf-8"))
-    rows, labels, groups, fields, skipped = [], [], [], [], 0
-    engine = open_db(db)
-    try:
-        with session_scope(engine, commit=False) as session:
-            answered = {a.project_id for a in answer_key.answers(session, reopened=True)}
-            for one in judged:
-                verdicts = {one["after_verdict"], one["before_verdict"]}
-                project = session.get(Project, one["project_id"])
-                if verdicts != {"right", "wrong"} or project is None:
-                    continue
-                if project.id in answered:
-                    continue
-                if not swapcheck.replaces(one["field"], one["before"], one["after"]):
-                    continue
-                night = dt.date.fromisoformat(one["night"])
-                # A night starts at 18:01 on its date and ends before the day does in UTC,
-                # which is what `fetched_at` holds.
-                cited = [
-                    _that_night(s, one["field"], night)
-                    for s in project.sources
-                    if s.fetched_at.date() <= night and s.extractor != "answer key"
-                ]
-                claims = claims_by_field(cited).get(one["field"], [])
-                facts = swapcheck.features(one["field"], one["before"], one["after"], claims, night)
-                if facts is None:
-                    skipped += 1
-                    continue
-                rows.append(facts)
-                labels.append(int(one["after_verdict"] == "right"))
-                groups.append(project.id)
-                fields.append(one["field"])
-    finally:
-        engine.dispose()
-    return rows, labels, groups, fields, skipped
+def _load(paths: list[Path], opinions: Path | None) -> list[dict]:
+    """The usable changes, each with the judge's opinion where one was given."""
+    rows = []
+    for path in paths:
+        with gzip.open(path, "rt", encoding="utf-8") as lines:
+            rows += [json.loads(line) for line in lines]
+    rows = [r for r in rows if r["facts"] and not r["key"] and better(r)]
+    if opinions is not None:
+        said = {
+            (o["project_id"], o["field"], o["night"]): o["new"] - o["old"]
+            for o in json.loads(opinions.read_text(encoding="utf-8"))
+            if o["new"] is not None and o["old"] is not None
+        }
+        for r in rows:
+            r[OPINION] = said[r["project_id"], r["field"], r["night"]]
+    return rows
 
 
-def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("verdicts", type=Path)
-    parser.add_argument("--db", type=Path, default=Path("data/tracker.db"))
-    parser.add_argument("--write", action="store_true")
-    args = parser.parse_args(argv)
-    rows, labels, groups, fields, skipped = _examples(args.verdicts, args.db)
-    if len(rows) < 100:
-        print(f"only {len(rows)} usable verdicts; not enough to fit on", file=sys.stderr)
-        return 1
-
+def _held_out(facts: list[dict], labels: list[int], groups: list[int]) -> list[float]:
     ids = sorted(set(groups))
     random.Random(0).shuffle(ids)
     fold = {pid: i % FOLDS for i, pid in enumerate(ids)}
-    held_out = [0.0] * len(rows)
+    out = [0.0] * len(facts)
     for f in range(FOLDS):
         train = [i for i, g in enumerate(groups) if fold[g] != f]
-        weights = fit([rows[i] for i in train], [labels[i] for i in train])
+        weights = fit([facts[i] for i in train], [labels[i] for i in train])
         for i, g in enumerate(groups):
             if fold[g] == f:
-                held_out[i] = swapcheck.score(rows[i], weights)
-    draw = random.Random(1)
+                out[i] = swapcheck.score(facts[i], weights)
+    return out
+
+
+def _resampled(groups: list[int], measure, times: int = 300) -> tuple[float, float]:
+    """The 95% interval of `measure` over campuses drawn again with replacement."""
     by_group: dict[int, list[int]] = {}
     for i, g in enumerate(groups):
         by_group.setdefault(g, []).append(i)
-    spread = []
-    for _ in range(300):
-        some = [i for g in draw.choices(ids, k=len(ids)) for i in by_group[g]]
-        spread.append(auc([labels[i] for i in some], [held_out[i] for i in some]))
-    spread.sort()
-    score = auc(labels, held_out)
-    print(
-        f"{len(rows)} swaps ({sum(labels)} better, {len(labels) - sum(labels)} worse) on "
-        f"{len(ids)} campuses; {skipped} with nothing left behind one side\n"
-        f"score on unseen campuses {score:.3f} ({spread[7]:.2f} to {spread[292]:.2f})"
+    ids, draw = sorted(by_group), random.Random(1)
+    got = sorted(
+        measure([i for g in draw.choices(ids, k=len(ids)) for i in by_group[g]])
+        for _ in range(times)
     )
-    order = sorted(range(len(rows)), key=lambda i: held_out[i])
-    for share in (0.1, 0.2, 0.3, 0.4):
-        low = order[: int(share * len(order))]
-        kept = sum(1 - labels[i] for i in low)
-        print(
-            f"  the lowest {share:.0%}: {kept} right values given up for {len(low) - kept} better"
-        )
-    # From the scores on unseen campuses, which are less sure of themselves than the
-    # fitted ones and are what a new night's changes will look like.
-    cut = sorted(held_out)[int(HOLD * len(held_out))]
-    can = [
-        i
-        for i, name in enumerate(fields)
-        if name in swapcheck.HOLDS and rows[i]["new_first"] < swapcheck.ENOUGH
-    ]
-    holds = [i for i in can if held_out[i] < cut]
-    kept = sum(1 - labels[i] for i in holds)
+    return got[int(0.025 * times)], got[int(0.975 * times) - 1]
+
+
+def _study(name: str, rows: list[dict], facts: list[dict]) -> dict:
+    """Fit one set of weights, print what it is worth on unseen campuses, and return it."""
+    labels = [int(better(r) == "new") for r in rows]
+    groups = [r["project_id"] for r in rows]
+    seen = _held_out(facts, labels, groups)
+    score = auc(labels, seen)
+    low, high = _resampled(groups, lambda s: auc([labels[i] for i in s], [seen[i] for i in s]))
+    can = [i for i, r in enumerate(rows) if r["can_hold"]]
     print(
-        f"what the check holds: {len(holds)} of the {len(can)} it can, which keeps {kept} right "
-        f"value(s) and puts off {len(holds) - kept} better one(s)"
+        f"{name}: score on unseen campuses {score:.3f} ({low:.2f} to {high:.2f}); on the "
+        f"{len(can)} it may hold {auc([labels[i] for i in can], [seen[i] for i in can]):.3f}"
     )
 
-    weights = fit(rows, labels)
-    out = {
-        "fitted": dt.date.today().isoformat(),
-        "examples": len(rows),
-        "campuses": len(ids),
+    def worth(some: list[int], cut: float) -> tuple[int, int]:
+        held = [i for i in some if seen[i] < cut]
+        kept = sum(1 - labels[i] for i in held)
+        return kept, len(held) - kept
+
+    for cut in (0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6):
+        kept, lost = worth(can, cut)
+        print(f"  hold below {cut:.2f}: keeps {kept} better values, puts off {lost}")
+    may = set(can)
+    net = _resampled(groups, lambda s: (w := worth([i for i in s if i in may], CUT))[0] - w[1])
+    kept, lost = worth(can, CUT)
+    print(f"  at {CUT}: {kept - lost:+d} on balance, 95% interval {net[0]:+d} to {net[1]:+d}")
+    for field in sorted(swapcheck.HOLDS):
+        some = [i for i in can if rows[i]["field"] == field]
+        kept, lost = worth(some, CUT)
+        old = sum(1 - labels[i] for i in some)
+        print(
+            f"    {field}: {len(some)}, the old one better in {old}; holds {kept + lost}, "
+            f"keeps {kept}, puts off {lost}"
+        )
+    weights = fit(facts, labels)
+    top = sorted(zip(weights["names"], weights["weights"], strict=True), key=lambda t: -abs(t[1]))
+    print("  strongest: " + ", ".join(f"{n} {w:+.2f}" for n, w in top[:10]))
+    return {
         "score": round(score, 3),
-        "interval": [round(spread[7], 3), round(spread[292], 3)],
-        "cut": round(cut, 4),
+        "interval": [round(low, 3), round(high, 3)],
+        "cut": CUT,
         **{
             k: ([round(v, 5) for v in vs] if k != "names" and isinstance(vs, list) else vs)
             for k, vs in weights.items()
         },
         "bias": round(weights["bias"], 5),
     }
-    print(f"  cut {out['cut']}: hold when the new figure's chance is below it")
-    top = sorted(zip(weights["names"], weights["weights"], strict=True), key=lambda t: -abs(t[1]))
-    print("  strongest: " + ", ".join(f"{n} {w:+.2f}" for n, w in top[:10]))
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("files", type=Path, nargs="+")
+    parser.add_argument("--opinions", type=Path)
+    parser.add_argument("--judge", metavar="TAG", help="the judge's name on the Ollama server")
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args(argv)
+    rows = _load(args.files, args.opinions)
+    if len(rows) < 100:
+        print(f"only {len(rows)} usable verdicts; not enough to fit on", file=sys.stderr)
+        return 1
+    new = sum(better(r) == "new" for r in rows)
+    campuses = len({r["project_id"] for r in rows})
+    print(
+        f"{len(rows)} replacements ({new} better, {len(rows) - new} worse) on {campuses} campuses"
+    )
+    out = {
+        "fitted": dt.date.today().isoformat(),
+        "examples": len(rows),
+        "campuses": campuses,
+        **_study("the facts alone", rows, [r["facts"] for r in rows]),
+    }
+    if args.opinions is not None:
+        said = [{**r["facts"], OPINION: r[OPINION]} for r in rows]
+        out["judge"] = {"model": args.judge, **_study("with the judge", rows, said)}
     if args.write:
+        if args.opinions is not None and not args.judge:
+            print("say which model these opinions are from: --judge TAG", file=sys.stderr)
+            return 1
         target = Path(__file__).resolve().parent.parent / "tracker" / "seed" / "swapcheck.json"
         target.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8", newline="\n")
         print(f"wrote {target}")

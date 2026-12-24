@@ -259,6 +259,10 @@ def _fast_and_keyless_settings(monkeypatch, tmp_path_factory):
     # And OpenCode Go as the subscription, whatever the machine's `.env` switched to
     # with `tracker provider`: the reserve tests mock Go's address.
     monkeypatch.setenv("TRACKER_PLAN_PROVIDER", "opencode")
+    # And no judge: it is a server on this machine, which the no-network guard lets through,
+    # so a test of the nightly check would answer by whether the developer runs one.
+    # `tests/test_judge.py` turns it back on.
+    monkeypatch.setenv("TRACKER_JUDGE", "false")
     # And no robots.txt check: the fake transports answer every path, including
     # `/robots.txt`, with whatever page the test serves, and count the requests.
     # `tests/test_robots.py` turns it back on.

@@ -421,6 +421,27 @@ initial build of the v1 PRD.
 
 ### Added
 
+- **A small model on the host reads both sides of a replaced value before the nightly check
+  decides whether it waits.** The check on replaced investments, planned capacities and online
+  dates went by counts and dates on the row; it could not read. The judge can: a
+  2-billion-parameter model taught on 1,923 of the loop's own changes, each judged by a
+  stronger one. It is shown both values, the sentence behind each with the article around it
+  and the other statements on file, and its opinion joins the facts. On 448 judged replacements,
+  from campuses it had not been taught on, the check now holds 232 and keeps the better value in
+  177 of them; the check it replaces held 290 and kept it in 182. It runs on the host's own
+  Ollama server, free, in under a second a value, about ten times a night, and before anything
+  is written, so the database is not locked meanwhile. Without it (server down, model missing or
+  not the one that was taught) the facts decide alone, the night's log says so, and every
+  morning's summary has a line starting "THE JUDGE:". Off with `TRACKER_JUDGE=false`. The
+  opinion is in `data/runs/swaps.jsonl` (`leaning`, `judge`). (`tracker/judge.py`,
+  `tracker/swapcheck.py`, `tracker checks swaps`, `tracker/overnight.py` — `brief`;
+  `docs/judge.md`)
+- **Teaching the next judge is four commands.** `scripts/judge_data.py` writes judged changes as
+  the text the judge reads, from the nightly snapshot after each, so nothing learned later leaks
+  in, and lists what there is to judge; `scripts/train_judge.py` teaches it on a graphics card
+  and scores it on campuses held out; `scripts/judge_weights.py` carries the weights over a slow
+  link (the base once, 1.4 GB, then 90 MB each time) and puts them together. None adds a
+  dependency: torch and peft are wanted only where it is taught. (`docs/judge.md`)
 - **New pages that look unlikely to give anything are set aside unread, and the night learns
   what that costs.** Nearly half the new pages the night paid a model to read named no
   campus (46% of the 3,522 first read from 12-15 to 12-22), with their text already on disk.
@@ -755,6 +776,15 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **The check on replaced values held too much, and was said to be better than it is.** It went
+  live this morning fitted to 261 verdicts, 80 of them on changes it could hold, and looked right
+  in 37 holds of 51. On 364 more, judged since, it would have been right in 141 of 239: hardly
+  better than holding everything. Fitted again on 613 verdicts, each read from the night's own
+  snapshot instead of today's database, the facts alone are right in 166 holds of 234. Holding
+  now takes a little more than even odds, because what fell in between came out level.
+  (`scripts/fit_swapcheck.py`, `tracker/seed/swapcheck.json`)
+- **A test run on the host can no longer touch the night's own copy of the code** or the judge's
+  weights: both folders joined the ones its sandbox denies. (`scripts/remote_suite.sh`)
 - **One campus the console cannot work out no longer takes the Projects page with it.**
   Eight of 1,885 held a date where a note expected money, one of them among the first
   thirty, and a page of the table was built whole or not at all. Each part of a row is now

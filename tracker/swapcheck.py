@@ -7,13 +7,14 @@ a third of them twice), a value that filled an empty field was right 71% of the 
 that *replaced* a value was right 57%, and where the replaced value still had a report behind
 it the swap was close to a coin toss: 148 better, 118 worse.
 
-What separates the two is on the row: how many publishers stand behind each figure, which
-was published last, whether the new sentence is about a phase. A logistic regression on that
-scores 0.67 (0.60 to 0.73) on campuses it has not seen, reading each night as it stood. The
-suspicion score, which was meant to say the same thing, never got past a coin toss on new
-nights: it was taught by 200 answers from sixty famous campuses and by what an agent had
-chosen to re-read. This one was taught by a random draw of the loop's own changes, with those
-sixty left out.
+**Two things tell them apart.** The facts on the row: how many publishers stand behind each
+figure, which was published last, whether the new sentence is about a phase
+(:func:`features`). And the sentences themselves, which a regression cannot read and a small
+model on this machine can (`tracker.judge`). A logistic regression on the facts and the
+judge's opinion scores 0.76 (0.72 to 0.80) on campuses neither has seen, on 613 verdicts; the
+facts alone, 0.70. The suspicion score, which was meant to say the same thing, never got past
+a coin toss on new nights: it was taught by 200 answers from sixty famous campuses and by what
+an agent had chosen to re-read. This one leaves those sixty out.
 
 **What it does.** At the end of the night (`tracker checks swaps`, before the report lists
 what changed) every value that replaced another is scored. A low-scoring investment, planned
@@ -29,18 +30,22 @@ its own when
 * the reports of the old value fall away: a held claim is a last resort, never an empty field;
 * a verified answer comes to cover the field, or its page is read again and says otherwise.
 
-On the verdicts it holds 51 of the 80 changes it can, and in 37 of them the value it keeps is
-the right one. The other 14 were improvements, and most of those are lost rather than late:
+Of 448 judged changes it may hold it holds 232, and in 177 of them the value it keeps is the
+better one. The other 55 were improvements, and most of those are lost rather than late:
 another publisher ever repeated 46 of 814 judged swaps. That is why the second way out matters.
+
+**When the judge cannot be asked** the facts decide alone, with weights of their own (166 kept
+and 68 put off on the same changes), and the report says so. A night never fails for it.
 
 **One in ten it would hold goes through anyway**, picked by the change itself and written down
 with that probability (`EXPLORE`). Without them nobody could ever tell from later verdicts
 whether holding helps: the changes it lets by are not like the ones it stops.
 
 Left alone: fields a verified answer covers or a change report has reopened, figures somebody
-ruled on during the night, fills and emptied fields (it cannot tell good from bad there,
-0.57), and swaps where the old figure has no report left. Free: no model call and no network, only weights in `seed/swapcheck.json`
-(`scripts/fit_swapcheck.py` fits them).
+ruled on during the night, fills and emptied fields (where it doubts most it is right three
+times in five, no reason to leave a gap), and swaps where the old figure has no report left.
+Free: nothing leaves this machine. The weights are in `seed/swapcheck.json` (`scripts/fit_swapcheck.py` fits
+them), which also names the judge they were fitted to.
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -76,9 +81,9 @@ FIELDS: Final = (
     "customer",
 )
 #: The fields a change can be held on. The other four are scored and logged only. On
-#: campuses it had not seen, holding a stage kept 4 right values and put off 8 better ones,
-#: many of them a refusal or a cancellation, and holding a first-announced date kept 1 and
-#: put off 3. There are nine verdicts on running megawatts and tenants, too few to tell.
+#: campuses it had not seen, holding a stage kept 11 better values and put off 8, among them
+#: a denial, a cancellation and a pause; holding a first-announced date kept 1 and put off 2.
+#: There are nine verdicts on running megawatts and tenants, too few to tell.
 HOLDS: Final = frozenset({"investment_usd", "mw_planned", "expected_online"})
 #: First-hand publishers that let a figure in whatever it scores: the wait is for a second.
 ENOUGH: Final = 2
@@ -308,6 +313,9 @@ class Decision:
     #: The new figure's sentence, for the report.
     quote: str = ""
     url: str = ""
+    #: How much rather the judge would have the new value, in log odds; None when it was
+    #: not asked (`tracker.judge`).
+    leaning: float | None = None
 
 
 @dataclass
@@ -317,6 +325,9 @@ class SwapReport:
     passed_over: int = 0
     #: Why nothing was scored, when nothing could be.
     note: str = ""
+    #: The judge that was asked, and why it stopped answering, when it did.
+    judge: str = ""
+    silent: str = ""
 
     def count(self, action: str) -> int:
         return sum(1 for d in self.decisions if d.action == action)
@@ -397,6 +408,66 @@ def _end_answered(session: Session, answered: set[tuple[int, str]]) -> None:
         recompute_from_sources(session, session.get(Project, project_id))
 
 
+def _replaced(session: Session, was: Mapping[int, Any]) -> Iterator[tuple[Project, str, Any, Any]]:
+    """Every value that replaced another since `was`, read as the row stands when asked."""
+    from tracker.changes import _norm
+
+    for project_id in sorted(was):
+        project, old = session.get(Project, project_id), was[project_id]
+        if project is None or old.dedup_key != project.dedup_key:
+            continue
+        for name in FIELDS:
+            before, after = _norm(getattr(old, name)), _norm(getattr(project, name))
+            if replaces(name, before, after):
+                yield project, name, before, after
+
+
+def _may_hold(
+    project: Project, name: str, before: Any, facts: Mapping[str, float], night: dt.date
+) -> bool:
+    return (
+        name in HOLDS
+        and facts["new_first"] < ENOUGH
+        and not _decided_tonight(project, name, before, night)
+    )
+
+
+def _opinions(
+    session: Session,
+    was: Mapping[int, Any],
+    answered: set[tuple[int, str]],
+    night: dt.date,
+    model: str,
+    report: SwapReport,
+) -> dict[tuple[int, str, str], float]:
+    """What the judge thinks of each replaced value that may be held.
+
+    Asked before anything is written. An answer takes a second or two, and with the first
+    hold written the database would stay locked through all that follow: the console, which
+    waits five seconds, would fail everybody signing in meanwhile.
+    """
+    from tracker import judge
+    from tracker.upsert import claims_by_field
+
+    out: dict[tuple[int, str, str], float] = {}
+    for project, name, before, after in _replaced(session, was):
+        if name not in HOLDS or (project.id, name) in answered:
+            continue
+        claims = claims_by_field(list(project.sources)).get(name, [])
+        facts = features(name, before, after, claims, night)
+        if facts is None or not _may_hold(project, name, before, facts, night):
+            continue
+        try:
+            out[project.id, name, str(after)] = judge.leaning(
+                project, name, before, after, claims, night, model
+            )
+        except judge.Unavailable as exc:
+            # Asked no more tonight: the rest go by what the row says.
+            report.silent = str(exc)
+            break
+    return out
+
+
 def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bool) -> SwapReport:
     """Score every value that replaced another since `was`, and hold the unlikeliest.
 
@@ -404,6 +475,7 @@ def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bo
     """
     from tracker import answer_key
     from tracker.changes import _label, _norm
+    from tracker.config import get_settings
     from tracker.upsert import claims_by_field, recompute_from_sources
 
     report = SwapReport()
@@ -413,70 +485,66 @@ def check(session: Session, was: Mapping[int, Any], night: dt.date, *, apply: bo
         return report
     # Reopened ones too: a report that the figure changed is what reopened them.
     answered = {(a.project_id, a.field) for a in answer_key.answers(session, reopened=True)}
+    read = weights.get("judge") if get_settings().judge else None
+    opinions: dict[tuple[int, str, str], float] = {}
+    if read:
+        report.judge = read["model"]
+        opinions = _opinions(session, was, answered, night, read["model"], report)
     if apply:
         _end_answered(session, answered)
-    for project_id in sorted(was):
-        project = session.get(Project, project_id)
-        old = was[project_id]
-        if project is None or old.dedup_key != project.dedup_key:
+    for project, name, before, after in _replaced(session, was):
+        facts = features(
+            name, before, after, claims_by_field(list(project.sources)).get(name, []), night
+        )
+        if facts is None or (project.id, name) in answered:
+            report.passed_over += 1
             continue
-        claims: dict[str, list[Any]] | None = None
-        for name in FIELDS:
-            before, after = _norm(getattr(old, name)), _norm(getattr(project, name))
-            if not replaces(name, before, after):
-                continue
-            if claims is None:
-                claims = claims_by_field(list(project.sources))
-            facts = features(name, before, after, claims.get(name, []), night)
-            if facts is None or (project_id, name) in answered:
-                report.passed_over += 1
-                continue
-            chance = score(facts, weights)
-            action = "kept"
-            if (
-                chance < float(weights["cut"])
-                and name in HOLDS
-                and facts["new_first"] < ENOUGH
-                and not _decided_tonight(project, name, before, night)
-            ):
-                action = "explored" if _drawn(project_id, name, after) else "held"
-            behind = [
-                s
-                for s in project.sources
-                if _standing(s, name) and same_value(name, _object(s.claims).get(name), after)
-            ]
-            if action == "held" and apply:
+        leaning = opinions.get((project.id, name, str(after)))
+        if leaning is None:
+            use = weights
+        else:
+            facts["leaning"], use = leaning, read
+        chance = score(facts, use)
+        action = "kept"
+        if chance < float(use["cut"]) and _may_hold(project, name, before, facts, night):
+            action = "explored" if _drawn(project.id, name, after) else "held"
+        behind = [
+            s
+            for s in project.sources
+            if _standing(s, name) and same_value(name, _object(s.claims).get(name), after)
+        ]
+        if action == "held" and apply:
+            for source in behind:
+                _mark(source, name, after, before, chance)
+            session.flush()
+            recompute_from_sources(session, project)
+            if not same_value(name, _norm(getattr(project, name)), before):
                 for source in behind:
-                    _mark(source, name, after, before, chance)
+                    release(source, name)
                 session.flush()
                 recompute_from_sources(session, project)
-                if not same_value(name, _norm(getattr(project, name)), before):
-                    for source in behind:
-                        release(source, name)
-                    session.flush()
-                    recompute_from_sources(session, project)
-                    action = "stuck"
-                elif name == "expected_online":
-                    _forget_slip(session, project, before, after)
-                claims = None  # the row was re-derived
-            elif apply and action != "held" and sum(release(s, name) for s in behind):
-                session.flush()  # a second report has settled an older hold
-            quoted = next(
-                (s for s in behind if _object(s.quotes).get(name)), behind[0] if behind else None
+                action = "stuck"
+            elif name == "expected_online":
+                _forget_slip(session, project, before, after)
+        elif apply and action != "held" and sum(release(s, name) for s in behind):
+            session.flush()  # a second report has settled an older hold
+        quoted = next(
+            (s for s in behind if _object(s.quotes).get(name)), behind[0] if behind else None
+        )
+        report.decisions.append(
+            Decision(
+                project.id,
+                _label(project),
+                name,
+                before,
+                after,
+                chance,
+                action,
+                str(_object(quoted.quotes).get(name) or "") if quoted is not None else "",
+                quoted.url if quoted is not None else "",
+                leaning,
             )
-            report.decisions.append(
-                Decision(
-                    project_id,
-                    _label(project),
-                    name,
-                    before,
-                    after,
-                    chance,
-                    action,
-                    str(_object(quoted.quotes).get(name) or "") if quoted is not None else "",
-                    quoted.url if quoted is not None else "",
-                )
-            )
+        )
     if apply:
         session.flush()
     return report
@@ -501,6 +569,8 @@ def write_log(runs: Path, report: SwapReport, night: dt.date) -> None:
                 "action": d.action,
                 "let_through": round(1 / EXPLORE, 3) if low else 1.0,
                 "model": weights.get("fitted"),
+                "leaning": None if d.leaning is None else round(d.leaning, 3),
+                "judge": report.judge if d.leaning is not None else None,
             }
             out.write(json.dumps(line, ensure_ascii=False) + "\n")
 

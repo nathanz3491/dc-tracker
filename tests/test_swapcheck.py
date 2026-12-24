@@ -39,14 +39,14 @@ def doubts(monkeypatch):
     monkeypatch.setattr(swapcheck, "_drawn", lambda *_: False)
 
 
-def _row(session, *claims, field="mw_planned"):
+def _row(session, *claims, field="mw_planned", city="Reno"):
     """A row whose citations, read one after another, each claim a value for `field`."""
     result = None
     for i, (host, value) in enumerate(claims):
         result = upsert_record(
             session,
             IngestRecord(
-                project={"company": "Someone", "name": "Campus", "city": "Reno", "state": "NV"},
+                project={"company": "Someone", "name": "Campus", "city": city, "state": "NV"},
                 sources=[
                     SourceRecord(
                         url=f"https://{host}/a",

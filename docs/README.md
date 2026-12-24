@@ -24,6 +24,7 @@ detail behind it.
 | [The loop director](loop-director.md) | The model that chose every other night's steps until 2026-12-20, inside rules enforced by code, and why it is off by default; the per-step record every night keeps; the accuracy check |
 | [The morning analyst](morning-analyst.md) | The model that reads each night after it ends: a note, five values flagged for a person, proposals, nothing applied; how its flags are checked without a person, and the backtest it must pass first |
 | [Architecture](architecture.md) | How the CLI, the database and the console fit together — and why the browser never computes a judgement of its own |
+| [The judge](judge.md) | The small model on the host that reads both sides of a replaced value before the nightly check decides whether it waits: what it is shown, what it is worth, how it was taught, and how to teach the next one |
 | [Data quality](data-quality.md) | Numbers that cannot be true, one tranche wearing several names, values that contradict each other, what each stored value rests on, and why crawl order is not publication order |
 | [Known limitations](known-limitations.md) | What the database gets wrong or cannot yet say, each with the date it was measured and whether it is fixed. Read it before trusting a number, and before re-deriving a problem somebody already wrote down |
 | [Design decisions](design-decisions.md) | The reasoning that is not obvious from the code, and where this diverges from the PRD — the evidence gate, provenance per field, confidence, the schema additions, the seed file |

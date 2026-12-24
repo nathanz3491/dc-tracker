@@ -154,11 +154,13 @@ went. These are the agreed exceptions:
 | `~/.cloudflared/cert.pem` | written by `cloudflared tunnel login`, per account |
 | `~/.cloudflared/<uuid>.json` | written by `cloudflared tunnel create`, per tunnel |
 | `~/.local/bin/tracker` | a symlink so the CLI is on `PATH`; that directory was already on it |
+| `~/.ollama/models`, the `dc-judge:*` models | Ollama only runs a model from its own store ([the judge](docs/judge.md)) |
 
 Everything else lives under `~/dev/tracker/` — `repo/` (the checkout), `ops/`
-(the deployer and its logs), `backups/`, and `tracker-dev/`: a scratch clone the test
+(the deployer and its logs), `backups/`, `judge/` (the weights the judge is put together
+from), and `tracker-dev/`: a scratch clone the test
 flow (§9) checks snapshots out into. It is never served and never deployed, and the
-tests run there cannot see the other three.
+tests run there cannot see the others.
 
 **Where the tool itself thinks its data lives** is `tracker paths`, and on the host
 the answer is unchanged: the deployer installs editable inside `repo/`, so the

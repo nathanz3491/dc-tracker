@@ -484,6 +484,12 @@ class Settings(BaseSettings):
     #: timeout that fires mid-generation wastes everything it already computed.
     ollama_timeout_s: float = Field(default=600.0, gt=0)
 
+    #: Let the judge, a small model on the Ollama server above, read each replaced value the
+    #: nightly check may hold (`tracker.judge`, `tracker.swapcheck`). Which model that is
+    #: stands in `seed/swapcheck.json` beside the weights fitted to its answers. Without the
+    #: server or the model the check decides by what the row says, as it does on `false`.
+    judge: bool = True
+
     # --- Web search ------------------------------------------------------------
     # Which backend `tracker search` and `tracker enrich` use: "auto" picks the
     # first one that has a key, in the order google, brave, serper.

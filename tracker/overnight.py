@@ -1151,6 +1151,8 @@ class Night:
     #: What the console cannot show its readers, one line each (`webui/faults.py`), for
     #: the morning's summary: a page that stays broken is said again every morning.
     unshown: Callable[[], list[str]] = list
+    #: Why the check on replaced values must do without its judge, or "" (`judge.missing`).
+    unjudged: Callable[[], str] = lambda: ""
     #: Each kind's measured price over recent nights (`record.prices`): what the money
     #: kept for upkeep is reckoned at. Empty: nothing is kept back.
     prices: dict[str, record_mod.Price] = field(default_factory=dict)
@@ -2166,6 +2168,9 @@ class Night:
         # An error here must not cost the summary the lines after it.
         with contextlib.suppress(Exception):
             out += [f"    THE CONSOLE: {line}" for line in self.unshown()]
+        with contextlib.suppress(Exception):
+            if why := self.unjudged():
+                out.append(f"    THE JUDGE: {why}; replaced values are checked without it")
         out += [f"    kept for upkeep: {line}" for line in self.kept]
         out += [f"    not run: {line}" for line in self.unsearched]
         out += [f"    paused: {kind} — {why}" for kind, why in self.paused.items()]
@@ -2440,7 +2445,7 @@ def director_spend(ledger: Path) -> float:
 
 def build(o: Options, stream: BinaryIO) -> Night:
     """The real night: phases as processes, counts and snapshots on the configured DB."""
-    from tracker import __version__
+    from tracker import __version__, judge
     from tracker.config import get_settings
     from tracker.ingest.search import out_of_searches
     from tracker.night import guard as guard_mod
@@ -2475,6 +2480,7 @@ def build(o: Options, stream: BinaryIO) -> Night:
         director_spent=lambda: director_spend(ledger),
         rules_read=lambda since: record_mod.rules_tonight(db, since),
         unshown=lambda: console_faults(db),
+        unjudged=lambda: judge.missing(settings=settings),
         pack=pack_snapshots,
         prices=record_mod.prices(record_mod.read(ledger.parent / record_mod.FILENAME)),
         draw=groups_mod.load(ledger.parent, started.date()),
