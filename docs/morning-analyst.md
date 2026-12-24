@@ -57,6 +57,13 @@ among them, and the judge's quarter was chosen after seeing both halves (it help
 These were lists of about 28 changes; a real night's has 70 to 100, so its five picks
 have more to choose from.
 
+**The whole review, replayed** on copies of the database as it stood after 12-22 and 12-23:
+ten flags, none of them on a list, ¥0.67 for both. Read by hand against their sources, nine
+were wrong values: Microsoft's West Des Moines, open since 2012, set to "announced"; two
+projects' 1.6 GW stored on one; a second hall's date given to a campus already running;
+three tenants overwritten when a second one was reported. The tenth was an online date the
+merge clears on purpose when a campus is denied, and such dates are no longer listed.
+
 ## What it reads
 
 Code builds its first message from the night just finished:
