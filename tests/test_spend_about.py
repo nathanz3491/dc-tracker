@@ -303,7 +303,7 @@ def test_a_page_bought_through_deepseeks_fetch_is_named(ledger):
 def test_every_model_call_about_a_page_or_a_campus_is_named():
     """A new step that asks about one must say so, or its cost cannot be traced. These are
     about neither: a batch of headlines, one place's rules, a list of queries or sites, a
-    typed name, the night's own review and its director."""
+    typed name, ten of a night's changes, the night's own review and its director."""
     import ast
 
     from tracker.config import package_root
@@ -314,6 +314,7 @@ def test_every_model_call_about_a_page_or_a_campus_is_named():
         "ingest/search.py:generate_queries",
         "night/analyst.py:_ask",
         "night/director.py:_call",
+        "night/doubts.py:_ask",
         "point.py:identify",
         "point.py:identify_extracted",
         "prospect.py:propose_campuses",

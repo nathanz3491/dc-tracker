@@ -271,9 +271,10 @@ verified answer wrong. See [enrich](docs/workflows/enrich.md) and the `TEST GROU
 `tracker/overnight.py`'s docstring.
 
 **A model reviews each night after it ends.** After the morning report it reads what
-the night did — each step's cost and result, the accuracy check, the audit's findings,
-the spot checks a person judged — and writes a note of five to ten sentences, flags
-five values for a person to check, and may propose rules. It reads the database
+the night did — every value it changed, read once for how likely it is to be wrong, each
+step's cost and result, the accuracy check, the audit's findings, the spot checks a
+person judged — and writes a note of five to ten sentences, flags five values that look
+wrong and that none of those lists holds, and may propose rules. It reads the database
 read-only, on ¥1 a night of its own (`--no-review` turns it off), and changes nothing
 unless a person has said they review its work weekly (`tracker analyst review on`):
 then it may make three small changes that expire after three nights unless confirmed.

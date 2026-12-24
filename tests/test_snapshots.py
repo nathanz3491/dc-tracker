@@ -24,7 +24,7 @@ from tracker import answer_key, changes, losses, overnight, snapshots, training
 from tracker.cli import app
 from tracker.db import discover_migrations, init_db, open_db, session_scope, take_snapshot
 from tracker.models import AnswerKey, Project, Source
-from tracker.night import analyst, guard
+from tracker.night import analyst, doubts, guard
 
 NOW = dt.datetime(2026, 12, 24, 23, 30)
 runner = CliRunner()
@@ -186,7 +186,8 @@ def _read_by_all(night) -> dict[str, object]:
             "moved": [(m.was, m.now) for m in answer_key.compare(session, answer_key.snapshot_rows(path))],
             "guard": guard.check(night.db, path, path).as_json(),
             "analyst": analyst.snapshot_value(path, pid, "mw_planned"),
-            "review": analyst._accuracy_text(night.db, path, [], NOW.astimezone()),
+            "review": analyst._accuracy(night.db, path, NOW.astimezone()).summary(),
+            "doubts": [c.as_json() for c in doubts.changed(night.db, path, night=NOW.date())],
             "history": training.history(night.folder, {pid})[(pid, "mw_planned")],
         }  # fmt: skip
 
@@ -195,7 +196,7 @@ def test_every_reader_reads_a_compressed_snapshot_as_it_read_the_plain_one(night
     plain = _read_by_all(night)
     assert ("mw_planned", 100, 900) in plain["changes"], "the fixture has something to find"
     assert plain["moved"] == [("right", "wrong")] and plain["losses"]
-    assert "1 stopped being right" in plain["review"]
+    assert "1 stopped being right" in plain["review"] and plain["doubts"]
 
     _taken(night.folder, 0)
     snapshots.pack_old(night.folder, NOW)

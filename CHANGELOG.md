@@ -12,6 +12,26 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **The morning review looks for mistakes nobody has listed.** On its first two nights all
+  ten values it flagged came off lists it had been handed: the accuracy check's and the
+  audit's. It had never been shown what the night changed, and of 1,370 such changes judged
+  since 11-12, 522 were wrong. Code now lists every value the night changed that no list
+  holds; a model reads each once with its evidence and says how likely it is to be wrong,
+  the judge adds its opinion for nothing, and the review looks into the likeliest and picks
+  its five. On 30 past nights the five likeliest were really wrong 81% of the time, against
+  36% for five drawn at random. A flag on a value the accuracy check, the audit or the answer
+  key already holds is refused, and a good value the night emptied may be flagged. Still ¥1 a
+  night. (`tracker/night/doubts.py`, `tracker/night/doubts.txt`; `tracker/night/analyst.py`
+  — `known_values`, `Analyst._flag`; `docs/morning-analyst.md`)
+- **The review's score is no longer circular.** "4 of 4 agree" compared its flags with four
+  answers it had looked up first. It now says how many flagged values the loop itself changed
+  later, beside the same share of the night's other changes; the ten flags from before are
+  not counted. (`tracker/night/analyst.py` — `score`)
+- **A rule the review proposes comes with its numbers.** It names the check that comes
+  nearest, and code prints what that would fix, lose and empty. It is shown what it proposed
+  before, so as not to send it again, and a question the answer key has no answer to no
+  longer uses up one of its ten lookups. (`tracker/night/analyst.py` — `Analyst._measure`,
+  `Miss`)
 - **Running data centers no longer read "announced".** On 12-24, 316 of the 561 campuses
   showing that stage had no quoted sentence behind any stage, and for 165 of them a source
   gave another one: Apple's Prineville, open since 2011, among them. Since 11-18 a value no
