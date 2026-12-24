@@ -14,7 +14,7 @@ import pytest
 
 from tracker import answer_apply
 from tracker.ingest.records import IngestRecord, SourceRecord
-from tracker.models import AnswerKey, Project
+from tracker.models import AnswerKey, Project, utcnow
 from tracker.upsert import recompute_from_sources, upsert_record
 
 
@@ -260,8 +260,14 @@ def _dated(project, url, day):
     return source
 
 
+def _tomorrow():
+    """Later than anything a test does: a fixed date is only so until it has passed, and
+    then the answer's own citation, stamped with the clock, is the newer one."""
+    return utcnow() + dt.timedelta(days=1)
+
+
 def _again(session, project, url, claims):
-    """One page read, for the first time or once more."""
+    """One page read, for the first time or once more, after everything else."""
     upsert_record(
         session,
         IngestRecord(
@@ -270,7 +276,7 @@ def _again(session, project, url, claims):
             sources=[
                 SourceRecord(url=url, source_type="trade_press", excerpt="e", claims=claims,
                              quotes={k: f"the campus is {v}" for k, v in claims.items()},
-                             fetched_at=dt.datetime(2026, 12, 24)),
+                             fetched_at=_tomorrow()),
             ],
         ),
         route_to=project.id,
@@ -440,7 +446,7 @@ def test_a_reprint_is_struck_however_long_ago_the_figure_was(session):
             source_url="https://b.example/plan", quote="a 300 MW campus")  # fmt: skip
     answer_apply.hold(session, apply_=True)
     _again(session, project, "https://a.example/again", {"mw_planned": 900.0})
-    again = _dated(project, "https://a.example/again", dt.datetime(2026, 12, 24))
+    again = _dated(project, "https://a.example/again", _tomorrow())
     recompute_from_sources(session, project)
     answer_apply.hold(session, apply_=True)
     assert ruling_of(again, "mw_planned") is not None and project.mw_planned == 300.0
