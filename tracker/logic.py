@@ -1027,9 +1027,8 @@ def check_collisions(project: Project) -> list[Collision]:
         DERIVED_FIELDS,
         FIELD_POLICY,
         Policy,
+        campus_claims,
         claim_value,
-        claims_by_field,
-        hold_out_early_stops,
         resolve_field,
         settle_capacity,
     )
@@ -1041,7 +1040,7 @@ def check_collisions(project: Project) -> list[Collision]:
     # The capacity rule the write path applies after resolving: running never
     # exceeds planned. Checked against the claims alone, every row it moves would
     # read as drifted and be "repaired" straight back across it every night.
-    by_field = hold_out_early_stops(claims_by_field(sources))
+    by_field = campus_claims(project)
     settled = dict(
         zip(
             ("mw_planned", "mw_built"),

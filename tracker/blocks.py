@@ -2056,12 +2056,15 @@ def lifting_blocks(project: Any, blocks: list[Any], phase: str | None = None) ->
       against the first report the roundup was newer and lifted the campus back to
       construction; against the latest it is not. A tranche on an undated page
       cannot show it is newer, so it does not lift; nor does anything when no stop
-      claim carries a date.
+      claim carries a date. Nor does a tranche that is only *planned*, however new: an
+      article that mentions the plan is not a restart (`upsert._moving_again`). An
+      article on the moratorium that stopped 430 Jones Road (#2970) named its data
+      center, and had moved the campus from `denied` to `announced`.
 
     `phase` None asks only the first question, for readers that show what lifted a
     stored phase without the claims' answer to hand.
     """
-    from tracker.upsert import _published_day, claims_by_field, contenders
+    from tracker.upsert import _published_day, campus_claims, contenders
     from tracker.vocab import PHASE_TERMINAL
 
     if not blocks:
@@ -2084,7 +2087,7 @@ def lifting_blocks(project: Any, blocks: list[Any], phase: str | None = None) ->
 
     stopped = [
         day
-        for claim in contenders(claims_by_field(list(sources.values())).get("phase", []))
+        for claim in contenders(campus_claims(project).get("phase", []))
         if claim.value in PHASE_TERMINAL
         for day in [_published_day(claim)]
         if day is not None
@@ -2098,7 +2101,7 @@ def lifting_blocks(project: Any, blocks: list[Any], phase: str | None = None) ->
             return False
         return (published.date() if hasattr(published, "date") else published) > stop
 
-    return [b for b in out if b.status == "serving" or newer(b)]
+    return [b for b in out if b.status == "serving" or (b.status != "planned" and newer(b))]
 
 
 def phase_after_blocks(

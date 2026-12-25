@@ -14,7 +14,7 @@ The tracker describes how far along a campus is in two ways: a single **phase**,
 | **cancelled** | Abandoned. |
 | **denied** | An authority turned the campus down (a rezoning voted down, a permit refused); the developer may still appeal. |
 
-The first four are a ladder. *Paused*, *cancelled* and *denied* stand outside it: when a credible source says a campus has stopped, that overrides how far it had got.
+The first four are a ladder. *Paused*, *cancelled* and *denied* stand outside it: when a credible source says a campus has stopped, that overrides how far it had got. It starts again when two publishers report something newer: a later phase, or a milestone dated after the stop, such as an approval or a groundbreaking.
 
 When sources disagree on the phase, the furthest-along phase that a quoted source supports wins — unless a source says the campus stopped. Named buildings can also move a campus forward: if a source says a named building is running, the campus is at least operational. A campus is only cancelled through its buildings when *every* one of them is stopped.
 

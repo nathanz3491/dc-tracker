@@ -9,6 +9,7 @@ Changes a reader of the console will notice, newest first. The console's version
 - **About 220 campuses change phase, most of them to *operational*.** Since 18 November, sites that have run for years, such as Apple's Prineville, read *announced* because no article printed a sentence saying they are open. The phase their sources give is used again, marked 待确认 until a quoted sentence confirms it. See [Where a value came from](provenance).
 - **An old article no longer holds a campus back.** Google's Clarksville read *announced* from a 2022 article while directories list it running. A directory's later phase now counts when something else backs it.
 - **A phase nobody has given reads {{v:defaulted|not stated}}**, not *announced*. The **phase** filter still finds those campuses under *announced*.
+- **A stopped campus starts again when its milestones say so.** DAMAC's site in Edgerton, Kansas read *denied* after the city council had overridden the denial and approved it. An approval or a groundbreaking after the stop, reported by two publishers, now counts. Four campuses move. See [Phases and progress](progress).
 
 ## 24 December 2026
 

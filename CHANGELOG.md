@@ -12,6 +12,16 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **A stopped campus restarts when its own milestones show it did.** DAMAC's Edgerton site
+  still read *denied* for a planning commission's vote in June, after the city council had
+  overridden it and approved the site plan and the final plat: only newer *stage* reports
+  could lift a stop, and nothing read the dated milestones beside them. A stop now gives way
+  when two publishers quote an approval, ground broken or equipment going in, all dated after
+  every quoted report of the stop. A building that is only planned no longer lifts one. Four
+  campuses move, each read by hand: DAMAC Edgerton and 430 Jones Road to permitting, Amazon's
+  Devlin park to construction, Microsoft West Des Moines to operational. On five earlier
+  nights' copies it moves no other. (`tracker/upsert.py` —
+  `hold_out_outlived_stops`, `campus_claims`; `tracker/blocks.py` — `lifting_blocks`)
 - **The morning review looks for mistakes nobody has listed.** On its first two nights all
   ten values it flagged came off lists it had been handed: the accuracy check's and the
   audit's. It had never been shown what the night changed, and of 1,370 such changes judged
@@ -816,6 +826,11 @@ initial build of the v1 PRD.
 
 ### Fixed
 
+- **A campus's stage no longer depends on which rebuild ran last.** The rebuild a deploy runs
+  raised the stage it found stored, not the one the citations give, so 430 Jones Road and
+  Microsoft West Des Moines read *announced* after a recompute and *permitting* after the
+  next deploy, in turn. Both now start from the citations. (`tracker/upsert.py` —
+  `restate_phase`, `recompute_blocks`)
 - **The check on replaced values held too much, and was said to be better than it is.** It went
   live this morning fitted to 261 verdicts, 80 of them on changes it could hold, and looked right
   in 37 holds of 51. On 364 more, judged since, it would have been right in 141 of 239: hardly

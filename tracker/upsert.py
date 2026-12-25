@@ -1218,6 +1218,92 @@ def hold_out_early_stops(by_field: dict[str, list[_Claim]]) -> dict[str, list[_C
     return out
 
 
+def hold_out_outlived_stops(
+    by_field: dict[str, list[_Claim]], project: Project
+) -> dict[str, list[_Claim]]:
+    """The reports of a stop the campus has since moved past, held out.
+
+    `_moving_again` restarts a stopped campus on newer *stage* claims. Its milestones say
+    the same with a date and a sentence, and nothing read them: DAMAC's Edgerton site
+    (#3004) stayed `denied` for the planning commission's vote of June 2026 after the
+    city council had overridden it, approved the site plan and approved the final plat.
+
+    So a stop gives way when milestones **reached after every quoted report of it**, each
+    one that puts a campus on the ladder (`blocks.MILESTONE_PHASE`: an approval, ground
+    broken, equipment going in) and quoted in words that do not themselves report a stop,
+    are told by **two publishers**. One is not enough, as in `_moving_again`: after
+    Farmington (#2445) went on hold its city page alone recorded a permit, to demolish
+    what stood on the land. An undated quoted report of the stop could be the newest, so
+    nothing is held out then.
+
+    What goes with the stops is every stage reported before the last of them: a campus
+    that restarted is at the stage it restarted at. An unquoted stop goes whatever its
+    date, being weaker than what two publishers quote.
+    """
+    from tracker.blocks import MILESTONE_PHASE
+
+    live = [c for c in by_field.get("phase", []) if not c.decided_against]
+    stops = [c for c in live if c.value in PHASE_TERMINAL]
+    days = [_published_day(c) for c in stops if c.confirmed]
+    if not days or any(day is None for day in days):
+        return by_field
+    last_stop = max(days)
+    today = _dt.date.today()
+    publishers = {
+        s.id: conf.registrable_domain(s.url) for s in getattr(project, "sources", ()) or ()
+    }
+    told_by = set()
+    for event in getattr(project, "events", ()) or ():
+        if event.event_type not in MILESTONE_PHASE or event.unconfirmed is not None:
+            continue
+        if not event.quote or _STOP_SAID.search(event.quote) or event.source_id not in publishers:
+            continue
+        when = event.event_date
+        when = when.date() if isinstance(when, _dt.datetime) else when
+        if when is not None and last_stop < when <= today:
+            told_by.add(publishers[event.source_id])
+    if len(told_by) < 2:
+        return by_field
+
+    def outlived(claim: _Claim) -> bool:
+        if claim.value in PHASE_TERMINAL:
+            return True
+        day = _published_day(claim)
+        return day is not None and day <= last_stop
+
+    out = dict(by_field)
+    out["phase"] = [
+        _dataclass_replace(c, decided_against=True) if not c.decided_against and outlived(c) else c
+        for c in by_field["phase"]
+    ]
+    return out
+
+
+def campus_claims(project: Project) -> dict[str, list[_Claim]]:
+    """What a campus's citations claim, less the stops that are not about it as it is now.
+
+    One place for the two rules that need the whole row rather than one claim, so the
+    writers, the nightly drift check and the tranches (`blocks.lifting_blocks`) agree on
+    whether a campus is stopped.
+    """
+    by_field = hold_out_early_stops(claims_by_field(list(getattr(project, "sources", ()) or ())))
+    return hold_out_outlived_stops(by_field, project)
+
+
+def restate_phase(project: Project) -> None:
+    """Put the claims' own answer back on `phase`, for a caller about to reconcile.
+
+    `blocks.reconcile` raises the stage it finds on the row. Handed the stage an earlier
+    reconcile had raised, it raises that again: 430 Jones Road (#2970) read `announced`
+    after `backfill derive` and `permitting` after the next `tracker init`, in turn. So a
+    rebuild starts where a recompute does. A row with no citations keeps what it has.
+    """
+    if not project.sources:
+        return
+    claims = campus_claims(project).get("phase", [])
+    project.phase = _resolve("phase", claims, project.phase, ratchet=False) or DEFAULT_PHASE
+
+
 def _support(claim: _Claim) -> int:
     """How much a capacity figure stands on: a quote, and a source that reports.
 
@@ -2816,7 +2902,7 @@ def upsert_record(
     session.flush()
 
     # --- Recompute every field from all claims ------------------------------
-    by_field = hold_out_early_stops(claims_by_field(list(project.sources)))
+    by_field = campus_claims(project)
     unstated = _unstated(project, by_field)
     for name in WRITABLE_FIELDS:
         if name in DERIVED_FIELDS:
@@ -3626,7 +3712,7 @@ def recompute_from_sources(session: Session, project: Project) -> list[str]:
     moved and the prose explaining them did not. Only the two ingest-only families
     survive untouched — see :data:`_INGEST_ONLY_NOTES`.
     """
-    by_field = hold_out_early_stops(claims_by_field(list(project.sources)))
+    by_field = campus_claims(project)
     unstated = _unstated(project, by_field)
     for name in WRITABLE_FIELDS:
         if name in DERIVED_FIELDS:
@@ -3752,6 +3838,7 @@ def recompute_blocks(session: Session) -> int:
     for project in session.scalars(select(Project)).all():
         before = _reconciled(project)
         touched = blocks_mod.rebuild(session, project)
+        restate_phase(project)
         blocks_mod.reconcile(project)
         if touched or _reconciled(project) != before:
             changed += 1

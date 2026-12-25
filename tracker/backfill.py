@@ -333,6 +333,7 @@ def run(
     from tracker.ingest.crawl import extract_one, vague_block_note
     from tracker.ingest.fetch import FetchResult, HttpxFetcher, cache_path
     from tracker.prompts import load_prompt
+    from tracker.upsert import restate_phase
 
     settings = settings or get_settings()
     prompt = load_prompt("extract-v1")
@@ -444,6 +445,7 @@ def run(
                 continue
             session.flush()
             report.blocks_written += blocks_mod.rebuild(session, project)
+            restate_phase(project)
             blocks_mod.reconcile(project)
             report.notes.extend(f"#{pid}: {note}" for note in block_notes)
             touched.add(pid)

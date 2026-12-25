@@ -227,7 +227,7 @@ and printed with its reason. That reason is **not always "the better source won"
 | --- | --- |
 | `mw_built` | the largest **claimed** figure; energised capacity only grows, but the row's own value is not one of its candidates |
 | `first_announced` | the earliest **claimed** date; that is what "first" means |
-| `phase` | furthest along, unless a source says it stopped and no newer, quoted, first-hand report shows it moving again. A directory's later stage counts when something else bears it out |
+| `phase` | furthest along, unless a source says it stopped and nothing newer shows it moving again: two publishers' quoted, first-hand stage reports, or two publishers' dated milestones. A directory's later stage counts when something else bears it out |
 | `name`, `company`, `city`, … | first seen, never overwritten; churn beats staleness |
 | everything else | credibility, then recency |
 
@@ -617,8 +617,28 @@ commissioned" of a site awaiting its rezoning among them. So it counts only when
 - every first-hand report of a stage is dated, and more than a year older.
 
 A stop is untouched: a directory's *cancelled* beside a report of work stays out, and
-nothing a directory says lifts a campus a first-hand source calls stopped. The nightly
+no stage a directory gives lifts a campus a first-hand source calls stopped. The nightly
 dispute step is not asked about these either, since a rule has settled them.
+
+**A stop gives way to milestones reached after it** (`upsert.hold_out_outlived_stops`).
+Newer stage reports from two publishers already restarted a stopped campus. Its milestones
+say the same with a date and a sentence, and were not read: DAMAC's Edgerton site stayed
+*denied* for a planning commission's vote after the city council had overridden it and
+approved the site plan and final plat. So the stop leaves the merge, with every stage
+reported before it, when two publishers quote an approval, ground broken or equipment
+going in, dated after every quoted report of the stop. One publisher is not enough: after
+Farmington went on hold its city page alone recorded a permit, to demolish what stood on
+the land. An undated report of the stop could be the newest, so it stands.
+
+Nor does a building that is only *planned* restart a campus (`blocks.lifting_blocks`); one
+under construction, in an article newer than the stop, still does.
+
+Of 179 campuses a source calls stopped on the 2026-12-25 copy, 4 restart, all right when
+read by hand. On copies of five nights from 11-20 to 12-20 it moves no other.
+
+**Every rebuild starts from the citations** (`upsert.restate_phase`). The rebuild a deploy
+runs used to raise the stage it found stored, which the last recompute had already raised,
+so 430 Jones Road read *announced* after one and *permitting* after the other.
 
 Measured on the 313 judged changes of a stage, merged again from the citations of each
 night: where the right stage is known, 61 that came out wrong come out right, and one the
