@@ -1511,6 +1511,7 @@ def test_a_signal_to_the_shell_reaches_the_loop(tmp_path):
     stub.write_text(
         "trap 'echo \"loop got TERM\"; exit 143' TERM\n"
         "echo started\n"
+        "touch ready\n"
         "for i in $(seq 1 300); do sleep 0.1; done\n"
         "echo 'ran to the end'\n",
         encoding="utf-8",
@@ -1522,7 +1523,9 @@ def test_a_signal_to_the_shell_reaches_the_loop(tmp_path):
         # `"$PY" -m tracker.overnight run …` runs the stub whatever it is given.
         "printf '#!/usr/bin/env bash\\nexec bash ./loop.sh\\n' > loop-py\nchmod +x loop-py\n"
         + _function("run_night")
-        + "( sleep 1; kill -TERM $$ ) &\n"
+        # Once the loop is up, and not a fixed second after the start: with twelve test
+        # workers on the machine it took longer than that, and the signal came first.
+        + "( until [ -e ready ]; do sleep 0.05; done; sleep 0.5; kill -TERM $$ ) &\n"
         + 'run_night --hours 1 || { status=$?; echo "night ended $status"; exit $status; }\n'
         + "echo 'night ended 0'\n"
     )
