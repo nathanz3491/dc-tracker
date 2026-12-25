@@ -299,6 +299,9 @@ def recency_inversions(
     not call a disagreement. Reporting it failed a row for something no total gets
     wrong and nothing could answer: the remedy, `logic conflicts`, finds no dispute
     to settle there. 23 of the 60 inversions left on that copy were this shape.
+
+    **Nor the customer.** It goes to the company most publishers name, not to the newest
+    article (`upsert._rank_customers`), so an older one winning is the rule at work.
     """
     from tracker.confidence import values_conflict
     from tracker.upsert import DERIVED_FIELDS, FIELD_POLICY, Policy, claims_by_field
@@ -312,7 +315,7 @@ def recency_inversions(
     for project in session.scalars(query).all():
         by_field = claims_by_field(list(project.sources or ()))
         for name, claims in by_field.items():
-            if name in DERIVED_FIELDS:
+            if name in DERIVED_FIELDS or name == "customer":
                 continue
             # Only PREFER_WEIGHT consults the tiebreak at all. MAX/MIN/PHASE scan
             # every claim and FILL_ONLY takes arrival order, so a "loser" under

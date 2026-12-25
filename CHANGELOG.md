@@ -20,7 +20,8 @@ initial build of the v1 PRD.
   and so do the campus's own operator and a tenant that has left. On equal votes a name
   nobody has repeated for over a year gives way, then the first reported stays. Replayed on
   14 nights since 11-24, changes of customer fall from 30 to 15, and campuses going back to a
-  name they had left from 5 to 1. Eleven campuses change on the 12-25 data. (`tracker/upsert.py` — `_rank_customers`; `tracker/logic.py` — `why_decided`)
+  name they had left from 5 to 1. Eleven campuses change on the 12-25 data. (`tracker/upsert.py` — `_rank_customers`; `tracker/logic.py` — `why_decided`;
+  `tracker/quality.py` — `recency_inversions`, which no longer calls it a fault)
 - **The nightly dispute step is not asked to choose between two customers.** Two names are
   not a contradiction. It had struck one out as *superseded* 134 times, with nothing saying
   that customer had left. (`tracker/conflicts.py` — `disputes`)

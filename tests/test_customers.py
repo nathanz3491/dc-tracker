@@ -193,6 +193,20 @@ def test_two_customers_are_not_put_to_a_model_to_choose_between(session):
     assert conflicts.disputes(project) == []
 
 
+def test_an_older_article_naming_the_customer_is_not_a_crawl_order_fault(session):
+    """`clean` failed four complete campuses for it on 2026-12-25, with no remedy to offer."""
+    from tracker.quality import recency_inversions
+
+    project = _campus(
+        session,
+        ("Microsoft", "a.example", "2026-07"),
+        ("Microsoft", "b.example", "2026-08"),
+        ("Figure", "c.example", "2026-12"),
+    )
+    recompute_from_sources(session, project)
+    assert recency_inversions(session) == []
+
+
 # --- every customer stays listed --------------------------------------------------------
 
 
