@@ -594,7 +594,7 @@ def _former_customer(project: Any, names: Any) -> dict[str, Any] | None:
 def _name_buyers(payload: dict[str, Any], named: list[Any], names: Any) -> None:
     """Say who buys the campus the way the summary and Capex do, wherever it is printed.
 
-    `customer` is one stored string, the first tenant a source gave; the summary and
+    `customer` is one stored string, the tenant most publishers name; the summary and
     Capex read every named buyer (`parties.named_buyers`). Stargate Abilene's header
     and Buyer field said "Oracle" while its summary named Microsoft, OpenAI and Oracle
     and said Capex credits none of them. With several named, the name every surface
@@ -748,7 +748,7 @@ def project_payload(project: Any, *, claims: bool = False, names: Any = None) ->
         )
     payload["buyers"], payload["customer_shared"] = [], False
     with faults.part(project, payload, "the buyers"):
-        named = parties_mod.named_buyers(project.parties)
+        named = parties_mod.named_buyers(project.parties, parties_mod.current_customer(project))
         payload["buyers"] = [
             {"name": names.customer(party.name), "slug": company_slug(customer_key(party.name))}
             for party in named
@@ -1045,7 +1045,10 @@ def index_rows(session: Session) -> list[dict[str, Any]]:
             )
         row["customer_shared"] = False
         with faults.part(project, row, "the buyers"):
-            _name_buyers(row, parties_mod.named_buyers(customers.get(project.id, [])), names)
+            stored = None if row["customer_former"] else project.customer
+            _name_buyers(
+                row, parties_mod.named_buyers(customers.get(project.id, []), stored), names
+            )
         rows.append(row)
     return rows
 

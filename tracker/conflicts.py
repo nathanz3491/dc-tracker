@@ -227,7 +227,7 @@ def disputes(project: Project) -> list[Dispute]:
     already answers with its free rule pass — the deterministic rules settle 285
     findings at no cost, and only what survives them is worth a model.
 
-    Five filters, each removing a case a model cannot help with:
+    Seven filters, each removing a case a model cannot help with:
 
     * **Quote-backed only.** A 待确认 claim already loses to a confirmed one by
       rule, in every policy. There is nothing to settle.
@@ -249,6 +249,12 @@ def disputes(project: Project) -> list[Dispute]:
       against a claim would not even move the value — `resolve` keeps what the row
       already holds — so it is spend with no possible effect. Measured on the live
       database: 174 of 666 contested fields are `name` or `company`.
+    * **Never the customer.** A campus can have several, so two names are not a
+      contradiction. Asked to pick one, the model ruled the other *superseded* — struck
+      out as something the campus had since replaced — 134 times by 2026-12-25, on
+      campuses where nothing said that customer had left. The merge now settles it by
+      counting who names each (`upsert._rank_customers`), and a tenant that has left is
+      ended by `parties.end_role`, on a report that says so.
     * **Not one a verified answer settles.** When the answer key calls one of the options
       right there is nothing to ask, and a decision against it would be refused
       (`supersede`) and asked again every night. 53 of the 60 contested fields with an
@@ -262,7 +268,7 @@ def disputes(project: Project) -> list[Dispute]:
     for name, claims in sorted(by_field.items()):
         if name in DERIVED_FIELDS or name not in TRACKED_FIELDS:
             continue
-        if FIELD_POLICY.get(name) is Policy.FILL_ONLY:
+        if FIELD_POLICY.get(name) is Policy.FILL_ONLY or name == "customer":
             continue
         backed = [c for c in contenders(claims, waiting=True) if c.confirmed]
         if len(backed) < 2:

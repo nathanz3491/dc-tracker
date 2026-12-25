@@ -12,6 +12,23 @@ initial build of the v1 PRD.
 
 ### Changed
 
+- **A second customer no longer replaces the first.** A campus can have several, but the
+  field took the heaviest source and then the newest article, so Nebius's Vineland site went
+  from Microsoft to Nebius and back seven times in eight weeks while some thirty publishers
+  named Microsoft. The customer is now the company most publishers name, one vote each. A
+  description ("a U.S.-based investment-grade hyperscaler") comes after any named company,
+  and so do the campus's own operator and a tenant that has left. On equal votes a name
+  nobody has repeated for over a year gives way, then the first reported stays. Replayed on
+  14 nights since 11-24, changes of customer fall from 30 to 15, and campuses going back to a
+  name they had left from 5 to 1. Eleven campuses change on the 12-25 data. (`tracker/upsert.py` — `_rank_customers`; `tracker/logic.py` — `why_decided`)
+- **The nightly dispute step is not asked to choose between two customers.** Two names are
+  not a contradiction. It had struck one out as *superseded* 134 times, with nothing saying
+  that customer had left. (`tracker/conflicts.py` — `disputes`)
+- **The buyers listed always include the campus's own customer, first.** Colossus listed
+  Cursor, Google and xAI, and not Anthropic, which sixteen publishers name. A longer spelling
+  of one company ("Anthropic, PBC") is no longer a second buyer, and "US-based AI cloud
+  provider" or "a pharmaceutical company" is no longer a buyer at all. (`tracker/parties.py`
+  — `named_buyers`; `tracker/dedup.py` — `one_company`, `is_undisclosed`)
 - **A stopped campus restarts when its own milestones show it did.** DAMAC's Edgerton site
   still read *denied* for a planning commission's vote in June, after the city council had
   overridden it and approved the site plan and the final plat: only newer *stage* reports

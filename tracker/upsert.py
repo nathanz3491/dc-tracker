@@ -27,7 +27,8 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from dataclasses import replace as _dataclass_replace
@@ -42,9 +43,11 @@ from tracker import exclude as exclude_mod
 from tracker import keys as keys_mod
 from tracker.dedup import (
     all_keys,
+    customer_key,
     dedup_key,
     is_cross_granularity_match,
     looks_like_the_same_site,
+    one_company,
 )
 from tracker.dedup import company_key as _party_key
 from tracker.ingest.records import IngestRecord
@@ -621,6 +624,11 @@ class _Claim:
     #: True for a directory's stage, later than any first-hand report's, that something
     #: else bears out. It counts beside the first-hand ones; see :func:`_later_stages`.
     borne_out: bool = False
+    #: For a customer claim: how many publishers name that company, and why it stands
+    #: behind another one, if it does ("unnamed", "operator", "left"). Set by
+    #: `rank_claims`; see :func:`_rank_customers`.
+    publishers: int = 0
+    aside: str | None = None
 
     def recency(self, *, by_publication: bool) -> Any:
         """The timestamp this claim is ranked by.
@@ -754,7 +762,7 @@ def _claims_by_field(sources: list[Source], *, settings: Any = None) -> dict[str
                 )
             )
     _fallbacks_of_refused(out, refused)
-    return rank_claims(out, settings=settings)
+    return rank_claims(out, settings=settings, sources=sources)
 
 
 def _fallbacks_of_refused(out: dict[str, list[_Claim]], refused: dict[str, list[Any]]) -> None:
@@ -790,13 +798,19 @@ def _quotes(source: Source) -> dict[str, str]:
     return {name: text for name, text in quotes.items() if isinstance(text, str)}
 
 
-def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[str, list[_Claim]]:
+def rank_claims(
+    out: dict[str, list[_Claim]], *, settings: Any = None, sources: Sequence[Any] = ()
+) -> dict[str, list[_Claim]]:
     """Sort each field's claims into the merge engine's order, strongest first. In place.
 
     Shared by the two places claims are read from — each citation's JSON
     (`claims_by_field`) and the fact table (`facts.Statements.claims_by_field`) — so
     the page that lists them and the merge that decides between them cannot rank
     them differently.
+
+    `sources` are the citations they came from, whose campus is asked who runs it and
+    which of its tenants have left: a customer is chosen by who names it, not by weight
+    and recency (:func:`_rank_customers`).
     """
     # Confirmed first, then first-hand, then strongest source, then most recent.
     # `url` is the final tiebreaker so the ordering is total and therefore
@@ -859,6 +873,9 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
     _only_where_undated(out)
     _later_stages(out)
     for name, claims_list in out.items():
+        if name == "customer":
+            _rank_customers(claims_list, sources, by_publication=by_publication)
+            continue
         rank(name, claims_list)
         if name != "mw_planned":
             continue
@@ -869,6 +886,80 @@ def rank_claims(out: dict[str, list[_Claim]], *, settings: Any = None) -> dict[s
             ]
             rank(name, claims_list, first=power)
     return out
+
+
+def _rank_customers(claims: list[_Claim], sources: Sequence[Any], *, by_publication: bool) -> None:
+    """Order customer claims by how many publishers name the company. In place.
+
+    A campus can have several customers, so a second name is not a correction of the
+    first, and "the heavier source, then the newer" made it one. Nebius's Vineland site
+    went from Microsoft to Nebius and back seven times between 2026-11-01 and 12-24, with
+    every article about the lawsuit, while some thirty publishers named Microsoft; Nscale's
+    Ward County went to Figure on one article. 65 such replacements on 35 campuses in those
+    eight weeks, 13 of which came back to a name they had left.
+
+    Within the filters every field shares (ruled out, quoted, first-hand), a company comes
+    ahead of another when it is, in turn:
+
+    * **really named**: "a U.S.-based investment-grade hyperscaler" in a filing (weight 3)
+      stood over the eight publishers saying Oracle;
+    * **a tenant still there, and not the campus's own operator**. A customer is somebody
+      other than who runs the place, and one whose role here has ended is history;
+    * **named by more publishers**, one vote each however many articles, and however long
+      ago: a lease runs for ten or fifteen years, and silence since is not a departure;
+    * on equal votes, named within a year of the newest claim (`stale_claims`). Aligned's
+      Plano campus read Sabre, its 2017 tenant, over Lambda;
+    * named by the heavier source, then **reported first**: nothing says the first has left.
+
+    Which spelling of the company is stored is the one most claims use, so "Nebius" and
+    "Nebius Group" do not take turns either.
+    """
+    asides: dict[str, str] = {}
+    named_as = [customer_key(str(c.value)) for c in claims]
+    same = one_company(named_as)
+    keys = [same.get(key, key) for key in named_as]
+    # Only a contest needs the campus. A survey that reads every citation holds no
+    # campus rows, and asking for one here would load them one query at a time.
+    if len(set(keys)) > 1:
+        project = next((p for s in sources if (p := getattr(s, "project", None))), None)
+        for party in getattr(project, "parties", None) or ():
+            if party.role == "customer" and getattr(party, "ended_reason", None) is not None:
+                asides[customer_key(party.name)] = "left"
+        asides[customer_key(getattr(project, "company", None))] = "operator"
+    asides[""] = "unnamed"
+
+    def standing(c: _Claim) -> tuple[bool, ...]:
+        return (not c.decided_against, c.confirmed, not c.part, not c.tertiary, not c.held)
+
+    groups: dict[tuple[Any, ...], list[_Claim]] = {}
+    for claim, key in zip(claims, keys, strict=True):
+        groups.setdefault((standing(claim), key), []).append(claim)
+
+    never = _dt.date.max
+    stale = stale_claims(claims)
+    ranked: list[tuple[tuple[Any, ...], _Claim]] = []
+    for (stands, key), named in groups.items():
+        publishers = len({conf.registrable_domain(c.url) for c in named})
+        first = min(_published_day(c) or never for c in named)
+        spelled = Counter(str(c.value).strip().casefold() for c in named)
+        for claim in named:
+            order = (
+                stands,
+                key not in asides,
+                publishers,
+                any(id(c) not in stale for c in named),
+                max(c.weight for c in named),
+                -first.toordinal(),
+                key,
+                spelled[str(claim.value).strip().casefold()],
+                claim.weight,
+                claim.recency(by_publication=by_publication),
+                claim.url,
+            )
+            marked = _dataclass_replace(claim, publishers=publishers, aside=asides.get(key))
+            ranked.append((order, marked))
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    claims[:] = [claim for _, claim in ranked]
 
 
 #: How much earlier than an article-dated announcement another report may be and still be

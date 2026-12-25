@@ -1182,6 +1182,21 @@ def why_decided(
             "the other figure is newer, but one publisher states it and such replacements are "
             "wrong more often than right; it waits until a second publisher says the same"
         )
+    if decided_by == "unnamed":
+        return "the other source does not say which company it is"
+    if decided_by == "operator":
+        return "the other name is the company that runs the campus, not who it runs it for"
+    if decided_by == "left":
+        return "the other tenant has left"
+    if decided_by == "spelling":
+        return "both are one company, and most sources spell it this way"
+    if decided_by == "more publishers":
+        return (
+            "more publishers name this customer; a campus can have several, and the others "
+            "stay listed"
+        )
+    if decided_by == "named first":
+        return "both are named by as many publishers, and this one was reported first"
     if decided_by == "credibility":
         return f"{winner_type} (weight {winner_weight}) beats {loser_type} (weight {loser_weight})"
     if decided_by == "recency":
@@ -1237,6 +1252,7 @@ def decision(policy, winner, rival, claims) -> tuple[str, str]:
 
 def _decided_by(policy, winner, rival, claims) -> str:
     """Name the rule that actually settled this field."""
+    from tracker.dedup import customer_key, one_company
     from tracker.upsert import Policy
     from tracker.vocab import PHASE_TERMINAL
 
@@ -1271,12 +1287,32 @@ def _decided_by(policy, winner, rival, claims) -> str:
         if rival.value in PHASE_TERMINAL and _restarted(winner, claims):
             return "restarted"
         return "furthest along"
-    # PREFER_WEIGHT: the ordering itself is the answer, so say which step of it.
+    # PREFER_WEIGHT: the ordering itself is the answer, so say which step of it. A
+    # customer has an order of its own (`upsert._rank_customers`), and marks its claims.
+    if getattr(winner, "publishers", 0) and getattr(rival, "publishers", 0):
+        ours, theirs = customer_key(str(winner.value)), customer_key(str(rival.value))
+        same = one_company((ours, theirs))
+        if same.get(ours, ours) == same.get(theirs, theirs):
+            return "spelling"
+        if (aside := getattr(rival, "aside", None)) != getattr(winner, "aside", None) and aside:
+            return aside
+        if winner.publishers != rival.publishers:
+            return "more publishers"
+        if winner.weight == rival.weight:
+            return "named first" if _named_before(winner, rival) else "recency"
     if winner.weight != rival.weight:
         return "credibility"
     if (winner.fetched_at or _EPOCH) != (rival.fetched_at or _EPOCH):
         return "recency"
     return "tiebreak"
+
+
+def _named_before(winner, rival) -> bool:
+    """Whether the customer kept is the one reported first, rather than the one still named."""
+    from tracker.upsert import _published_day
+
+    ours, theirs = _published_day(winner), _published_day(rival)
+    return ours is None or theirs is None or ours <= theirs
 
 
 def _restarted(winner, claims) -> bool:

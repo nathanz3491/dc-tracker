@@ -142,7 +142,7 @@ source won" is the mistake this module was built on: re-deriving winners that wa
 reported 73 of 221 live rows as having drifted from their sources, and none of them
 had. A tool that invents 73 faults is worse than one that finds none.
 
-**Five fields do not use credibility**, by declared policy:
+**Six fields do not use credibility**, by declared policy:
 
 * `mw_built` takes the **largest** figure — energised megawatts only go up, and a
   better source describing an earlier state should not walk it back.
@@ -154,6 +154,8 @@ had. A tool that invents 73 faults is worse than one that finds none.
   March and May approvals. Since 2026-12-25 its milestones restart it too, when two
   publishers quote an approval, ground broken or equipment going in, dated after every
   report of the stop (`upsert.hold_out_outlived_stops`).
+* `customer` takes the company **most publishers name** (`upsert._rank_customers`). A campus
+  can have several, so a newer name is not a correction (since 2026-12-25).
 * `name`, `company` and the location fields are **never overwritten** once set:
   churn in an identity field is worse than staleness.
 
@@ -201,7 +203,7 @@ its 2016 press releases beat 2026 trade press on capacity, tenant and date. With
 year, and whenever either date is unknown, the order is unchanged, so the cases this
 section exists for still reach it.
 
-**What counts as a dispute** — five filters, each removing a case a model cannot
+**What counts as a dispute** — six filters, each removing a case a model cannot
 help with:
 
 * quote-backed claims only; an unconfirmed claim already loses by rule;
@@ -211,6 +213,9 @@ help with:
 * genuinely different values, by `confidence.values_conflict` — the same tolerance
   the row's own conflict disclosures use;
 * tracked fields only; `notes` is assembled and `blocker` is derived from risk rows;
+* **never the customer.** A campus can have several, so two names are not a
+  contradiction, and asking which was right struck real customers out (134 rulings by
+  2026-12-25);
 * **never an identity field.** "Hyperion" against "Richland Parish Data Center" is
   two names for one campus, and ruling against a claim would not even move the
   value. Measured: 174 of 666 contested fields were `name` or `company`.
@@ -792,7 +797,7 @@ Touching any of these means the poster is in scope. Re-render with
 | The four layers, and a reply cut off before its answer | `tracker/logic.py` — `review`; `tracker/llm.py` — `complete_json`, `ran_out_of_room` |
 | Rules | `tracker/logic.py` — `check_rules`, `_check_stored_against_evidence`, `_nested_blocks`, `dedupe`, `ERROR`, `WARNING`; `tracker/blocks.py` — `structure`, `rollup` |
 | Suspected delays, and tranches past their date | `tracker/delays.py` — `assess`, `suspected_delay`, `suspected`, `tranche_state`, `period_end`, `read_as` |
-| Collisions and the per-field policy | `tracker/logic.py` — `check_collisions`, `why_decided`, `decision`; `tracker/upsert.py` — `FIELD_POLICY`, `Policy`, `resolve_field`, `claims_by_field` (the order), `stale_claims`, `STALE_AFTER`, `_later_stages`, `LAST_RESORT_FIELDS`, `_moving_again`, `campus_claims`, `hold_out_outlived_stops` |
+| Collisions and the per-field policy | `tracker/logic.py` — `check_collisions`, `why_decided`, `decision`; `tracker/upsert.py` — `FIELD_POLICY`, `Policy`, `resolve_field`, `claims_by_field` (the order), `stale_claims`, `STALE_AFTER`, `_later_stages`, `LAST_RESORT_FIELDS`, `_moving_again`, `campus_claims`, `hold_out_outlived_stops`, `_rank_customers` |
 | Judgement and the evidence audit | `tracker/logic.py` — `examine`, `audit_evidence`, `parse_contradictions`, `parse_evidence_findings`, `AUDIT_VERDICTS`, `auditable_fields` |
 | Actions, and which codes have none | `tracker/logic.py` — `ACTIONS`, `_stating`, `resolvable`, `free_answer`, `FREE_CODES`, `_resolve_finished_obstacles`, `_reported_after_finish`, `_drop_derived_delays`, `_drop_restated_delays`, `_clear_built`, `record_decision`; `tracker/audit.py` — `_rule_against`; `tracker/upsert.py` — `_record_slippage`, `_later_date_is_newer_news`; `tracker/delays.py` — `restates`, `period_end` |
 | Drift repair | `tracker/logic.py` — `resolve_drift`, `check_collisions`; `tracker/upsert.py` — `recompute_from_sources`, `unsupported`, `settle_capacity`, `_cap_tranche_built`, `_raise_tranche_plan`; `tracker/blocks.py` — `settled_phase`, `lifting_blocks`, `phase_after_milestones`, `MILESTONE_PHASE`, `phase_after_blocks`, `raise_phase` |

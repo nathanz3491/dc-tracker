@@ -11,6 +11,11 @@
 - **没有来源说明过阶段时，显示 {{v:defaulted|not stated}}（未说明）**，不再显示 *announced*。用 **phase**（阶段）筛选时，这些园区仍归在 *announced* 下。
 - **已停止的园区，如果之后达到了新的里程碑，会重新计入进展。** DAMAC 在堪萨斯州 Edgerton 的园区一直显示为 *denied*（被否决），而市议会早已推翻否决并批准了项目。现在，停止之后获得的批准或动工，只要有两家发布方报道，就会计入。有四个园区因此变化。参见[阶段与进展](progress)。
 
+### 一个园区有多个客户
+
+- **第二个客户不再取代第一个。** 以前**买方（Buyer）**取最新一篇文章指明的公司，所以 Nebius 的 Vineland 园区在 Microsoft 和 Nebius 之间来回变化。现在取最多发布方指明的公司，并排在买方列表的第一位。有 11 个园区的买方因此变化。参见[每个字段的说明](fields)。
+- **只有描述、没有名字的，不再算作买方。** 例如"a pharmaceutical company"（某制药公司）或"US-based AI cloud provider"（某美国 AI 云服务商），[Capex](capex)（资本支出）页面不再为它们单列一行。
+
 ## 2026 年 12 月 24 日
 
 ### 修正 Projects 和 Sources 页面

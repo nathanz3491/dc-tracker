@@ -3503,7 +3503,7 @@ function TrackedFields({ p, onQuote, claims, onJump }) {
                 ${whyUnconfirmed(p, key) && html`<span class="dc-fact-tier" style=${chip("--danger")}>not this site's figure</span>`}
                 ${key === "customer" && p.customer_shared && html`
                   <span class="dc-fact-tier" style=${chip("--muted-foreground")}
-                        title="The stored field holds the first one a source gave; the summary and Capex read all of them.">several named · Capex credits none</span>`}
+                        title="The first is the one most publishers name; the summary and Capex read all of them.">several named · Capex credits none</span>`}
                 ${(env?.stored_unsupported || env?.stored_differs) && html`
                   <span class="dc-fact-tier" style=${chip(env.stored_unsupported ? "--danger" : "--warning")}>disputed</span>`}
                 ${rivals > 0 && html`

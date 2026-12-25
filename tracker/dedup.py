@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Final
 
 #: Legal and structural suffixes that carry no identity. Order matters only in
 #: that longer forms must be tried before their prefixes.
@@ -121,6 +123,11 @@ _COMPANY_ALIASES: dict[str, str] = {
     # Group" — the Chicago developer, in a venture with Capri Investment Group —
     # reduces to "prime", which is Prime Data Centers' key.
     "prime group": "prime group",
+    # One tenant each under two names no suffix explains, both on one campus's citations
+    # (2026-12-25): Delta Gigasite (#1562), ATL3 (#63) and PIT2 (#1603).
+    "blue sky ai": "blusky ai",
+    "georgia institute of technology": "georgia tech",
+    "pnc bank": "pnc",
 }
 
 #: County-equivalent suffixes to strip, so "Racine County" and "Racine" agree.
@@ -357,7 +364,125 @@ def is_undisclosed(customer: str | None) -> bool:
     if not customer:
         return False
     slug = _slug(customer)
-    return any(marker in slug for marker in _UNDISCLOSED_MARKERS)
+    return any(marker in slug for marker in _UNDISCLOSED_MARKERS) or _describes(slug)
+
+
+#: What a description calls the company it will not name, and the words that go before.
+#: Both are needed: "Global AI" and "The Constant Company" are companies.
+_KIND_OF_COMPANY: Final = frozenset(
+    [
+        "client",
+        "company",
+        "customer",
+        "enterprise",
+        "firm",
+        "lab",
+        "laboratory",
+        "leader",
+        "neocloud",
+        "operator",
+        "provider",
+        "providers",
+        "tenant",
+        "tenants",
+        "user",
+    ]
+)
+_DESCRIBING: Final = frozenset(
+    [
+        "a",
+        "ai",
+        "american",
+        "an",
+        "another",
+        "anchor",
+        "area",
+        "biggest",
+        "cloud",
+        "colocation",
+        "computing",
+        "data",
+        "enterprise",
+        "european",
+        "existing",
+        "financial",
+        "frontier",
+        "global",
+        "high",
+        "hyperscale",
+        "international",
+        "key",
+        "large",
+        "largest",
+        "leading",
+        "level",
+        "major",
+        "multinational",
+        "neocloud",
+        "new",
+        "of",
+        "performance",
+        "pharmaceutical",
+        "premier",
+        "private",
+        "public",
+        "s",
+        "service",
+        "services",
+        "single",
+        "software",
+        "sovereign",
+        "tech",
+        "technology",
+        "the",
+        "top",
+        "tier",
+        "u",
+        "uk",
+        "us",
+        "world",
+    ]
+)
+
+
+def _describes(slug: str) -> bool:
+    """Whether a slugged name only says what kind of company it is.
+
+    "US-based AI cloud provider", "a tech leader based in the San Francisco Bay area",
+    "a pharmaceutical company", "the Customer". Each sat in the buyer table as if it
+    named somebody, and on Project Marl (#3063) stood level with the tenant, Vultr.
+    """
+    slug = slug.split(" based in ")[0]
+    words = re.sub(r"\b[a-z]+ based ", "", slug + " ").split()
+    return (
+        bool(words)
+        and words[-1] in _KIND_OF_COMPANY
+        and all(w in _DESCRIBING or w in _KIND_OF_COMPANY for w in words)
+    )
+
+
+def one_company(keys: Iterable[str]) -> dict[str, str]:
+    """Each customer key on one campus -> the shorter one it is a longer form of, or itself.
+
+    "Oracle Cloud" beside "Oracle", "Anthropic, PBC" beside "Anthropic", "Nscale Ward
+    County LLC" beside "Nscale". One company under two spellings read as two customers, so
+    each took votes from the other and Capex credited neither. On one campus only: that is
+    where the shorter name is evidence of who the longer one is. A name that lists several
+    ("Oracle and OpenAI", "Core42, Fluidstack") is nobody's longer form.
+    """
+    known = sorted({k for k in keys if k}, key=lambda k: (len(k), k))
+    out: dict[str, str] = {}
+    for key in known:
+        out[key] = key
+        for short in known:
+            rest = f"{key[len(short) :]} "
+            if len(short) < 3 or not key.startswith(f"{short} ") or " and " in rest:
+                continue
+            if any(f" {other} " in rest for other in known if other not in (short, key)):
+                continue
+            out[key] = out[short]
+            break
+    return out
 
 
 def customer_key(customer: str | None) -> str:

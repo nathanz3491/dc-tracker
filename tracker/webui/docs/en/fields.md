@@ -10,7 +10,7 @@ Before a field's own rule applies, every field follows the same order: a ruled-o
 | --- | --- | --- | --- |
 | **Project** | `name` | What the campus is called. | The first name seen is kept; later names do not replace it. |
 | **Operator** | `company` | The company building and running it. | The first seen is kept. Other companies involved are listed under *Who is involved*. |
-| **Buyer** | `customer` | The tenant that will occupy it and use the compute. | The strongest, latest source. If none names one, it may come from a company named as customer or from the tenant of its largest building, labelled *derived*. |
+| **Buyer** | `customer` | The tenant that will occupy it and use the compute. | The company most publishers name; the others are listed with it. A new name does not replace it until more publishers give it. If none names one, it may come from a company named as customer or from the tenant of its largest building, labelled *derived*. |
 | **City** | `city` | The town it is filed under. | First seen. |
 | **State** | `state` | Two-letter US state. | First seen. |
 | **Phase** | `phase` | How far along it is. See [Phases and progress](progress). | A stop (paused, cancelled, denied) from a credible source wins; otherwise the furthest-along phase a quoted source supports, or a 待确认 one when nothing quoted gives a phase — and never below a milestone the campus has reached: an approved permit means at least permitting, a groundbreaking at least construction. |

@@ -11,6 +11,11 @@ Changes a reader of the console will notice, newest first. The console's version
 - **A phase nobody has given reads {{v:defaulted|not stated}}**, not *announced*. The **phase** filter still finds those campuses under *announced*.
 - **A stopped campus starts again when its milestones say so.** DAMAC's site in Edgerton, Kansas read *denied* after the city council had overridden the denial and approved it. An approval or a groundbreaking after the stop, reported by two publishers, now counts. Four campuses move. See [Phases and progress](progress).
 
+### Several customers on one campus
+
+- **A second customer no longer replaces the first.** The **Buyer** was whichever company the newest article named, so Nebius's Vineland site went back and forth between Microsoft and Nebius. It is now the company most publishers name, and it comes first in the list of buyers. Eleven campuses show a different buyer. See [Every field, explained](fields).
+- **A description is no longer a buyer.** "A pharmaceutical company" or "US-based AI cloud provider" names nobody, so [Capex](capex) no longer gives it a row.
+
 ## 24 December 2026
 
 ### Projects and Sources put right

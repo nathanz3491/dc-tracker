@@ -249,7 +249,9 @@ def attribute(project: Project) -> tuple[str, str, bool]:
     """
     from tracker import parties as parties_mod
 
-    named = parties_mod.named_buyers(list(getattr(project, "parties", ()) or ()))
+    named = parties_mod.named_buyers(
+        list(getattr(project, "parties", ()) or ()), parties_mod.current_customer(project)
+    )
     if len(named) > 1:
         return UNATTRIBUTED, "", False
     if named:
@@ -361,7 +363,9 @@ def shared_buyers(project: Project) -> list[tuple[str, str]]:
     """
     from tracker import parties as parties_mod
 
-    named = parties_mod.named_buyers(list(getattr(project, "parties", ()) or ()))
+    named = parties_mod.named_buyers(
+        list(getattr(project, "parties", ()) or ()), parties_mod.current_customer(project)
+    )
     if len(named) < 2:
         return []
     return [(customer_key(p.name), p.name) for p in named]

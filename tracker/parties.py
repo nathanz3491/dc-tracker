@@ -845,15 +845,21 @@ def customer_party(parties: list[Any]) -> Any | None:
     return found[0] if found else None
 
 
-def named_buyers(parties: list[Any]) -> list[Any]:
+def named_buyers(parties: list[Any], stored: str | None = None) -> list[Any]:
     """The confirmed customer parties, one per company, in `of_role` order.
 
-    One per company by `dedup.customer_key`, so "TensorWave" and its lease vehicle
-    "TensorWave TEX1" are one buyer, and a hedge ("a leading frontier AI lab")
+    One per company by `dedup.customer_key` and `dedup.one_company`, so "TensorWave" and
+    its lease vehicle "TensorWave TEX1" are one buyer, and a hedge ("a leading frontier AI lab")
     names nobody and is left out. More than one means the site names several
     buyers, which `capex.attribute` will not settle by the order of their names.
+
+    `stored` is the campus's own `customer` (`current_customer`): the company most
+    publishers name, so it is listed too, and first. A party needs a sentence giving it
+    the role and the campus's customer needs one naming it, and the two are read apart:
+    Colossus listed Cursor, Google and xAI, and not Anthropic, which sixteen publishers
+    named. With no confirmed party there is no list, and the stored customer is the buyer.
     """
-    from tracker.dedup import customer_key
+    from tracker.dedup import customer_key, one_company
 
     seen: dict[str, Any] = {}
     for party in of_role(parties, "customer"):
@@ -862,7 +868,17 @@ def named_buyers(parties: list[Any]) -> list[Any]:
         key = customer_key(party.name)
         if key and key not in seen:
             seen[key] = party
-    return list(seen.values())
+    main = customer_key(stored)
+    same = one_company([*seen, main])
+    buyers: dict[str, Any] = {}
+    for key, party in seen.items():
+        if key == same[key] or same[key] not in seen:
+            buyers.setdefault(same[key], party)
+    if not buyers or not main:
+        return list(buyers.values())
+    main = same[main]
+    first = buyers.pop(main, None) or Party(name=str(stored), key=main, role="customer")
+    return [first, *buyers.values()]
 
 
 def reconcile(project: Any) -> list[str]:

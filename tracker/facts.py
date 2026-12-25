@@ -862,7 +862,7 @@ class Statements:
                         held=held(source, row.field, _claimed(row)),
                     )
                 )
-        return rank_claims(out, settings=settings)
+        return rank_claims(out, settings=settings, sources=self._sources)
 
 
 def _claimed(row: Any) -> Any:

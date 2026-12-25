@@ -1892,7 +1892,8 @@ def test_a_campus_naming_several_buyers_is_credited_to_none_of_them(session):
         _buyer(session, project, name)
 
     assert capex.attribute(project) == (capex.UNATTRIBUTED, "", False)
-    assert [name for _key, name in capex.shared_buyers(project)] == ["Amazon", "AMD", "TensorWave"]
+    # The campus's own customer first, then the others by name.
+    assert [name for _key, name in capex.shared_buyers(project)] == ["AMD", "Amazon", "TensorWave"]
     assert capex.credits(project) == {"": (11000.0, 0.0)}
 
 

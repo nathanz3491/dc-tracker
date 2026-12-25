@@ -228,8 +228,34 @@ and printed with its reason. That reason is **not always "the better source won"
 | `mw_built` | the largest **claimed** figure; energised capacity only grows, but the row's own value is not one of its candidates |
 | `first_announced` | the earliest **claimed** date; that is what "first" means |
 | `phase` | furthest along, unless a source says it stopped and nothing newer shows it moving again: two publishers' quoted, first-hand stage reports, or two publishers' dated milestones. A directory's later stage counts when something else bears it out |
+| `customer` | the company most publishers name; see below |
 | `name`, `company`, `city`, … | first seen, never overwritten; churn beats staleness |
 | everything else | credibility, then recency |
+
+**A second customer is not a correction of the first** (`upsert._rank_customers`). A campus
+can have several, and "credibility, then recency" made each new name replace the last:
+between 2026-11-01 and 12-24 the customer changed 65 times on 35 campuses, and 13 of them
+came back to a name they had left. Vineland alone went from Microsoft to Nebius and back
+seven times. So within the filters every field shares, a customer comes ahead of another
+when it is
+
+1. a named company, not a description of one (`dedup.is_undisclosed`);
+2. neither the campus's own operator nor a tenant whose role here has ended;
+3. named by more publishers, one vote each, two spellings of one company voting together
+   (`dedup.one_company`);
+4. on equal votes, named within a year of the newest claim, then by the heavier source,
+   then reported first.
+
+The others stay on their citations and, where a sentence gives them the role, in the list
+of buyers, which always starts with the campus's own customer (`parties.named_buyers`).
+The dispute step skips the field: two names are not a contradiction, and asking which was
+right struck real customers out as *superseded*. A tenant that has left is ended by
+`parties.end_role`, on a report that says so.
+
+Read by hand on the 2026-12-25 copy, the field was right on every campus where one company
+is named by more publishers than another. On equal votes neither answer is wrong. Replayed on
+14 nights from 11-24, changes fall from 30 to 15, and campuses going back to a name they had
+left from 5 to 1.
 
 Getting that wrong is not cosmetic. The first version re-derived the winner as
 though credibility always decided, and reported **73 of 221 rows** as having
